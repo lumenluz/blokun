@@ -2,7 +2,7 @@
 
 **Dinheiro pós-quântico, bloco a bloco.** Blockchain de prova de trabalho com assinaturas por hash (W-OTS+), que computador quântico não falsifica, e uma cadeia pública que cada aparelho confere inteira, sem confiar em servidor.
 
-> **Rede pública de testes** (`blokun-teste-1`). As moedas daqui não têm valor e não passam para a rede oficial.
+> **Rede pública de testes** (`blokun-teste-2`). As moedas daqui não têm valor e não passam para a rede oficial.
 
 - App e explorador: **https://blokun.org**
 - Moeda: **Blokun (BLUN)** · 1 BLUN = 100.000.000 **kostab**

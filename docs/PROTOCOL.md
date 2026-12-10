@@ -1,4 +1,4 @@
-# Protocolo Blokun — rede pública de testes (`blokun-teste-1`)
+# Protocolo Blokun — rede pública de testes (`blokun-teste-2`)
 
 Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
 
@@ -12,7 +12,7 @@ Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
 ## Blocos
 
 - Cabeçalho de 81 bytes: versão, hash anterior, raiz Merkle, horário, alvo compacto e nonce de 8 bytes.
-- Prova de trabalho SHA-256 (rede de testes). A rede oficial usará Argon2id padrão auditado.
+- Prova de trabalho SHA-256. Blocos de até 256 KB. Sem caução offline: só existe pagamento pela rede pública.
 - Dificuldade LWMA sobre 60 blocos, alvo de 60 s (rede oficial: 600 s).
 - Horário maior que a mediana dos 11 anteriores e no máximo 2 h no futuro.
 - Tamanho máximo de 64 KB. A cadeia válida é a de mais trabalho acumulado.
@@ -21,13 +21,13 @@ Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
 
 - Modelo UTXO com troco.
 - O txid não inclui as assinaturas. Cada entrada assina `H("blokun/sighash/v1" ‖ txid ‖ índice)`.
-- W-OTS+ sobre SHA-256: n=16 bytes, w=256, 18 cadeias, assinatura de 304 bytes. Cada chave assina uma única vez.
-- Endereço: 20 bytes derivados da chave pública. Em texto: `tblk1` + base32(endereço ‖ checksum de 4 bytes).
+- W-OTS+ sobre SHA-256, nível 5: n=32 bytes, w=256, 34 cadeias, assinatura de 1.120 bytes. Cada chave assina uma única vez.
+- Endereço: 32 bytes (SHA-256 da chave pública). Em texto: `tblk1` + base32(endereço ‖ checksum de 4 bytes).
 - A rede oficial sobe para n=32 (nível 5 do NIST) e endereços de 32 bytes.
 
 ## Rede
 
-- Eventos Nostr (NIP-01) em relays públicos. kind 4747 = bloco, 4748 = transação, etiqueta `t` = `blokun-teste-1`.
+- Eventos Nostr (NIP-01) em relays públicos. kind 4747 = bloco, 4748 = transação, etiqueta `t` = `blokun-teste-2`. Relay próprio (arquivo 24 h) em `relay/`.
 - Nenhum relay é confiável: cada bloco e cada assinatura são conferidos no aparelho.
 - Relay mentiroso ou bloco adulterado são recusados.
 
