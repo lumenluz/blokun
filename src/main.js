@@ -1,183 +1,403 @@
-// Blokun — ponto de entrada. Rede online, pós-quântica, bloco a bloco.
-import { h, svgIcon, toast } from './ui/dom.js';
-import { logoSVG, BlockField } from './ui/brand.js';
-import { welcome, lockScreen, pinSetup, home, receiveView, sendView, explorer, blockView, txView, addressView, vault, networkView, UNIT } from './ui/screens.js';
-import { shouldLock } from './ui/session-lock.js';
+import {shouldLock,transferDeadline} from './ui/session-lock.js';
+// Blokun — ponto de entrada (protocolo P2P pós-quântico).
+import { h, svgIcon } from './ui/dom.js';
+import { logoSVG, celebrate } from './ui/visual.js';
+import { universeView } from './ui/universe.js';
+import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
+import { walletTab, welcomeScreen, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
-import { Miner } from './core/miner.js';
+import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
-import { networkOptIn } from './transport/net-preference.js';
+import {networkOptIn} from './transport/net-preference.js';
+import { clearDiagnostic } from './transport/diagnostics.js';
+import { publicIssuance } from './ui/issuance.js';
+import { guideTab, guideView } from './ui/guide.js';
 
-const ROUTES = {
-  inicio: home, receber: receiveView, enviar: sendView, explorador: explorer,
-  bloco: blockView, tx: txView, endereco: addressView, cofre: vault, rede: networkView,
-};
-// O explorador é público: abre sem carteira (blokun.org/#explorador).
-const PUBLIC = new Set(['explorador', 'bloco', 'tx', 'endereco', 'rede']);
-const MENU = [
-  { id: 'explorador', label: 'explorador', sub: 'blocos, transações, endereços e emissão', icon: 'audit' },
-  { id: 'rede', label: 'rede', sub: 'internet, relays e sincronização', icon: 'chain' },
-  { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras, backup e sair', icon: 'vault' },
-  { id: 'trancar', label: 'trancar', sub: 'pede a senha para abrir de novo', icon: 'shield' },
+// Only transfers and technical inspection leave the universe.
+const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
+const fromHash=location.hash.slice(1);
+let current=['enviar','receber','cadeia','confirmacoes','guia'].includes(fromHash)?fromHash:'universo';
+let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
+const TABS=[
+  {id:'luz',view:walletTab},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
+  {id:'cadeia',view:(ctx,refresh,cleanup)=>{
+    const scan=chainTab(ctx,refresh,cleanup);
+    const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
+    scan.insertBefore(history,scan.children[2]||null);return scan;
+  }}
 ];
-
 const cleanup = new Set();
-let ctx = null, route = 'inicio', arg = null, locking = false;
+let activeTransfer=null;
+const transferHost=h('div',{class:'transfer-background',hidden:true,inert:true,'aria-hidden':'true'});
+function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;activeTransfer=null;for(const fn of old.cleanup){try{fn();}catch{}}old.view?.remove();transferHost.replaceChildren();}
+function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
+const navHost = h('div',{class:'product-nav-host',hidden:true});
+installProductArt();
+const startupStatus = h('p', { role: 'status' }, 'Abrindo o Blokun…');
+const startupRetry = h('button', { class: 'link', type: 'button', hidden: true, onclick: (event) => {
+  event.currentTarget.disabled = true;
+  event.currentTarget.textContent = 'Abrindo…';
+  location.reload();
+} }, 'Tentar novamente');
+const startupBack = h('button', { class: 'link', type: 'button', onclick: () => {
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  location.reload();
+} }, 'Voltar');
+const startup = h('div', { class: 'startup' }, startupStatus, h('div', { class: 'startup-actions' }, startupBack, startupRetry));
+const main = h('main', { class: 'view' }, startup);
+const heightEl = h('span', { class: 'net' });
+const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
+const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>Blokun</b>` });
+let ctx = null, pageLeaving = false, bootWallet = null;
+let stallTimer;
 
-// ---------------------------------------------------------------- moldura
-const field = h('canvas', { class: 'field', 'aria-hidden': 'true' });
-const heightEl = h('button', { type: 'button', class: 'net', onclick: () => nav('rede') });
-const menuBtn = h('button', { type: 'button', class: 'menu-btn', 'aria-label': 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
-const brandBtn = h('button', { type: 'button', class: 'brand', 'aria-label': 'início', onclick: () => nav('inicio'), html: `${logoSVG(30)}<b>BLOKUN</b>` });
-const main = h('main', { class: 'view' }, h('div', { class: 'startup' }, h('div', { class: 'startup-mark', html: logoSVG(72) }), h('p', { role: 'status', id: 'boot' }, 'abrindo a cadeia…')));
-document.getElementById('app').replaceChildren(field, h('header', { class: 'top' }, brandBtn, h('div', { class: 'top-r' }, heightEl, menuBtn)), main);
+document.getElementById('app').replaceChildren(
+  h('header', { class: 'top' },
+    brandBtn,
+    h('div', { class: 'top-r' }, heightEl, menuBtn)),
+  main,navHost,transferHost);
+
 
 function updateHeader() {
-  if (!ctx) return;
-  const st = ctx.netStatus;
-  const on = st?.running, live = on && st.connected > 0;
-  const confirming = ctx.miner.running && ctx.miner.auto;
-  heightEl.replaceChildren(h('i', { class: live ? 'live' : on ? 'wait' : 'off' }), `#${ctx.chain.height.toLocaleString('pt-BR')}`, confirming ? h('span', { class: 'confirming' }, ' · confirmando') : '');
-  heightEl.title = live ? `conectado a ${st.connected} de ${st.relays.length} relays · tudo é conferido neste aparelho` : on ? 'conectando à internet…' : 'internet do Blokun desligada';
-  const authed = ctx.wallet.ready && ctx.wallet.protected;
-  menuBtn.hidden = !authed && !PUBLIC.has(route);
+  if (!ctx || pageLeaving || locking) return;
+  const { chain, wallet } = ctx;
+  menuBtn.classList.add('hidden');
+  const ns = ctx.netStatus;
+  const on = ns?.running;
+  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
+  heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
+  heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
+  heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no Blokun — sincronize por som, luz, texto ou arquivo';
 }
 
-function openMenu() {
-  const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
-  const authed = ctx.wallet.ready && ctx.wallet.protected;
-  const items = MENU.filter((it) => authed || PUBLIC.has(it.id));
-  const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(); } },
-    h('div', { class: 'sheet-in' }, ...items.map((it) => h('button', { type: 'button', class: 'sheet-item', onclick: () => { close(); it.id === 'trancar' ? lockNow() : nav(it.id); } },
-      svgIcon(it.icon, 20), h('span', {}, h('b', {}, it.label), h('small', {}, it.sub))))));
-  document.body.append(sheet);
-  requestAnimationFrame(() => sheet.classList.add('open'));
-}
-
-// ---------------------------------------------------------------- navegação
-function nav(to, a = null) {
-  route = ROUTES[to] ? to : 'inicio'; arg = a;
-  const hash = route === 'inicio' ? '' : `#${route}${a ? '/' + encodeURIComponent(a) : ''}`;
-  if (location.hash !== hash) history.pushState(null, '', hash || location.pathname);
-  render();
-  scrollTo({ top: 0 });
-}
-function fromHash() {
-  const [r, a] = location.hash.slice(1).split('/');
-  route = ROUTES[r] ? r : 'inicio'; arg = a ? decodeURIComponent(a) : null;
-}
-addEventListener('popstate', () => { fromHash(); render(); });
-
-function render() {
-  if (!ctx || locking) return;
+function clearView() {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
+  navHost.hidden=true;navHost.replaceChildren();
+}
+
+function renderPin(wallet, onUnlock = () => {
+  current = 'universo';
+  render(true);
+  ctx.resumeInternet();
+}) {
+  const pin = lockScreen({ wallet }, onUnlock, cleanup);
+  main.replaceChildren(h('div', { class: 'enter' }, pin));
+}
+
+function bootMessage(message) {
+  startupStatus.textContent = message;
+}
+
+function trackStartup() {
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => {
+    if (pageLeaving || !startupRetry.hidden) return;
+    bootMessage('A abertura dos dados locais está demorando.');
+    startupRetry.hidden = false;
+  }, 12000);
+}
+
+function startupProgress(message) {
+  startupRetry.hidden = true;
+  bootMessage(message);
+  trackStartup();
+}
+
+const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+
+function render(animate = false) {
+  if (pageLeaving || locking) return;
+  clearView();
+  document.body.classList.remove('universe-open','product-shell','auth-shell','single-return');
   const w = ctx.wallet;
-  const shell = (el) => main.replaceChildren(h('div', { class: 'enter' }, el));
-  brandBtn.classList.toggle('away', route !== 'inicio');
+  const authorized=w.ready&&w.protected&&!w.locked;
+  if(!authorized)endTransfer();
+  brandBtn.disabled=!authorized;
+  brandBtn.classList.toggle('away',authorized&&current!=='universo');
+  if(!authorized)document.body.classList.add('product-shell','auth-shell');
+  // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
+  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); renderPin(w); return; }
+  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }
+  if(!w.ready)current='luz';else if(current!=='confirmacoes'&&!HOME_ALIASES.has(current)&&!TABS.some(t=>t.id===current))current='universo';
+  if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
+  const tab = TABS.find((t) => t.id === (current==='confirmacoes'?'cadeia':current));
+  if(current==='universo')document.body.classList.add('universe-open');
+  let view;
+  if(current==='enviar'||current==='receber'){
+    if(activeTransfer?.id===current)view=activeTransfer.view;
+    else{endTransfer();const own=new Set();view=tab.view(ctx,render,own);activeTransfer={id:current,view,cleanup:own};}
+  }else{if(activeTransfer)transferHost.append(activeTransfer.view);view=tab.view(ctx,render,cleanup);}
+  if(current==='universo'){const notice=transferNotice();if(notice)view.append(notice);}
+  main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view));
+  if(current==='universo'){view.blokunOpen?.(homeIntent);homeIntent='universo';}
+  else if(w.ready&&w.protected)document.body.classList.add('product-shell','single-return');
   updateHeader();
-  if (PUBLIC.has(route)) return shell(ROUTES[route](ctx, nav, cleanup, arg));
-  if (w.exists && w.locked) return shell(lockScreen(ctx, () => { resumeInternet(); render(); }, cleanup));
-  if (!w.exists) return shell(welcome(ctx, () => render()));
-  if (w.ready && !w.protected) return shell(pinSetup(ctx, () => { resumeInternet(); render(); }, cleanup));
-  shell(ROUTES[route](ctx, nav, cleanup, arg));
 }
 
-// ---------------------------------------------------------------- trava automática
-let hiddenAt = 0, lastTouch = Date.now();
+function clearSessionView() {
+  endTransfer();
+  clearView();
+  ctx.transferRecord = null;
+  document.querySelector('.notices')?.replaceChildren();
+  clearDiagnostic();
+  brandBtn.disabled = true;
+  heightEl.classList.add('hidden');
+  main.replaceChildren();
+}
+
+function pauseMining() {
+  if (!ctx?.wallet) return;
+  const miner = getMiner(ctx);
+  if (miner.running) miner.stop();
+}
+
 async function lockNow() {
-  if (!ctx?.wallet.protected || ctx.wallet.locked) return;
+  if (locking || !ctx?.wallet.protected || ctx.wallet.locked) return;
   locking = true;
-  try { await ctx.wallet.lock(); } finally { locking = false; }
-  route = 'inicio'; render();
+  deadline = 0;
+  const mining = getMiner(ctx).running;
+  clearSessionView();
+  ctx.net.stop();
+  if (mining) await ctx.wallet.lock();
+  else ctx.wallet.closeSession();
+  locking = false;
+  current = 'luz'; homeIntent = 'universo';
+  history.replaceState(null, '', location.pathname + location.search);
+  render(true);
 }
-document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? Date.now() : 0; check(); });
-for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true });
-function check() {
-  if (!ctx?.wallet.ready || !ctx.wallet.protected || locking) return;
-  if (shouldLock({ now: Date.now(), lastTouch, hiddenAt, route, visible: !document.hidden })) lockNow();
+// Explicit locally started transfer: finite foreground allowance; never renewed by packets.
+let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;
+function checkLock(){
+  if(pageLeaving||locking||!ctx?.wallet.ready||!ctx.wallet.protected||ctx.wallet.locked)return;
+  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,route:activeTransfer?.id||current,visible:!document.hidden})){
+    void lockNow();
+  }
 }
-setInterval(check, 10_000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hiddenAt=Date.now();checkLock();}
+  else{checkLock();hiddenAt=0;}
+});
+for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted)lastTouch=Date.now();},{passive:true});
+setInterval(checkLock,5000);
 
-// ---------------------------------------------------------------- internet
-const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
-function resumeInternet() { if (networkOptIn(kv)) ctx.net.start(); }
-
-// ---------------------------------------------------------------- avisos discretos
-function notice(text, kind = 'ok') {
-  let host = document.querySelector('.notices');
-  if (!host) { host = h('div', { class: 'notices' }); document.body.append(host); }
-  const el = h('button', { type: 'button', class: `notice n-${kind}` }, h('i'), text);
-  host.replaceChildren(el);
-  requestAnimationFrame(() => el.classList.add('show'));
-  const close = () => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); };
-  el.onclick = close; setTimeout(close, 4200);
+function show(id) {
+  if (!ctx || pageLeaving || locking) return;
+  if(id==='trancar'){deadline=0;void lockNow();return;}
+  if(activeTransfer&&id!==activeTransfer.id){
+    if(id==='transacao'&&ctx.transferRecord?.receipt!=='history')endTransfer();
+    else if(!activeTransfer.view.dataset.keepTransfer)endTransfer();
+    else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
+  }
+  if(id!==current&&!activeTransfer)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
+  if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
+    const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
+    if(existing?.blokunOpen){existing.blokunOpen(id);return;}
+    homeIntent=id;render(true);return;
+  }
+  current = id;
+  history.replaceState(null, '', `#${id}`);
+  render(true);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// ---------------------------------------------------------------- abertura
+addEventListener('online', updateHeader);
+addEventListener('offline', updateHeader);
+addEventListener('storage', event => {
+  if (ctx?.net.running && (event.key === 'blokun.net.on' || event.key === null) && event.newValue !== '1') ctx.net.stop();
+});
+addEventListener('blokun:go', (e) => show(e.detail));
+addEventListener('pagehide', () => {
+  pageLeaving = true;
+  if (!ctx) { clearView(); bootWallet?.closeSession(); return; }
+  clearSessionView();
+  ctx.wallet.closeSession();
+  ctx.net.destroy();
+  const miner = getMiner(ctx);
+  if (miner.running) miner.stop();
+});
+addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
+
 async function boot() {
-  const boot = document.getElementById('boot');
-  const say = (t) => { if (boot) boot.textContent = t; };
+  clearDiagnostic();
+  if (fromHash === 'guia') {
+    document.body.classList.add('product-shell');
+    heightEl.classList.add('hidden');
+    main.replaceChildren(guideView({ publicMode: true }));
+    return;
+  }
   let chain;
-  try { chain = await new Chain(indexedDbChainStore(`blokun-${NET.id}`)).init({ onProgress: (i, total) => say(`conferindo blocos guardados · ${i}/${total}`) }); }
-  catch (e) { console.error(e); chain = await new Chain(memoryChainStore()).init(); toast('armazenamento indisponível: a cadeia fica só nesta sessão', 'err', 7000); }
-  const wallet = new KeyWallet(localKeyStore(`blokun.keys.${NET.id}`));
+  const publicScan = fromHash === 'scan';
+  const wallet = publicScan ? null : new KeyWallet(localKeyStore());
+  bootWallet = wallet;
+  let request;
+  if (wallet) {
+    document.body.classList.add('product-shell','auth-shell');
+    heightEl.classList.add('hidden');
+    request = await new Promise(resolve => {
+      const start = () => {
+        if (wallet.locked) renderPin(wallet, () => resolve({}));
+        else resolve({ create: !wallet.exists });
+      };
+      const restore = wallet.exists ? null : async phrase => {
+        await phraseToSeed(phrase);
+        if (!pageLeaving) resolve({ phrase });
+      };
+      // Neither the welcome screen nor the PIN waits for IndexedDB, chain replay or relays.
+      main.replaceChildren(welcomeScreen(start, restore));
+    });
+    if (pageLeaving) return;
+    current = 'universo';
+    main.replaceChildren(startup);
+  }
+  startupProgress('Lendo dados deste aparelho…');
+  await nextTask();
+  if (pageLeaving) return;
+  const store = indexedDbChainStore(`blokun-${NET.id}`, { onBlocked() {
+    bootMessage('Feche as outras abas ou janelas do Blokun para concluir a atualização. Esta tela continua sozinha.');
+    startupRetry.hidden = false;
+  } });
+  const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
+  let lastProgress = -Infinity, lastYield = performance.now(), lastPhase;
+  const progress = (checked, total, phase) => {
+    const now = performance.now();
+    if (phase !== lastPhase || now - lastProgress >= 350 || checked === total) {
+      lastPhase = phase;
+      lastProgress = now;
+      const label = phase === 'storage' ? 'Lendo blocos salvos' : phase === 'blocks' ? 'Verificando blocos' : 'Verificando pagamentos';
+      const count = total ? ` · ${checked.toLocaleString('pt-BR')}/${total.toLocaleString('pt-BR')}` : '…';
+      startupProgress(label + count);
+    }
+    if (phase !== 'storage' && now - lastYield >= 45) {
+      lastYield = now;
+      return nextTask();
+    }
+  };
+  try { chain = await new Chain(chainStore).init({ onProgress: progress }); }
+  catch (error) {
+    if (location.protocol !== 'file:') throw error;
+    chain = await new Chain(memoryChainStore()).init();
+  }
+  if (pageLeaving) return;
+  if (publicScan) {
+    document.body.classList.add('product-shell');
+    main.replaceChildren(publicIssuance(chain));
+    return;
+  }
+  if (request.create) await wallet.createNew();
+  if (request.phrase) {
+    startupProgress('Procurando sua carteira…');
+    await wallet.restore(request.phrase, chain);
+    wallet.state.backedUp = true;
+    wallet.save();
+  }
+  const pendingSends = [...(wallet.state.sent || [])].reverse().filter(payment => !chain.txLoc.has(payment.txidHex));
+  if (pendingSends.length) await progress(0, pendingSends.length, 'sent');
+  for (const [index, payment] of pendingSends.entries()) {
+    try {
+      const bytes = wallet.sentTx(payment.txidHex);
+      if (bytes) await chain.addTx(bytes, { quiet: true });
+    } catch (error) { console.error(error); }
+    await progress(index + 1, pendingSends.length, 'sent');
+    if (pageLeaving) return;
+  }
+  if (pageLeaving) return;
+  const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
-  ctx.miner = new Miner(chain, wallet, {});
-  ctx.field = new BlockField(field, chain);
   ctx.net = new NostrSync(chain, {
     store: kv,
-    retainFor: (address) => wallet.isMine(address),
-    onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
+    retainFor: address => wallet.isMine(address),
+    onStatus: st => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
   });
-  ctx.setInternet = (on) => { kv.set('blokun.net.on', on ? '1' : '0'); on ? ctx.net.start() : ctx.net.stop(); };
-  // O explorador público sincroniza mesmo sem carteira; a carteira trancada também acompanha a cadeia.
-  resumeInternet();
-
-  // confirmação automática: pagamento esperando bloco e ninguém minerando → minera devagar
-  let lastPool = 0;
-  setInterval(() => {
-    const m = ctx.miner, pool = chain.mempool.size;
-    if (!wallet.exists) return;
-    if (pool > lastPool) m.optOut = false;
-    lastPool = pool;
-    const syncing = ctx.net.running && ctx.net.connected > 0 && !ctx.net.synced;
-    if (pool > 0 && !m.running && !m.optOut && !syncing) { m.auto = true; m.start({ threads: 1 }).catch(() => { m.auto = false; }); updateHeader(); }
-    else if (pool === 0 && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
-  }, 4000);
-
-  // avisos de recebimento e confirmação
-  const seen = new Set(), waiting = new Map();
+  ctx.setInternet = (enabled) => {
+    if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
+    kv.set('blokun.net.on', enabled ? '1' : '0');
+    if (enabled) ctx.net.start();
+    else ctx.net.stop();
+  };
+  ctx.resumeInternet = () => {
+    // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
+    if (networkOptIn(kv) && wallet.ready && wallet.protected && !wallet.locked) ctx.net.start();
+  };
+  // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
+  const seenRecv = new Set();
+  const pendingSeen = new Map();
   let primed = false;
-  const watch = () => {
-    if (!wallet.ready) return;
-    for (const it of wallet.history(chain, 30)) {
+  const watchWallet = () => {
+    if (pageLeaving || locking || !wallet.ready) return;
+    const announce = primed && !activeTransfer && true;
+    const items = wallet.history(chain, 25);
+    for (const it of items) {
       if (it.kind === 'minerado') continue;
-      if (it.height == null) waiting.set(it.txid, it);
-      if (it.kind === 'recebido' && !seen.has(it.txid)) {
-        seen.add(it.txid);
-        if (primed) notice(`recebido +${fmtLMN(it.value, 4)} ${UNIT}${it.height == null ? ' · confirmando' : ''}`);
+      if (it.height == null) { pendingSeen.set(it.txid, it); }
+      if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
+        seenRecv.add(it.txid);
+        const openTx = () => {
+          ctx.transferRecord = { txid: it.txid, value: it.value, kind: it.kind, receipt: 'history' };
+          show('transacao');
+        };
+        if (announce && it.height != null && !pendingSeen.has(it.txid)) {
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'Recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `Confirmado no bloco #${it.height.toLocaleString('pt-BR')}`, onDetails: openTx });
+        } else if (announce && it.height == null) {
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'Pagamento chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'Aguardando confirmação em bloco', onDetails: openTx });
+        }
       }
     }
-    for (const [txid, it] of waiting) {
+    for (const [txid, it] of pendingSeen) {
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
-      waiting.delete(txid);
-      if (primed) notice(`${it.kind} ${fmtLMN(it.value, 4)} ${UNIT} · confirmado no bloco #${height.toLocaleString('pt-BR')}`);
+      pendingSeen.delete(txid);
+      if (announce) celebrate({
+        kind: 'confirmado',
+        amount: fmtLMN(it.value, 4),
+        title: `${it.kind === 'enviado' ? 'Envio' : 'Recebimento'} confirmado`,
+        sub: `tx ${txid.slice(0, 16)}`,
+        proof: `Bloco #${height.toLocaleString('pt-BR')}`,
+        onDetails: () => {
+          ctx.transferRecord = { txid, value: it.value, kind: it.kind, receipt: 'history' };
+          show('transacao');
+        },
+      });
     }
     primed = true;
   };
-  chain.onChange(() => { updateHeader(); watch(); });
+  let historyTimer;
+  const scheduleHistory = () => {
+    if (historyTimer || pageLeaving) return;
+    historyTimer = setTimeout(() => { historyTimer = null; watchWallet(); }, 180);
+  };
+  scheduleHistory();
 
-  fromHash();
+  chain.onChange(() => {
+    updateHeader();
+    scheduleHistory();
+  });
   render();
-  watch();
+  ctx.resumeInternet();
 }
-boot();
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { /* segue sem cache offline */ });
+boot().catch(() => {
+  bootWallet?.closeSession();
+  clearView();
+  ctx = null;
+  if (pageLeaving) return;
+  startupStatus.textContent = 'Não foi possível abrir os dados locais do Blokun.';
+  startupRetry.hidden = false;
+  main.replaceChildren(startup);
+}).finally(() => {
+  clearTimeout(stallTimer);
+  bootWallet = null;
+});
+
+// PWA: servido por HTTPS (GitHub Pages), guarda o app no aparelho para abrir em modo avião.
+if ('serviceWorker' in navigator && isSecureContext && /^https?:$/.test(location.protocol)) {
+  const link = document.createElement('link');
+  link.rel = 'manifest'; link.href = 'manifest.webmanifest';
+  document.head.append(link);
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { /* o arquivo único segue funcionando */ });
 }

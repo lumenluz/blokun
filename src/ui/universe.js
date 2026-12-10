@@ -1,0 +1,387 @@
+import {blockTexture as texture} from './block-material.js';
+import { h, svgIcon } from './dom.js';
+import {productCommands} from './product-shell.js';
+import {materialIcon} from './material-icon.js';
+import { blockGalaxyURL } from './block-field.js';
+import {CORE_ART} from './core-art.js';
+import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
+import { freshTipMatches } from '../transport/sync-evidence.js';
+import { receiveAddressCard } from './online-payment.js';
+import { confirmationLabel } from './payment-record.js';
+import { parseLMN, fmtLMN } from '../core/params.js';
+
+const TAU=Math.PI*2;
+const number=v=>Number(v).toLocaleString('pt-BR');
+function surface(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
+function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
+const layers=new Map();function artLayer(i){if(layers.has(i))return layers.get(i);const r=rng((Math.imul(i|0,2654435761)^0x85ebca6b)>>>0);const v={angle:r()*TAU,offsetX:(r()-.5)*.28,offsetY:(r()-.5)*.2,stars:Array.from({length:310},()=>({x:r(),y:r(),z:r(),r:.22+r()*.95,a:.09+r()*.55})),sat:Array.from({length:3},()=>({x:r(),y:r(),a:r()*TAU,s:.12+r()*.22}))};layers.set(i,v);while(layers.size>6)layers.delete(layers.keys().next().value);return v}
+export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
+  const {chain,wallet}=ctx;
+  // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
+  miner.h={};
+  const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia Blokun'});
+  const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.'});
+  const g=canvas.getContext('2d');
+  const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
+  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML='<circle cx="32" cy="32" r="26" fill="none" stroke="#d49b38" stroke-opacity=".75" stroke-width="2.4" stroke-dasharray="28 12.8" stroke-dashoffset="6"/><circle cx="32" cy="32" r="19" fill="none" stroke="#d49b38" stroke-opacity=".9" stroke-width="2.2" stroke-dasharray="20 9.8" stroke-dashoffset="4"/><polygon points="32,18 44,25 32,32 20,25" fill="#f5d08a"/><polygon points="20,25 32,32 32,46 20,39" fill="#b57d24"/><polygon points="44,25 32,32 32,46 44,39" fill="#d49b38"/>';
+  const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
+  const network=h('div',{class:'universe-network'},'Rede de teste · BLUN pós-quântico');
+  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
+    onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
+  const verification = h('span', { class: 'universe-verification', role: 'status' });
+  const balance=h('strong',{class:'universe-balance-value'},'—');
+  const pending=h('small',{class:'universe-pending'});
+    const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
+  const list=h('div',{class:'universe-list'});
+  const localBlocks=h('details',{class:'universe-local-blocks'},
+    h('summary',{class:'product-command'},svgIcon('chain',22),h('span',{},'Blocos locais')),list);
+  const commands=productCommands(true,localBlocks);
+  let disposed=false,raf=0,dirty=true,last=0,w=1,hh=1,dpr=1,quality=1,slow=0,fast=0,zoom=0,target=0,px=0,py=0,gx=0,gy=0;
+  let blocks=[],signature='',positions=[],selected=null,cubeBoundary=0;
+  const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
+  let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
+  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
+  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,internet,commands,mine);
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
+  const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
+  const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
+  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do Blokun'},h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
+  const walletContent=h('div',{class:'universe-wallet-content'});
+  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
+  const walletCleanup=new Set();
+  function closeWallet(){
+    for(const fn of walletCleanup){try{fn();}catch{}}walletCleanup.clear();
+    walletContent.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
+  }
+  function toggleWallet(force){
+    if(force===false||(!walletPanel.hidden&&force!==true)){closeWallet();return;}
+    if(!walletPanel.hidden)return;
+    commands.open=false;
+    walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
+    const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
+    const bondSummaryBadge=h('small',{class:'wallet-bond-badge'}),bondList=h('div',{class:'wallet-bond-list'}),bondStatus=h('p',{class:'wallet-bond-status',role:'status','aria-live':'polite'});
+    const minLock=chain.net.bondMinLockBlocks||20;
+    const bondAmountInput=h('input',{type:'text',inputmode:'decimal',placeholder:'Ex.: 10',ariaLabel:'Valor da caução em BLUN'});
+    const bondBlocksInput=h('input',{type:'number',min:String(minLock),step:'1',value:String(minLock),ariaLabel:'Prazo da caução em blocos'});
+    const bondBtn=h('button',{type:'button',class:'cta wallet-bond-btn',onclick:async()=>{
+      bondStatus.textContent='';
+      bondBtn.disabled=true;
+      try{
+        const fotons=parseLMN(bondAmountInput.value);
+        const blocks=Math.floor(Number(bondBlocksInput.value));
+        const guardAddr=await wallet.newAddress('caução-offline');
+        const {bytes,unlockHeight}=await wallet.createBond(chain,guardAddr,fotons,blocks,0);
+        const r=await chain.addTx(bytes);
+        if(r.status!=='aceita')throw new Error(r.reason||'Caução recusada');
+        bondAmountInput.value='';
+        bondStatus.textContent=`Caução de ${fmtLMN(fotons,4)} BLUN criada · destrava no bloco #${number(unlockHeight)}`;
+        paintWallet();
+      }catch(e){
+        bondStatus.textContent=e.message||'Não foi possível criar a caução';
+      }finally{
+        bondBtn.disabled=false;
+      }
+    }},'Travar caução 1x');
+    const bondPanel=h('details',{class:'wallet-bond'},
+      h('summary',{},h('span',{},'Caução offline (1x)'),bondSummaryBadge),
+      h('div',{class:'wallet-bond-body'},
+        h('p',{class:'wallet-bond-hint'},'Trave 1x antes de pagar sem internet. Se agir honestamente, 100% volta ao vencer o prazo.'),
+        h('div',{class:'wallet-bond-fields'},
+          h('label',{},h('span',{},'Valor (BLUN)'),bondAmountInput),
+          h('label',{},h('span',{},'Prazo (blocos)'),bondBlocksInput)),
+        bondBtn,
+        bondStatus,
+        bondList));
+    let historyTab='transferencias', historyPage=25, previous='';
+    const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},'Transferências');
+    const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},'Mineração');
+    const historyTabs=h('div',{class:'wallet-history-tabs',role:'tablist'},tabTransfers,tabMining);
+    function paintWallet(){
+      const b=wallet.balance(chain),allRows=wallet.history(chain,Infinity,{includeUnverified:true});
+      const transferRows=allRows.filter(x=>x.kind!=='minerado');
+      const miningRows=allRows.filter(x=>x.kind==='minerado');
+      const filtered=historyTab==='transferencias'?transferRows:miningRows;
+      const visible=filtered.slice(0,historyPage);
+      const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
+      if(sig===previous)return;previous=sig;
+      total.textContent=number(b.spendable/100000000)+' BLUN';
+      sub.textContent=[b.bonded?number(b.bonded/100000000)+' em caução':'',b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      bondSummaryBadge.textContent=b.bonded?`${fmtLMN(b.bonded,4)} BLUN ativa`:'inativa';
+      const activeBonds=b.coins?.bonded||[];
+      if(activeBonds.length){
+        bondList.replaceChildren(...activeBonds.map(item=>{
+          const left=Math.max(0,item.bond.unlockHeight-chain.height);
+          return h('div',{class:'wallet-bond-item'},h('b',{},`${fmtLMN(item.value,4)} BLUN`),h('small',{},`destrava no bloco #${number(item.bond.unlockHeight)} (faltam ${number(left)})`));
+        }));
+      }else{
+        bondList.replaceChildren(h('small',{class:'wallet-bond-empty'},'Nenhuma caução travada no momento.'));
+      }
+      tabTransfers.classList.toggle('on',historyTab==='transferencias');
+      tabMining.classList.toggle('on',historyTab==='mineracao');
+      tabTransfers.textContent=`Transferências (${number(transferRows.length)})`;
+      tabMining.textContent=`Mineração (${number(miningRows.length)})`;
+      const nodes=visible.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'Bloco #'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000))));
+      if(filtered.length>visible.length){
+        nodes.push(h('button',{type:'button',class:'wallet-load-more',onclick:()=>{historyPage+=40;previous='';paintWallet();}},`Mostrar mais (${number(filtered.length-visible.length)} restantes)`));
+      }
+      if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?'Nenhuma transferência ainda':'Nenhum bloco minerado ainda'));
+      else activity.replaceChildren(...nodes);
+    }
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+  }
+  commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
+  async function toggleMining(){
+    if(disposed||wallet.locked||document.hidden)return;
+    if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
+    if(miner.running){miner.stop();refresh();return;}
+    miningBusy=true;miningError='';const token=++miningIntent;refresh();
+    try{
+      if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
+        for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
+        if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
+      }
+      if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
+      await miner.start();
+    }catch(e){miningError=e.message;miner.stop();}
+    finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
+  }
+  root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
+  root.append(canvas,top,details,mineState,rewardState,dock,walletPanel);
+  cleanup.add(()=>{miningIntent++;closeWallet();});
+  function refreshConnection() {
+    const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
+    const message = overInternet ? 'Verificado via internet' : 'Sincronização pendente';
+    if (verification.textContent !== message) verification.textContent = message;
+    verification.dataset.verified = String(overInternet);
+    internet.dataset.verified = verification.dataset.verified;
+    const enabled = ctx.net.running;
+    internet.setAttribute('aria-checked', String(enabled));
+    internet.title = enabled ? 'Desligar a internet do Blokun' : 'Ligar a internet do Blokun';
+  }
+  refreshConnection();
+  for (const event of ['online', 'offline', 'blokun:net']) {
+    addEventListener(event, refreshConnection);
+    cleanup.add(() => removeEventListener(event, refreshConnection));
+  }
+  if(!g){root.classList.add('no-canvas');details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
+  const tiles=new Map(),tex=new Image(),ring=new Image();
+  tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Fundo de blocos indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
+  tex.src=blockGalaxyURL();ring.src=CORE_ART;
+  const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
+  const show=b=>{
+    selected=b.id;
+    const material=surface(192,192);material.className='universe-material';material.setAttribute('aria-hidden','true');
+    material.getContext('2d').drawImage(cached(tiles,b.id,k=>texture(k,b.candidate),24),0,0);
+    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>{ctx.scanBlock=b.hash;onNavigate('cadeia');}},'Abrir no Scan ›'):null),h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
+  };
+  function refresh(){
+    if(disposed||document.hidden)return;
+    refreshConnection();
+    const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
+    const bal=wallet.balance(chain);const val=bal.spendable;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
+    pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' BLUN pendentes':'',bal.immature?number(bal.immature/100000000)+' BLUN em maturação':''].filter(Boolean).join(' · ');
+    if(sig!==signature){blocks=next;signature=sig;
+      if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
+      list.replaceChildren(...blocks.filter(b=>!b.candidate).map(b=>h('button',{onclick:()=>{commands.open=false;show(b);}},'#'+number(b.height),h('span',{},b.height===0?'Gênese':'Validado'))));
+      invalidate();
+    }
+    const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
+    const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
+    const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
+  }
+  function resize(){
+    if(disposed)return;
+    // Never allocate a one-pixel canvas from a detached or transitional element.
+    const rect=canvas.getBoundingClientRect();
+    if(rect.width<16||rect.height<16)return;
+    w=rect.width;hh=rect.height;
+    cubeBoundary=tools.getBoundingClientRect().left-rect.left-12;
+    dpr=Math.min(window.devicePixelRatio||1,1.5*quality,Math.sqrt(1250000/(w*hh)));
+    const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(hh*dpr));
+    if(canvas.width!==bw||canvas.height!==bh){canvas.width=bw;canvas.height=bh;}
+    g.setTransform(bw/w,0,0,bh/hh,0,0);invalidate();
+  }
+  function change(v){if(!Number.isFinite(v))return;target=Math.max(-1e9,Math.min(1e9,target+v));invalidate();}
+  function invalidate(){dirty=true;if(!raf&&!disposed&&!document.hidden)raf=requestAnimationFrame(tick);}
+  function layer(index,scale,opacity,cx,cy){
+    if(opacity<.005)return;const l=artLayer(index),size=Math.max(w,hh)*1.65*scale;
+    const x=cx+wrap(px*(.19+scale*.035)+w/2,w)-w/2+l.offsetX*w,y=cy+wrap(py*(.19+scale*.035)+hh/2,hh)-hh/2+l.offsetY*hh;
+    g.save();g.globalAlpha=opacity;
+    if(tex.complete&&tex.naturalWidth){
+      g.save();g.translate(x,y);g.rotate(l.angle);g.drawImage(tex,-size/2,-size/2,size,size);g.restore();
+      for(const sat of l.sat){const sx=wrap(sat.x*w+px*.12,w),sy=wrap(sat.y*hh+py*.12,hh),d=sat.s*Math.min(w,hh)*Math.sqrt(scale);g.save();g.translate(sx,sy);g.rotate(sat.a);g.globalAlpha=opacity*.42;g.drawImage(tex,-d/2,-d/2,d,d);g.restore();}
+    }
+    for(let k=0;k<Math.round(l.stars.length*quality);k++){const st=l.stars[k],f=.25+st.z*.65,x=wrap(st.x*w+px*f,w),y=wrap(st.y*hh+py*f,hh),r=st.r*(.65+Math.min(1.2,scale)*.35);g.globalAlpha=opacity*st.a;g.fillStyle=st.z>.94?'#ddd4bc':'#c3c8ce';g.fillRect(x,y,r,r);}
+    g.restore();
+  }
+  const CUBE_VERTS=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+  const CUBE_FACES=[
+    [4,5,6,7],[1,0,3,2],[0,4,7,3],[5,1,2,6],[3,7,6,2],[0,1,5,4]
+  ];
+  const SUB_CUBES=[];
+  for(let ix=-1;ix<=1;ix++)for(let iy=-1;iy<=1;iy++)for(let iz=-1;iz<=1;iz++){
+    const d=Math.hypot(ix,iy,iz);
+    SUB_CUBES.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:d,phase:(ix*1.7+iy*2.3+iz*3.1)});
+  }
+  const LIGHT={x:-0.45,y:-0.72,z:0.53};
+  function drawHole(cx,cy,size,angle,now,active){
+    if(size<8)return;
+    const isMobile=w<768;
+    const scale=size*(isMobile?.068:.085);
+    const t=(now||0)*.00038*(active?1.7:1);
+    const rotY=t+angle*.7,rotX=.54+Math.sin(t*.55)*.14,rotZ=Math.cos(t*.38)*.08;
+    const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
+    const open=reduced()?0:miningBlend*(foundAt?Math.min(1,(performance.now()-foundAt)/1800):1);
+    const pulse=reduced()?0:(.5+.5*Math.sin(t*2.2));
+    const faces=[];
+    for(let ci=0;ci<SUB_CUBES.length;ci++){
+      const c=SUB_CUBES[ci];
+      const half=c.core?(0.43+open*0.18):(0.43-open*0.04);
+      const sp=0.89+open*(0.52+c.dist*0.32+pulse*0.10)+Math.sin(t*1.8+c.phase)*open*0.07;
+      const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
+      const pts=new Array(8);
+      for(let vi=0;vi<8;vi++){
+        const v=CUBE_VERTS[vi];
+        const vx=bx+v[0]*half,vy=by+v[1]*half,vz=bz+v[2]*half;
+        const x1=vx*cyR-vz*syR,z1=vx*syR+vz*cyR;
+        const y2=vy*cxR-z1*sxR,z2=vy*sxR+z1*cxR;
+        const x3=x1*czR-y2*szR,y3=x1*szR+y2*czR;
+        const persp=6.4/(6.4-z2*.48);
+        pts[vi]={x:x3*scale*persp,y:y3*scale*persp,z:z2,rx:x3,ry:y3,rz:z2};
+      }
+      for(let fi=0;fi<6;fi++){
+        const f=CUBE_FACES[fi];
+        const p0=pts[f[0]],p1=pts[f[1]],p2=pts[f[2]],p3=pts[f[3]];
+        const ux=p1.rx-p0.rx,uy=p1.ry-p0.ry,uz=p1.rz-p0.rz;
+        const wx=p2.rx-p0.rx,wy=p2.ry-p0.ry,wz=p2.rz-p0.rz;
+        const nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;
+        if(nz<=0)continue;
+        const nl=Math.hypot(nx,ny,nz)||1;
+        const lum=Math.max(0.06,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.72+.32);
+        faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core,ci,fi,ry:by});
+      }
+    }
+    faces.sort((a,b)=>a.z-b.z);
+    g.save();
+    g.translate(cx,cy);
+    const glow=g.createRadialGradient(0,0,scale*.2,0,0,scale*2.8);
+    glow.addColorStop(0,active?'rgba(201,187,146,0.20)':'rgba(166,155,130,0.09)');
+    glow.addColorStop(1,'rgba(8,10,13,0)');
+    g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*2.8,0,TAU);g.fill();
+    // Mineração: cada face que acende é uma tentativa de nonce; uma faixa de luz varre as
+    // camadas do bloco procurando o hash. Bloco achado: o cubo inteiro vira ouro e se fecha.
+    const now2=now||0,found=foundAt&&!reduced()?Math.max(0,1-(now2-foundAt)/1800):0;
+    const slot=Math.floor(now2/110),scan=Math.sin(now2*.0021)*1.35;
+    const tries=open*(.10+Math.min(.18,(miner.hashrate||0)/400000));
+    for(let i=0;i<faces.length;i++){
+      const f=faces[i];let l=f.lum,heat=found;
+      if(open>.02&&!reduced()){
+        const hsh=((Math.imul(f.ci*7+f.fi+1,2654435761)^Math.imul(slot,40503))>>>0)/4294967296;
+        if(hsh<tries)heat=Math.max(heat,.55+.45*(1-hsh/tries));
+        const band=Math.max(0,1-Math.abs(f.ry-scan)/.55)*open;
+        l=Math.min(1.15,l+band*.22);heat=Math.max(heat,band*.28);
+      }
+      const grad=g.createLinearGradient(f.p0.x,f.p0.y,f.p2.x,f.p2.y);
+      if(f.gold||heat>.5){
+        const r1=Math.round(68+150*l),g1=Math.round(60+134*l),b1=Math.round(46+98*l);
+        const r2=Math.round(42+110*l),g2=Math.round(38+98*l),b2=Math.round(30+70*l);
+        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
+      }else{
+        const r1=Math.round(36+132*l),g1=Math.round(40+134*l),b1=Math.round(44+134*l);
+        const r2=Math.round(18+90*l),g2=Math.round(21+92*l),b2=Math.round(24+94*l);
+        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
+      }
+      g.beginPath();
+      g.moveTo(f.p0.x,f.p0.y);g.lineTo(f.p1.x,f.p1.y);g.lineTo(f.p2.x,f.p2.y);g.lineTo(f.p3.x,f.p3.y);
+      g.closePath();
+      g.fillStyle=grad;
+      g.fill();
+      if(heat>0&&heat<=.5&&!f.gold){g.fillStyle=`rgba(226,178,96,${(heat*.5).toFixed(3)})`;g.fill();}
+      g.strokeStyle=(f.gold||heat>.5)?`rgba(225,210,172,${(0.22+l*.35).toFixed(2)})`:`rgba(200,206,212,${(0.14+l*.24).toFixed(2)})`;
+      g.lineWidth=0.65;
+      g.stroke();
+    }
+    g.restore();
+  }
+  function draw(){
+    if(w<16||hh<16)return;
+    const start=performance.now(),step=Math.log(4),q=zoom/step,index=Math.floor(q),f=q-index,blend=f*f*(3-2*f);
+    const side=hh<=470&&w>hh?240:0,topSpace=side?64:Math.min(155,hh*.24),bottomSpace=side?0:Math.min(182,hh*.29);
+    const cx=(w-side)*.5,cy=(topSpace+hh-bottomSpace)*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
+    g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
+    layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
+    const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
+    const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
+    g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22,now,active);g.restore();
+    const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
+    let n=0,drawnBlocks=0;positions=(active?blocks.slice(0,10):[]).map(b=>{
+      const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
+      const orbit=extent*.79*local/(1+z*.65);
+      let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
+      let size=Math.max(7,Math.min(25,19*local/(1+z*.55)));
+      if(b.candidate){x=ox;y=oy;size=0;}
+      if(active&&!reduced()&&!b.candidate){const path=accretionPath(now,i,extent,6200+i%3*600);return {block:b,x:ox+path.x,y:oy+path.y,size:size*path.scale,alpha:path.alpha};}
+      if(b.id===foundId&&foundAt&&!reduced()){
+        const t=Math.min(1,(now-foundAt)/1800),ease=1-(1-t)**3;
+        x=ox+(x-ox)*ease;y=oy+(y-oy)*ease;size=extent*.09*(1-ease)+size*ease;
+      }
+      return {block:b,x,y,size};
+    });
+    for(const p of [...positions].reverse()){
+      const size=p.size*2.65;
+      if(p.x+size/2>cubeBoundary||p.x+size/2<0||p.y+size/2<0||p.y-size/2>hh)continue;
+      if(p.block.candidate||p.block.height===0)continue;
+      p.drawn=true;
+      const image=cached(tiles,p.block.id,k=>texture(k,false),24);
+      g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();drawnBlocks++;
+    }
+    // O trabalho em andamento aparece como pontos de luz. Cubos representam blocos validados.
+    if(active&&!reduced()){
+      for(let j=0;j<8;j++){
+        const path=accretionPath(now,j,extent,6900+j%3*700,.92);
+        const x=ox+path.x,y=oy+path.y,size=1+2*path.scale;
+        g.save();g.globalAlpha=path.alpha;g.fillStyle='#d9bb82';g.beginPath();g.arc(x,y,size,0,TAU);g.fill();g.restore();
+      }
+    }
+    // The resting universe contains no decorative or historical block geometry.
+    canvas.dataset.visualBlocks=String(drawnBlocks);
+    canvas.dataset.chainHeight=String(chain.height);
+    canvas.dataset.depth=String(index);
+    if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
+    if(foundHeight!==null&&now-Number(rewardState.dataset.at||0)>3600){rewardState.replaceChildren();foundHeight=null;}
+    const cost=performance.now()-start;if(cost>25){slow++;fast=0;}else if(cost<9){fast++;slow=0;}else{slow=fast=0;}
+    if(slow>=5&&quality>.55){slow=0;quality=Math.max(.55,quality-.15);resize();}else if(fast>=120&&quality<1){fast=0;quality=Math.min(1,quality+.1);resize();}
+  }
+  function tick(t){raf=0;if(disposed||document.hidden)return;
+    const moving=Math.abs(target-zoom)>.001||Math.abs(gx-px)>.04||Math.abs(gy-py)>.04;
+    if(moving){const f=reduced()?1:1-Math.exp(-Math.min(80,Math.max(16,t-last))/65);zoom+=(target-zoom)*f;px+=(gx-px)*f;py+=(gy-py)*f;dirty=true;}
+    const mining=!!(miner.running&&miner.workers?.length),goal=mining?1:0;
+    miningBlend=reduced()?goal:miningBlend+(goal-miningBlend)*.12;
+    if(Math.abs(goal-miningBlend)<.005)miningBlend=goal;
+    const animation=!reduced()||foundHeight!==null;
+    if((dirty||animation)&&t-last>=32){last=t;dirty=false;draw();}
+    if(dirty||moving||animation)raf=requestAnimationFrame(tick);
+  }
+  const pts=new Map();let moved=0,dist=0;
+  const distance=()=>{const [a,b]=pts.values();return Math.hypot(a.x-b.x,a.y-b.y);};
+  canvas.addEventListener('pointerdown',e=>{if(pts.size>=2)return;if(!pts.size)moved=0;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});canvas.setPointerCapture?.(e.pointerId);if(pts.size===2){dist=distance();moved=99;}});
+  canvas.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===2){const d=distance();if(d>0&&dist>0)change(Math.log(d/dist));dist=d;}else{moved+=Math.hypot(dx,dy);gx+=dx;gy+=dy;invalidate();}});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,e=>{
+    if(type==='pointerup'&&pts.size===1&&pts.has(e.pointerId)&&moved<7){
+      const r=canvas.getBoundingClientRect();const p=positions.find(p=>p.drawn&&Math.hypot(p.x-e.clientX+r.left,p.y-e.clientY+r.top)<p.size);if(p&&reduced())show(p.block);
+    }
+    pts.delete(e.pointerId);dist=pts.size===2?distance():0;
+  });
+  canvas.addEventListener('wheel',e=>{e.preventDefault();change(Math.max(-1.2,Math.min(1.2,-e.deltaY*.002)));},{passive:false});
+  canvas.addEventListener('keydown',e=>{if(['+','=','-'].includes(e.key)){e.preventDefault();change(e.key==='-'?-.65:.65);}else if(e.key==='Home'){e.preventDefault();target=zoom=px=py=gx=gy=0;invalidate();}else if(e.key.startsWith('Arrow')){e.preventDefault();gx+=e.key==='ArrowLeft'?45:e.key==='ArrowRight'?-45:0;gy+=e.key==='ArrowUp'?45:e.key==='ArrowDown'?-45:0;invalidate();}});
+  const visibility=()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;}else{refresh();invalidate();}};
+  const timer=setInterval(()=>{refresh();const r=canvas.getBoundingClientRect();if(Math.abs(r.width-w)>1||Math.abs(r.height-hh)>1)resize();},1000),off=chain.onChange(refresh);
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
+  document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
+  cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
+  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  cleanup.add(()=>{miner.h={};});
+  refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
+  return root;
+}
