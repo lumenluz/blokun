@@ -168,7 +168,7 @@ export function lockScreen(ctx, onOpen, cleanup) {
   });
   cleanup?.add(close);
   return h('div', { class: 'screen genesis locked' }, h('div', { class: 'brand-big', html: logoSVG(54) }), pad.el,
-    h('button', { class: 'link', onclick: () => { if (confirm('Esqueceu a senha? Você pode apagar a carteira deste aparelho e restaurar com as 9 palavras. Sem as palavras, as moedas se perdem. Continuar?')) { wallet.wipe(); localStorage.removeItem(KEY); close(); onOpen(); } } }, 'esqueci a senha'));
+    h('button', { class: 'link', onclick: () => { if (confirm(`Esqueceu a senha? Você pode apagar a carteira deste aparelho e restaurar com as ${WORD_COUNT} palavras. Sem as palavras, as moedas se perdem. Continuar?`)) { wallet.wipe(); localStorage.removeItem(KEY); close(); onOpen(); } } }, 'esqueci a senha'));
 }
 
 /** Criar a senha (obrigatória): logo depois de acender, ou na primeira abertura de carteira antiga. */
@@ -220,7 +220,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
     phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
     shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;doneRow.hidden=false;
   }},materialIcon('shield',26),revealLabel);
-  const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),'Baixar cartão de backup (9 palavras)');
+  const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),`Baixar cartão de backup (${WORD_COUNT} palavras)`);
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent='Frase secreta';hide();toast('Frase guardada','ok');}},'Anotei no papel');
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
   const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':'Opções de segurança',title:'Opções de segurança'},materialIcon('menu',22)),
@@ -229,9 +229,9 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
       h('button',{class:'icon-btn',title:'Baixar cartão de backup (PNG)',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para gerar o cartão de backup',cleanup)&&!closed&&!wallet.locked)await downloadCard();}},svgIcon('light',18)),
       h('button',{class:'icon-btn',title:'Exportar chaves (backup)',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para exportar chaves',cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'blokun-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
       h('button',{class:'icon-btn',title:'Importar chaves',onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,'senha para importar chaves',cleanup))||closed)return;wallet.importBackup(await f.text());toast('Chaves restauradas','ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
-    h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,'senha para sair da carteira',cleanup))||closed)return;if(!confirm('Sair apaga as chaves DESTE aparelho. Sem as 9 palavras, você pode perder acesso às moedas. Continuar?'))return;wallet.wipe();go('luz');}},'Remover carteira deste aparelho'));
+    h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,'senha para sair da carteira',cleanup))||closed)return;if(!confirm(`Sair apaga as chaves DESTE aparelho. Sem as ${WORD_COUNT} palavras, você pode perder acesso às moedas. Continuar?`))return;wallet.wipe();go('luz');}},'Remover carteira deste aparelho'));
   cleanup.add(()=>{closed=true;hide();});
-  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},'Guarde suas 9 palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).'),phrase,doneRow,more);
+  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},`Guarde suas ${WORD_COUNT} palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).`),phrase,doneRow,more);
 }
 
 function onboarding(ctx, refresh) {

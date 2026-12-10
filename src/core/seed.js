@@ -5,7 +5,8 @@
 // (consoante-vogal-consoante-vogal-consoante). É um padrão público e auditável:
 // https://arxiv.org/html/0901.4016
 //
-// Semente = 128 bits aleatórios = 8 palavras + 1 palavra de checksum (16 bits do SHA-256).
+// Semente = 256 bits aleatórios = 16 palavras + 1 palavra de checksum (16 bits do SHA-256) = 17 palavras.
+// 256 bits porque um computador quântico (Grover) reduz pela metade a força de uma busca: 128 continua seguro.
 // A chave-mestra é derivada com PBKDF2-SHA256 (nativo da Web Crypto) com 210.000 iterações.
 
 import { randomBytes, textEncoder, bytesEqual } from './bytes.js';
@@ -14,7 +15,7 @@ import { sha256 } from './hash.js';
 const CONS = 'bdfghjklmnprstvz';
 const VOWS = 'aiou';
 const PBKDF2_ITERATIONS = 210000;
-const SEED_BYTES = 16;
+const SEED_BYTES = 32;
 /** Quantas palavras tem a frase (semente/2 + 1 de checksum). */
 export const WORD_COUNT = SEED_BYTES / 2 + 1;
 export const WORD_LETTERS = 5;
@@ -77,7 +78,7 @@ export async function phraseToSeed(phrase) {
 export async function deriveMaster(seed) {
   const key = await crypto.subtle.importKey('raw', seed, 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: textEncoder.encode('blokun/seed/v1'), iterations: PBKDF2_ITERATIONS },
+    { name: 'PBKDF2', hash: 'SHA-256', salt: textEncoder.encode('blokun/seed/v2'), iterations: PBKDF2_ITERATIONS },
     key,
     256,
   );
