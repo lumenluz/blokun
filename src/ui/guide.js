@@ -43,7 +43,7 @@ const SVG_IDEOLOGY = `
     <rect x="266" y="64" width="108" height="92" rx="14" fill="#0d1018" stroke="#ffb547" stroke-width="1.8"/>
     <polygon points="320,80 344,94 344,122 320,136 296,122 296,94" fill="#ffb547" fill-opacity=".14" stroke="#ffb547" stroke-width="1.6"/>
     <path d="M320 80v28m0 0l24-14m-24 14l-24-14m24 14v28" stroke="#ffd99a" stroke-width="1.2" opacity=".85"/>
-    <text x="320" y="150" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="monospace">blokun.html</text>
+    <text x="320" y="150" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="monospace">blokun.org</text>
   </g>
   <!-- Conexões P2P para aparelhos (direita) -->
   <path d="M374 96 C430 96, 445 58, 502 58" stroke="#7ef0ff" stroke-width="1.5" stroke-dasharray="4 4"/>
@@ -55,7 +55,7 @@ const SVG_IDEOLOGY = `
     <rect x="506" y="91" width="84" height="38" rx="9" fill="#0d1018" stroke="#ffb547" stroke-opacity=".6"/>
     <text x="548" y="114" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Notebook</text>
     <rect x="506" y="144" width="84" height="38" rx="9" fill="#0d1018" stroke="#6ef2b0" stroke-opacity=".6"/>
-    <text x="548" y="167" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Rádio / Offline</text>
+    <text x="548" y="167" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Explorador</text>
   </g>
 </svg>`;
 
@@ -133,66 +133,52 @@ const SVG_QUANTUM = `
 </svg>`;
 
 const SVG_CHANNELS = `
-<svg viewBox="0 0 640 215" xmlns="http://www.w3.org/2000/svg" fill="none">
-  <!-- Carteira origem -->
-  <rect x="28" y="72" width="110" height="70" rx="14" fill="#10131c" stroke="#ffb547" stroke-width="1.8"/>
-  <text x="83" y="103" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Sua Carteira</text>
-  <text x="83" y="122" text-anchor="middle" fill="#ffb547" font-size="10" font-family="monospace">Assina local</text>
-
-  <!-- 4 rotas -->
-  <path d="M138 90 C190 90, 195 36, 250 36" stroke="#7ef0ff" stroke-width="1.6"/>
-  <path d="M138 102 C190 102, 195 84, 250 84" stroke="#6ef2b0" stroke-width="1.6"/>
-  <path d="M138 112 C190 112, 195 132, 250 132" stroke="#ffb547" stroke-width="1.6"/>
-  <path d="M138 124 C190 124, 195 180, 250 180" stroke="#ffd99a" stroke-width="1.6"/>
-
-  <!-- Nós dos 4 canais -->
-  <rect x="250" y="18" width="166" height="36" rx="9" fill="#0b1018" stroke="#7ef0ff" stroke-opacity=".55"/>
-  <text x="333" y="40" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Internet · Relays Nostr</text>
-
-  <rect x="250" y="66" width="166" height="36" rx="9" fill="#0b1018" stroke="#6ef2b0" stroke-opacity=".55"/>
-  <text x="333" y="88" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Luz · QR animado</text>
-
-  <rect x="250" y="114" width="166" height="36" rx="9" fill="#0b1018" stroke="#ffb547" stroke-opacity=".55"/>
-  <text x="333" y="136" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Som · Modem 17-FSK</text>
-
-  <rect x="250" y="162" width="166" height="36" rx="9" fill="#0b1018" stroke="#ffd99a" stroke-opacity=".55"/>
-  <text x="333" y="184" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">Rádio · Áudio / .blokun</text>
-
-  <!-- Convergência no destino -->
-  <path d="M416 36 C460 36, 465 90, 502 90" stroke="#7ef0ff" stroke-width="1.4" stroke-dasharray="3 3"/>
-  <path d="M416 84 C460 84, 465 102, 502 102" stroke="#6ef2b0" stroke-width="1.4" stroke-dasharray="3 3"/>
-  <path d="M416 132 C460 132, 465 112, 502 112" stroke="#ffb547" stroke-width="1.4" stroke-dasharray="3 3"/>
-  <path d="M416 180 C460 180, 465 124, 502 124" stroke="#ffd99a" stroke-width="1.4" stroke-dasharray="3 3"/>
-
-  <rect x="502" y="72" width="110" height="70" rx="14" fill="#10131c" stroke="#6ef2b0" stroke-width="1.8"/>
-  <text x="557" y="103" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Destino</text>
-  <text x="557" y="122" text-anchor="middle" fill="#6ef2b0" font-size="10" font-family="monospace">Valida sozinho</text>
+<svg viewBox="0 0 640 200" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <rect x="18" y="72" width="118" height="56" rx="12" fill="#0d1018" stroke="#ffb547" stroke-width="1.6"/>
+  <text x="77" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Sua carteira</text>
+  <text x="77" y="114" text-anchor="middle" fill="#ffb547" font-size="10" font-family="monospace">assina com PIN</text>
+  <path d="M136 100 L182 100" stroke="#ffb547" stroke-width="1.6"/>
+  <rect x="182" y="30" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
+  <text x="238" y="52" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.damus.io</text>
+  <rect x="182" y="83" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
+  <text x="238" y="105" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">nos.lol</text>
+  <rect x="182" y="136" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
+  <text x="238" y="158" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.primal.net</text>
+  <path d="M182 47 L160 100 L182 153" stroke="#ffb547" stroke-width="1.2" stroke-opacity=".6"/>
+  <path d="M294 47 C330 47, 330 100, 360 100 M294 100 L360 100 M294 153 C330 153, 330 100, 360 100" stroke="#7ef0ff" stroke-width="1.3" stroke-dasharray="4 3"/>
+  <rect x="360" y="72" width="122" height="56" rx="12" fill="#0d1018" stroke="#7ef0ff" stroke-width="1.6"/>
+  <text x="421" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Cada aparelho</text>
+  <text x="421" y="114" text-anchor="middle" fill="#7ef0ff" font-size="10" font-family="monospace">valida sozinho</text>
+  <path d="M482 100 L516 100" stroke="#6ef2b0" stroke-width="1.6"/>
+  <rect x="516" y="72" width="106" height="56" rx="12" fill="#0a1614" stroke="#6ef2b0" stroke-width="1.6"/>
+  <text x="569" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Bloco</text>
+  <text x="569" y="114" text-anchor="middle" fill="#6ef2b0" font-size="10" font-family="monospace">confirmado</text>
 </svg>`;
 
 const SCENARIOS = [
   {
-    id: 'apagao',
-    tag: 'Apagão global',
-    title: 'E se a internet mundial cair de vez?',
-    badge: 'Offline-first',
+    id: 'sem-internet',
+    tag: 'Sem internet',
+    title: 'E se a minha internet cair?',
+    badge: 'Seguro',
     steps: [
-      ['1 · Troca física', 'Os aparelhos continuam pagando por QR (luz), som (microfone) ou rádio externo.'],
-      ['2 · Blocos locais', 'Qualquer aparelho continua minerando e validando assinaturas sem precisar de rede.'],
-      ['3 · Reencontro', 'Quando dois aparelhos se cruzam (ou via rádio), vale a cadeia válida com mais trabalho acumulado.'],
+      ['1 · O app abre', 'Instalado, o Blokun abre sem rede: você vê saldo, histórico e suas 9 palavras continuam valendo.'],
+      ['2 · Nada é gasto às cegas', 'Sem internet não há pagamento. É isso que impede alguém de gastar a mesma moeda duas vezes.'],
+      ['3 · Volta e sincroniza', 'Quando a conexão volta, o app baixa os blocos novos, confere tudo e segue de onde parou.'],
     ],
-    tech: 'Consenso PoW + regra da cadeia mais pesada · sincronia por localizador de blocos',
+    tech: 'App instalável (PWA) · consenso PoW + cadeia com mais trabalho · sincronia pelos relays',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
       <rect x="14" y="20" width="128" height="48" rx="10" fill="#0d111a" stroke="#ffb547" stroke-opacity=".6"/>
-      <text x="78" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Ilha A (Offline)</text>
-      <text x="78" y="57" text-anchor="middle" fill="#ffb547" font-size="9.5" font-family="monospace">Som · QR · Rádio</text>
+      <text x="78" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Sem rede</text>
+      <text x="78" y="57" text-anchor="middle" fill="#ffb547" font-size="9.5" font-family="monospace">Saldo visível</text>
       <path d="M148 44h48" stroke="#7ef0ff" stroke-width="1.6" stroke-dasharray="4 3"/>
       <rect x="200" y="20" width="120" height="48" rx="10" fill="#0d111a" stroke="#7ef0ff" stroke-opacity=".6"/>
-      <text x="260" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Encontro</text>
-      <text x="260" y="57" text-anchor="middle" fill="#7ef0ff" font-size="9.5" font-family="monospace">Troca de blocos</text>
+      <text x="260" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Rede volta</text>
+      <text x="260" y="57" text-anchor="middle" fill="#7ef0ff" font-size="9.5" font-family="monospace">Baixa blocos</text>
       <path d="M326 44h48" stroke="#6ef2b0" stroke-width="1.6"/>
       <rect x="378" y="20" width="128" height="48" rx="10" fill="#0a1614" stroke="#6ef2b0" stroke-opacity=".7"/>
-      <text x="442" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Mesma Cadeia</text>
-      <text x="442" y="57" text-anchor="middle" fill="#6ef2b0" font-size="9.5" font-family="monospace">Maior trabalho vence</text>
+      <text x="442" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Mesma cadeia</text>
+      <text x="442" y="57" text-anchor="middle" fill="#6ef2b0" font-size="9.5" font-family="monospace">Conferida por você</text>
     </svg>`,
   },
   {
@@ -203,7 +189,7 @@ const SCENARIOS = [
     steps: [
       ['1 · Modelo UTXO', 'Cada moeda só existe inteira em um endereço. Ao gastar, ela é marcada como consumida na hora.'],
       ['2 · Trava W-OTS+', 'A carteira bloqueia qualquer tentativa de assinar duas transações com a mesma chave.'],
-      ['3 · Caução (Fase 2)', 'Em pagamentos offline sem internet, a Fase 2 cria caução automática que pune o fraudador.'],
+      ['3 · Bloco decide', 'Se duas transações disputam a mesma moeda, só a que entra no bloco vale. Por isso espere a confirmação.'],
     ],
     tech: 'UTXO estrito + bloqueio de índice W-OTS+ + verificação completa em cada aparelho',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
@@ -227,8 +213,8 @@ const SCENARIOS = [
     title: 'E se derrubarem o site, o GitHub ou atacarem os relays?',
     badge: 'Zero confiança',
     steps: [
-      ['1 · Relays não mandam', 'Os relays Nostr são apenas correios públicos. Eles não têm chaves e não conseguem criar 1 fóton.'],
-      ['2 · App imortal', 'Quem já abriu o Blokun tem o arquivo único salvo no aparelho (PWA ou blokun.html) e pode repassar via Bluetooth/pen drive.'],
+      ['1 · Relays não mandam', 'Os relays Nostr são apenas correios públicos. Eles não têm chaves e não conseguem criar 1 kostab.'],
+      ['2 · App conferível', 'O app instalado continua abrindo, e cada versão tem impressão digital SHA-256 pública para comparar com o código.'],
       ['3 · Validação local', 'Qualquer bloco adulterado enviado por um atacante falha no SHA-256 e é descartado na hora.'],
     ],
     tech: 'Content Security Policy (CSP) travada · build reproduzível com hash SHA-256',
@@ -243,7 +229,7 @@ const SCENARIOS = [
       <path d="M348 44h34" stroke="#6ef2b0" stroke-width="1.6"/>
       <rect x="386" y="20" width="120" height="48" rx="10" fill="#0a1614" stroke="#6ef2b0" stroke-opacity=".7"/>
       <text x="446" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">App segue vivo</text>
-      <text x="446" y="57" text-anchor="middle" fill="#6ef2b0" font-size="9.5" font-family="monospace">file:// · PWA</text>
+      <text x="446" y="57" text-anchor="middle" fill="#6ef2b0" font-size="9.5" font-family="monospace">PWA · hash público</text>
     </svg>`,
   },
   {
@@ -277,7 +263,7 @@ const SCENARIOS = [
     title: 'Por que um pagamento fica "pendente" antes de confirmar?',
     badge: 'Blocos',
     steps: [
-      ['1 · Chegada imediata', 'Quando alguém paga (internet, QR ou som), a assinatura W-OTS+ é validada na hora e entra na fila (mempool).'],
+      ['1 · Chegada imediata', 'Quando alguém paga pela internet, a assinatura W-OTS+ é validada na hora e entra na fila (mempool).'],
       ['2 · Gravação no cubo', 'A confirmação definitiva acontece quando qualquer aparelho da rede encontra o próximo bloco incluindo essa transação.'],
       ['3 · Maturação', 'Moedas recém-mineradas esperam 10 blocos para poderem ser gastas, evitando conflitos em disputas de cadeia.'],
     ],
@@ -304,7 +290,7 @@ const SCENARIOS = [
     steps: [
       ['1 · Zero poder especial', 'Não existe conta administradora, botão de congelar saldo ou taxa escondida no protocolo.'],
       ['2 · Código verificável', 'Todo o código é aberto e gera um arquivo único com hash SHA-256 conferível por qualquer pessoa.'],
-      ['3 · Lançamento justo', 'A rede de teste (teste-1) não tem valor e será zerada no lançamento oficial com data pública.'],
+      ['3 · Lançamento justo', 'A rede de testes (blokun-teste-1) não tem valor e será zerada no lançamento oficial, com data pública.'],
     ],
     tech: 'Protocolo aberto · 0% pré-mineração na rede oficial · validação independente',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
@@ -358,13 +344,13 @@ export function guideView({ publicMode = false } = {}) {
     h('header', { class: 'guide-hero' },
       h('div', { class: 'guide-mark', html: logoSVG(44) }),
       h('h1', { class: 'guide-title' }, 'Como o Blokun funciona'),
-      h('p', { class: 'guide-lead' }, 'Mapa visual do protocolo: dinheiro em matemática pura, protegido contra computação quântica e pronto para operar com ou sem internet.'),
+      h('p', { class: 'guide-lead' }, 'Mapa visual do protocolo: dinheiro em matemática pura, protegido contra computação quântica, com cada bloco público e conferido pelo seu próprio aparelho.'),
       h('nav', { class: 'guide-nav', 'aria-label': 'Seções do guia' },
         ...[
           ['ideia', 'Ideia'],
           ['mineracao', 'Cubos e Mineração'],
           ['quantico', 'Blokun vs Bitcoin'],
-          ['caminhos', '4 Caminhos'],
+          ['caminhos', 'Como o pagamento viaja'],
           ['cenarios', 'E se acontecer…?'],
         ].map(([id, label]) => h('button', { type: 'button', class: 'pill-b', onclick: () => jump(id) }, label))),
       openWallet),
@@ -372,12 +358,12 @@ export function guideView({ publicMode = false } = {}) {
     h('section', { id: 'guide-ideia', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
         h('span', { class: 'guide-kicker' }, '01 · IDEOLOGIA'),
-        h('h2', {}, 'Dinheiro reduzido a um único arquivo')),
-      diagram(SVG_IDEOLOGY, 'Arquivo único blokun.html conectando celulares, notebooks e rádio sem servidores centrais'),
+        h('h2', {}, 'Uma rede pública que você mesmo confere')),
+      diagram(SVG_IDEOLOGY, 'O app Blokun conectando celulares, notebooks e o explorador público sem servidor central'),
       h('div', { class: 'guide-grid-3' },
         h('div', { class: 'guide-card' }, h('b', {}, 'Zero servidor central'), h('p', {}, 'O app inteiro roda dentro do seu aparelho. Não existe empresa, banco ou login.')),
         h('div', { class: 'guide-card' }, h('b', {}, 'Validado por você'), h('p', {}, 'Seu celular confere cada bloco e cada assinatura sozinho, sem confiar em terceiros.')),
-        h('div', { class: 'guide-card' }, h('b', {}, 'Imortal e portável'), h('p', {}, 'Se um site cair, qualquer pessoa repassa o arquivo blokun.html por Bluetooth ou pen drive.')))),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Código aberto e conferível'), h('p', {}, 'Cada versão publicada tem impressão digital SHA-256. Qualquer pessoa compara o app que roda com o código no GitHub.')))),
 
     h('section', { id: 'guide-mineracao', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
@@ -389,8 +375,8 @@ export function guideView({ publicMode = false } = {}) {
         h('div', {}, h('b', {}, '50 BLUN'), h('span', {}, 'Recompensa inicial por cubo')),
         h('div', {}, h('b', {}, 'LWMA 60'), h('span', {}, 'Dificuldade se adapta a cada bloco')),
         h('div', {}, h('b', {}, '10 blocos'), h('span', {}, 'Maturação antes de gastar'))),
-      h('p', { class: 'guide-note' }, 'A rede emite um bolo fixo por dia dividido entre quem está minerando. Com poucas pessoas, quem minera recebe uma fatia maior; quando mais gente entra, a dificuldade sobe automaticamente. Na Fase 3, a prova de trabalho migra para Argon2id para que celulares e PCs comuns compitam de forma justa.'),
-      h('p', { class: 'guide-tech' }, 'SHA-256 PoW (→ Argon2id Fase 3) · Halving a cada 210.000 blocos · 1 BLUN = 100.000.000 fótons')),
+      h('p', { class: 'guide-note' }, 'A rede emite um bolo fixo por dia dividido entre quem está minerando. Com poucas pessoas, quem minera recebe uma fatia maior; quando mais gente entra, a dificuldade sobe automaticamente. Em estudo para a rede oficial: uma prova de trabalho que favoreça celulares e PCs comuns, só depois de auditada.'),
+      h('p', { class: 'guide-tech' }, 'Prova de trabalho SHA-256 · Halving a cada 210.000 blocos · 1 BLUN = 100.000.000 kostab')),
 
     h('section', { id: 'guide-quantico', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
@@ -399,19 +385,19 @@ export function guideView({ publicMode = false } = {}) {
       diagram(SVG_QUANTUM, 'Comparação entre ECDSA do Bitcoin vulnerável ao algoritmo de Shor e W-OTS+ do Blokun baseado em hash de uso único'),
       h('div', { class: 'guide-grid-2' },
         h('div', { class: 'guide-card' }, h('b', {}, 'Onde o Blokun avança sobre o Bitcoin'), h('p', {}, 'O Bitcoin usa assinaturas de curva elíptica (ECDSA), que um computador quântico suficientemente grande pode quebrar com o algoritmo de Shor. O Blokun usa W-OTS+, baseado apenas em hashes SHA-256 de uso único.')),
-        h('div', { class: 'guide-card' }, h('b', {}, 'Transparência técnica'), h('p', {}, 'Cada chave assina uma única vez e é descartada — o troco vai automaticamente para um endereço novo. O Blokun supera o Bitcoin em resistência pós-quântica e autonomia offline; já a força contra ataques de 51% cresce conforme mais pessoas mineram.'))),
-      h('p', { class: 'guide-tech' }, 'Assinaturas Winternitz W-OTS+ (304 bytes) · zero curva elíptica nas moedas · verificação pura em SHA-256')),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Transparência técnica'), h('p', {}, 'Cada chave assina uma única vez e é descartada — o troco vai automaticamente para um endereço novo. O Blokun supera o Bitcoin em resistência pós-quântica; já a força contra ataques de 51% cresce conforme mais pessoas mineram — numa rede nova ela ainda é pequena.'))),
+      h('p', { class: 'guide-tech' }, 'Rede de testes: W-OTS+ de 304 bytes · rede oficial: nível 5 (≈1,1 KB, hash de 256 bits) · zero curva elíptica nas moedas')),
 
     h('section', { id: 'guide-caminhos', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
         h('span', { class: 'guide-kicker' }, '04 · TRANSPORTE'),
-        h('h2', {}, '4 caminhos para enviar e sincronizar')),
-      diagram(SVG_CHANNELS, 'Uma carteira conectando-se por Internet Nostr, Luz QR, Som 17-FSK e Rádio externo'),
+        h('h2', {}, 'Como um pagamento viaja')),
+      diagram(SVG_CHANNELS, 'A carteira assina, os relays repassam, cada aparelho valida e um bloco grava'),
       h('div', { class: 'guide-grid-2' },
-        h('div', { class: 'guide-card' }, h('b', {}, 'Internet opcional (Nostr)'), h('p', {}, 'Sincroniza blocos e pagamentos por relays públicos quando há rede — desligável com 1 toque.')),
-        h('div', { class: 'guide-card' }, h('b', {}, 'Luz (QR animado)'), h('p', {}, 'Transfere pagamentos e blocos de tela para câmera, 100% em modo avião.')),
-        h('div', { class: 'guide-card' }, h('b', {}, 'Som (Modem 17-FSK)'), h('p', {}, 'Converte bytes em ondas sonoras para passar entre celulares, gravador ou fita K7.')),
-        h('div', { class: 'guide-card' }, h('b', {}, 'Rádio externo'), h('p', {}, 'Troca pacotes por áudio em rádio HT/LoRa ou por arquivos .blokun entre estações.')))),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Assinado no seu aparelho'), h('p', {}, 'A chave nunca sai do celular. O pagamento sai pronto e assinado, protegido pelo seu PIN.')),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Relays só repassam'), h('p', {}, 'Relays públicos (Nostr) entregam o pagamento e os blocos para todos. Eles não têm chave nem poder de mudar nada.')),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Todo aparelho confere'), h('p', {}, 'Quem recebe valida assinatura, saldo e regras sozinho. Pagamento inválido é descartado na hora.')),
+        h('div', { class: 'guide-card' }, h('b', {}, 'Só internet, por segurança'), h('p', {}, 'Pagamento sem internet abre espaço para gastar a mesma moeda duas vezes. Por isso o Blokun só confirma o que está na rede pública.')))),
 
     h('section', { id: 'guide-cenarios', class: 'guide-section guide-scenarios' },
       h('div', { class: 'guide-head' },
@@ -421,7 +407,7 @@ export function guideView({ publicMode = false } = {}) {
       ...SCENARIOS.map((item, idx) => scenarioCard(item, idx === 0))),
 
     h('footer', { class: 'guide-foot' },
-      h('p', { class: 'whisper' }, 'Rede atual: teste-1 (moedas de teste sem valor). O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
+      h('p', { class: 'whisper' }, 'Rede atual: blokun-teste-1 (moedas de teste, sem valor). O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
       openWallet ? h('button', {
         type: 'button',
         class: 'link',

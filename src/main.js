@@ -72,7 +72,7 @@ function updateHeader() {
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
-  heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no Blokun — sincronize por som, luz, texto ou arquivo';
+  heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no Blokun — sem internet não há pagamentos nem blocos novos. Ligue para sincronizar.';
 }
 
 function clearView() {
