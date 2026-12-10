@@ -12,7 +12,7 @@ Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
 ## Blocos
 
 - Cabeçalho de 81 bytes: versão, hash anterior, raiz Merkle, horário, alvo compacto e nonce de 8 bytes.
-- Prova de trabalho SHA-256. Blocos de até 256 KB. Sem caução offline: só existe pagamento pela rede pública.
+- Prova de trabalho Argon2id (RFC 9106; 4 MiB, t=1, p=1, sal "blokun/pow/v1") sobre o cabeçalho de 81 bytes; a identidade do bloco continua SHA-256(cabeçalho). Máquinas de minerar Bitcoin (SHA-256) não ajudam. Blocos de até 256 KB, um a cada 10 minutos, recompensa inicial de 50 BLUN. Sem caução offline: só existe pagamento pela rede pública.
 - Dificuldade LWMA sobre 60 blocos, alvo de 60 s (rede oficial: 600 s).
 - Horário maior que a mediana dos 11 anteriores e no máximo 2 h no futuro.
 - Tamanho máximo de 64 KB. A cadeia válida é a de mais trabalho acumulado.

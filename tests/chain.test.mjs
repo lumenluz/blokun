@@ -119,7 +119,7 @@ await test('emiss√£o do Scan acompanha a moeda criada, o halving e a reorganiza√
       if (hashMeetsTarget(hash, template.target)) break;
     }
     const result = await branch.addBlock(encodeBlock(header, [encodeTx(tx)]));
-    assert.equal(result.status, 'aceito');
+    assert.equal(result.status, 'aceito', result.reason);
   }
   await blockWithReward(chain, 17 * COIN, 1);
   assert.deepEqual(chain.issuance(), { mined: 17 * COIN, remaining: initial.cap - 50 * COIN, unclaimed: 33 * COIN, cap: initial.cap });

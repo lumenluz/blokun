@@ -1,11 +1,12 @@
 // Blokun — mineração de blocos da cadeia Blokun em Web Workers.
 //
 // Cada worker testa nonces no cabeçalho (81 bytes; nonce = últimos 8 bytes) até achar
-// SHA-256(cabeçalho) ≤ alvo.
+// Argon2id(cabeçalho) ≤ alvo (4 MiB por tentativa; redes antigas de teste: SHA-256).
 // O código do worker é serializado num Blob: funciona servido por HTTP ou dentro do HTML único offline.
 
 import { encodeBlock, targetBytes } from './block.js';
 import { NET, launchWait } from './params.js';
+import { NOBLE_ARGON2_SRC } from '../vendor/noble-argon2-src.js';
 
 function workerMain() {
   let running = false;
@@ -20,11 +21,22 @@ function workerMain() {
     const hi = m.hi >>> 0;
     base[73] = hi >>> 24; base[74] = (hi >>> 16) & 255; base[75] = (hi >>> 8) & 255; base[76] = hi & 255;
     let lo = 0, count = 0, last = performance.now();
-    const BATCH = 256;
+    const pow = m.pow && m.pow.algo === 'argon2id' ? m.pow : null;
+    const salt = new TextEncoder().encode('blokun/pow/v1');
+    const BATCH = pow ? 4 : 256;
     while (running) {
       const started = performance.now();
       let lastHash = null;
-      {
+      if (pow) {
+        for (let i = 0; i < BATCH && running; i++) {
+          const b = base.slice();
+          const n = (lo + i) >>> 0;
+          b[77] = n >>> 24; b[78] = (n >>> 16) & 255; b[79] = (n >>> 8) & 255; b[80] = n & 255;
+          const h = NobleArgon2.argon2id(b, salt, { t: pow.time, m: pow.memoryKiB, p: pow.parallelism, dkLen: 32 });
+          lastHash = h;
+          if (le(h, target)) { running = false; self.postMessage({ type: 'found', header: b }); break; }
+        }
+      } else {
         const bufs = new Array(BATCH), proms = new Array(BATCH);
         for (let i = 0; i < BATCH; i++) {
           const b = base.slice();
@@ -46,14 +58,14 @@ function workerMain() {
         count = 0; last = now;
       }
       if (lo === 0) { running = false; self.postMessage({ type: 'exhausted' }); }
-      if (running) await new Promise(resolve => setTimeout(resolve, Math.max(4, now - started)));
+      if (running) await new Promise(resolve => setTimeout(resolve, pow ? 0 : Math.max(4, now - started)));
     }
   };
 }
 
 const WORKER_URL = (() => {
   try {
-    const src = `(${workerMain.toString()})()`;
+    const src = `${NOBLE_ARGON2_SRC};\n(${workerMain.toString()})()`;
     return URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
   } catch { return null; }
 })();
@@ -108,7 +120,7 @@ export class Miner {
         if (m.type === 'exhausted') this._round();
       };
       const hi = (crypto.getRandomValues(new Uint32Array(1))[0] & 0xffffff00) | t;
-      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi });
+      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi, pow: this.chain.net.pow || null });
       this.workers.push(w);
     }
   }

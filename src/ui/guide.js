@@ -290,7 +290,7 @@ const SCENARIOS = [
     steps: [
       ['1 · Zero poder especial', 'Não existe conta administradora, botão de congelar saldo ou taxa escondida no protocolo.'],
       ['2 · Código verificável', 'Todo o código é aberto e gera um arquivo único com hash SHA-256 conferível por qualquer pessoa.'],
-      ['3 · Lançamento justo', 'A rede de testes não tem valor e será zerada no lançamento oficial, com data pública.'],
+      ['3 · Lançamento justo', 'Sem pré-mineração: a rede oficial abriu em 11/12/2026 às 00:01 e todo bloco é minerado por quem participa.'],
     ],
     tech: 'Protocolo aberto · 0% pré-mineração na rede oficial · validação independente',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
@@ -407,7 +407,7 @@ export function guideView({ publicMode = false } = {}) {
       ...SCENARIOS.map((item, idx) => scenarioCard(item, idx === 0))),
 
     h('footer', { class: 'guide-foot' },
-      h('p', { class: 'whisper' }, 'Rede de testes: moedas sem valor. O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
+      h('p', { class: 'whisper' }, 'O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
       openWallet ? h('button', {
         type: 'button',
         class: 'link',

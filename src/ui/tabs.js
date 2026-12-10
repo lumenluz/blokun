@@ -61,7 +61,7 @@ function eyeCam(onPacket, idle) {
 
 export const burst = (color) => window.dispatchEvent(new CustomEvent('blokun:burst', { detail: color }));
 export const go = (tab) => window.dispatchEvent(new CustomEvent('blokun:go', { detail: tab }));
-const FEE = 10_000; // 0,0001 BLUN por transação (rede de teste)
+const FEE = 10_000; // 0,0001 BLUN por transação
 const n = (v) => v.toLocaleString('pt-BR');
 
 function hashView(hex, zeros) {
@@ -290,7 +290,7 @@ export function welcomeScreen(start, restoreWallet = null) {
   const have = h('button', { class: 'choice-alt', type: 'button', onclick: () => { chooser.classList.add('hidden'); panel.classList.remove('hidden'); boxes[0].focus(); } }, 'Já tenho uma carteira');
   chooser.append(create, have);
   if (oldNetworkWallet()) chooser.append(h('p', { class: 'net-reset-note' },
-    'A rede foi reiniciada. Uma carteira da rede anterior não vale nesta: crie uma nova e guarde o cartão de backup outra vez.'));
+    'A rede oficial começou. Carteiras da rede de testes não valem aqui: crie uma nova e guarde o cartão de backup outra vez.'));
   if (keepTip) chooser.append(keepTip);
 
   // Restaurar: uma caixa por palavra.

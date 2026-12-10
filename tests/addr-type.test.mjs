@@ -16,7 +16,7 @@ ok((await addressFromText(text)).every(v => v === 9), 'endereço ida e volta');
 const t9 = await addressToText(addr, 9); refused = false;
 try { await addressFromText(t9); } catch (e) { refused = /suportado/.test(e.message); }
 ok(refused, 'endereço de tipo futuro: mensagem clara');
-const hrp = NET.hrp; NET.hrp = 'blk1'; const other = await addressToText(addr); NET.hrp = hrp;
-refused = false; try { await addressFromText(hrp + other.slice(4)); } catch { refused = true; }
+const hrp = NET.hrp, otherHrp = hrp === 'blk1' ? 'tblk1' : 'blk1'; NET.hrp = otherHrp; const other = await addressToText(addr); NET.hrp = hrp;
+refused = false; try { await addressFromText(hrp + other.slice(otherHrp.length)); } catch { refused = true; }
 ok(refused, 'endereço de outra rede não passa nem trocando o prefixo');
 console.log('✓ tipo de endereço: saída e texto carregam o tipo; tipo desconhecido e outra rede recusados');

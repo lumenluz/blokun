@@ -20,7 +20,7 @@ export const MAX_ORPHANS = 256;
 export const MAX_ORPHAN_BYTES = 16 * 1024 * 1024;
 import {
   HEADER_BYTES, BLOCK_VERSION, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
-  workOf, hashMeetsTarget, encodeBlock,
+  workOf, hashMeetsTarget, powHash, encodeBlock,
 } from './block.js';
 
 export function memoryChainStore() {
@@ -197,7 +197,7 @@ export class Chain {
   async _addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
     if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
     // Antes da abertura da rede nenhum bloco é aceito (ninguém minera em vantagem).
-    if (Date.now() / 1000 < this.net.genesisTime) return { status: 'inválido', reason: 'a rede ainda não abriu' };
+    if (this.clock() < this.net.genesisTime) return { status: 'inválido', reason: 'a rede ainda não abriu' };
     let blk;
     try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
     const hash = await headerHash(bytes.subarray(0, HEADER_BYTES));
@@ -208,7 +208,7 @@ export class Chain {
     if (!parent) {
       // Bloco sem pai conhecido: só guarda se tiver ao menos a prova de trabalho mínima da rede,
       // e com teto de quantidade e de bytes (senão qualquer um enche a memória com lixo).
-      if (blk.header.version !== BLOCK_VERSION || !hashMeetsTarget(hash, powLimit(this.net))) return { status: 'inválido', hex, reason: 'prova de trabalho insuficiente' };
+      if (blk.header.version !== BLOCK_VERSION || !hashMeetsTarget(await powHash(bytes.subarray(0, HEADER_BYTES), this.net), powLimit(this.net))) return { status: 'inválido', hex, reason: 'prova de trabalho insuficiente' };
       this._trimOrphans(bytes.length);
       const list = this.orphans.get(prevHex) || [];
       if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
@@ -217,7 +217,8 @@ export class Chain {
     }
     if (parent.status === 'invalid') return { status: 'inválido', hex, reason: 'descende de bloco inválido' };
 
-    const reason = await this._checkStateless(blk, hash, parent, trusted);
+    // Blocos já guardados neste aparelho foram conferidos ao chegar: não refaz o Argon2id ao abrir o app.
+    const reason = await this._checkStateless(blk, trusted ? null : await powHash(bytes.subarray(0, HEADER_BYTES), this.net), parent, trusted);
     if (reason) return { status: 'inválido', hex, reason };
 
     const txs = await this._decorate(blk.txs);
@@ -262,7 +263,7 @@ export class Chain {
     const h = blk.header;
     if (h.version !== BLOCK_VERSION) return 'versão de bloco desconhecida';
     if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
-    if (!hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
+    if (hash && !hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
     if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
     if (!trusted && h.time > this.clock() + this.net.maxFutureSeconds) return 'horário no futuro (relógio adiantado?)';
     if (!blk.txs.length || !blk.txs[0].tx.coinbase) return 'primeira transação não é coinbase';

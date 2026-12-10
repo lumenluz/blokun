@@ -105,13 +105,24 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
   const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},'protocolo monetário pós-quântico'));
+  // O bloco zero da rede oficial é fechado minutos antes da abertura (com o último bloco do Bitcoin,
+  // que ninguém sabe antes): quem abriu o app mais cedo recarrega sozinho para pegar essa versão.
+  async function reloadIfNewBuild(){
+    try{
+      const mine=document.querySelector('meta[name="blokun-build"]')?.content;if(!mine)return;
+      const html=await (await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'})).text();
+      const live=html.match(/<meta name="blokun-build" content="([a-f0-9]+)"/)?.[1];
+      if(live&&live!==mine)location.reload();
+    }catch{}
+  }
   // Contagem até a abertura da rede: a mineração só libera na hora marcada, sozinha.
   const launchTime=h('strong',{}),launchAt=new Date(chain.net.genesisTime*1000);
   const launch=h('div',{class:'universe-launch',role:'timer','aria-live':'off',hidden:true},h('small',{},'a rede abre em'),launchTime,
     h('small',{},launchAt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' às '+launchAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})));
   const tickLaunch=()=>{const s=launchWait(chain.net);launch.hidden=!s;mine.disabled=!!s;root.classList.toggle('pre-launch',!!s);
     if(s){const p=n=>String(n).padStart(2,'0');launchTime.textContent=`${p(Math.floor(s/3600))}:${p(Math.floor(s/60)%60)}:${p(s%60)}`;}
-    else if(launchTimer){clearInterval(launchTimer);launchTimer=0;refresh();}};
+    else if(launchTimer){clearInterval(launchTimer);launchTimer=0;refresh();void reloadIfNewBuild();}
+    if(s&&s%300===0)void reloadIfNewBuild();};
   let launchTimer=launchWait(chain.net)?setInterval(tickLaunch,1000):0;tickLaunch();
   cleanup.add(()=>{if(launchTimer)clearInterval(launchTimer);});
   root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,dock,walletPanel);

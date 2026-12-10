@@ -7,6 +7,7 @@
 import { concatBytes, u32be, readU32be, u16be, readU16be, bytesToBig, bigToBytes, toHex } from './bytes.js';
 import { sha256 } from './hash.js';
 import { encodeTx, decodeTx } from './tx.js';
+import { argon2id } from '../vendor/noble-argon2.js';
 
 export const HEADER_BYTES = 81;
 export const BLOCK_VERSION = 1;
@@ -26,6 +27,7 @@ export function decodeHeader(u8, off = 0) {
     nonce: u8.slice(off + 73, off + 81),
   };
 }
+
 
 export async function headerHash(headerBytes) {
   return sha256(headerBytes);
@@ -88,6 +90,19 @@ export function targetToCompact(target) {
 /** Trabalho esperado para achar um hash ≤ alvo. */
 export function workOf(target) {
   return (1n << 256n) / (target + 1n);
+}
+
+/**
+ * Prova de trabalho do cabeçalho. A identidade do bloco continua sendo SHA-256(cabeçalho);
+ * a prova é Argon2id (usa memória: máquinas de minerar Bitcoin não aceleram).
+ */
+export const POW_SALT = new TextEncoder().encode('blokun/pow/v1');
+export async function powHash(headerBytes, net) {
+  const pow = net?.pow;
+  if (pow?.algo === 'argon2id') {
+    return argon2id(headerBytes, POW_SALT, { t: pow.time, m: pow.memoryKiB, p: pow.parallelism, dkLen: 32 });
+  }
+  return headerHash(headerBytes);
 }
 
 export function hashMeetsTarget(hash, target) {

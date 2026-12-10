@@ -27,7 +27,7 @@ const errors = [];
 
 async function device(name) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-  await ctx.addInitScript(() => { globalThis.BLOKUN_TEST_GENESIS = 1796860800; });
+  await ctx.addInitScript(() => { globalThis.BLOKUN_TEST_GENESIS = 1796860800; globalThis.BLOKUN_TEST_POW = 'sha256'; globalThis.BLOKUN_TEST_MATURITY = 10; });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
   await p.goto(URL0); await p.waitForTimeout(1200);
@@ -51,7 +51,7 @@ try {
 
   await B.getByRole('button', { name: 'Receber' }).first().click();
   const addrB = (await until(async () => (await B.locator('code.payment-address').first().innerText()).trim() || null, 20000))?.trim();
-  step(!!addrB?.startsWith('tblk1'), `B mostrou endereço ${addrB?.slice(0, 14)}…`);
+  step(!!addrB?.startsWith('blk1'), `B mostrou endereço ${addrB?.slice(0, 14)}…`);
 
   await A.getByRole('button', { name: 'Mineração' }).click();
   const saldo = await until(async () => { const s = await A.locator('.universe-balance-value').innerText(); return s && s !== '0,00' && s !== '—' ? s : null; }, 300000, 3000);
@@ -63,7 +63,7 @@ try {
   step(relayBlocks > 0, `relay guardou ${relayBlocks} blocos publicados por A`);
 
   await A.getByRole('button', { name: 'Transferir' }).first().click(); await A.waitForTimeout(1500);
-  await A.locator('input[placeholder^="tblk1"]').fill(addrB);
+  await A.locator('input[placeholder^="blk1"]').fill(addrB);
   await A.locator('input[placeholder="0,00"]').fill(VALOR);
   await A.getByRole('button', { name: 'Revisar envio' }).click(); await A.waitForTimeout(800);
   await A.getByRole('button', { name: /^Enviar$/ }).click(); await A.waitForTimeout(1000);

@@ -1,14 +1,13 @@
 // Blokun · relay — arquivo público 24 h da rede Blokun, em Cloudflare Workers + Durable Objects (SQLite).
 // Fala Nostr (NIP-01) só para os eventos da rede: kind 4747 (bloco) e 4748 (pagamento) com tag t=blokun-*.
 // Não decide nada: os aparelhos conferem cada bloco e cada assinatura. O relay só guarda e repassa.
-// Antispam barato: tamanho máximo, id conferido, assinatura Schnorr (BIP-340) e, para blocos,
-// prova de trabalho mínima da rede no cabeçalho.
+// Antispam barato: tamanho máximo, id conferido, assinatura Schnorr (BIP-340) e limite por IP.
+// A prova de trabalho (Argon2id) quem confere é cada aparelho.
 // (o arquivo final é gerado por relay/build.mjs: biblioteca noble-schnorr + este código)
 
 const KINDS = new Set([4747, 4748]);
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
 const MAX_TX_KEEP = 5000;
-const MIN_POW_BITS = 16;
 const SIG = 1120, OUT = 8 + 1 + 32;
 const RATE = { 4747: 60, 4748: 60 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -17,7 +16,6 @@ const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const tag = (ev, k) => ev.tags.find((t) => Array.isArray(t) && t[0] === k)?.[1];
 
 async function sha256(u8) { return new Uint8Array(await crypto.subtle.digest('SHA-256', u8)); }
-function zeroBits(h) { let n = 0; for (const b of h) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; } return n; }
 
 async function check(ev) {
   if (!ev || typeof ev !== 'object') return 'invalid: evento';
@@ -40,7 +38,7 @@ async function check(ev) {
     if (bytes.length < 81) return 'invalid: bloco curto';
     const hh = await sha256(bytes.subarray(0, 81));
     if (hex(hh) !== x) return 'invalid: hash do bloco';
-    if (zeroBits(hh) < MIN_POW_BITS) return 'invalid: prova de trabalho';
+    // A prova de trabalho (Argon2id, 4 MiB) é conferida por cada aparelho; o relay só confere a identidade do bloco.
     const h = tag(ev, 'h');
     if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
   } else {

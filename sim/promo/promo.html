@@ -1,0 +1,54 @@
+<!doctype html><meta charset="utf-8">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+html,body{margin:0;background:#07080a}
+.f{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 55%,#16181d 0%,#08090b 62%,#050506 100%);font-family:Inter,system-ui,sans-serif;color:#ece9e2}
+.f canvas{position:absolute;inset:0}
+.c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.wm{font-weight:300;letter-spacing:.32em;margin-right:-.32em}
+.tg{font-weight:500;letter-spacing:.26em;text-transform:uppercase;color:#a9aaa6}
+.gold{color:#f0d28f;text-shadow:0 0 30px #e7b45a55}
+.mono{font-family:'JetBrains Mono',monospace}
+.pill{border:1px solid #e7c4773a;background:#0f1114d9;border-radius:22px;box-shadow:0 18px 50px #000a,inset 0 1px 0 #ffffff10}
+</style>
+<body><div id="root"></div>
+<script type="module">
+import { logoSVG } from '/src/ui/brand.js';
+import { isoCube } from '/src/ui/block-network.js';
+const P = new URLSearchParams(location.search), kind = P.get('k');
+const S = { avatar:[400,400], banner:[1500,500], launch:[1600,900], pq:[1600,900], twofa:[1600,900], words:[1600,900], historia:[1600,900] }[kind];
+const f = document.createElement('div'); f.className='f'; f.style.width=S[0]+'px'; f.style.height=S[1]+'px'; root.append(f);
+// fundo: blocos ligados e se fragmentando (mesma arte do app)
+const cv = document.createElement('canvas'); cv.width=S[0]*2; cv.height=S[1]*2; cv.style.width=S[0]+'px'; cv.style.height=S[1]+'px'; f.append(cv);
+const g = cv.getContext('2d'); g.scale(2,2);
+let seed = {avatar:3,banner:7,launch:11,pq:5,twofa:9,words:13,historia:17}[kind];
+const rnd = () => (seed = (seed*16807)%2147483647)/2147483647;
+if (kind !== 'avatar') {
+  const pts=[]; for(let i=0;i<(kind==='banner'?34:46);i++){ pts.push([rnd()*S[0], rnd()*S[1], 8+rnd()*22, rnd()<.12]); }
+  g.strokeStyle='rgba(200,200,210,.07)'; g.lineWidth=1;
+  for(const a of pts) for(const b of pts){ const d=Math.hypot(a[0]-b[0],a[1]-b[1]); if(d>20&&d<S[0]/6){g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();}}
+  for(const [x,y,s,gold] of pts){ const dx=x-S[0]/2, dy=y-S[1]/2; if(Math.abs(dx)<S[0]*.28&&Math.abs(dy)<S[1]*.3) continue; isoCube(g,x,y,s,0.42,0.55,gold); }
+}
+const big = (n, sz) => `<div style="filter:drop-shadow(0 0 ${sz/3}px #e7b45a33)">${logoSVG(sz,{glow:true})}</div>`;
+const c = document.createElement('div'); c.className='c'; f.append(c);
+const T = {
+ avatar: `${big(0,260)}`,
+ banner: `<div style="display:flex;align-items:center;gap:34px;margin-left:330px">${big(0,120)}<div style="text-align:left"><div class="wm" style="font-size:64px">Blokun</div><div class="tg" style="font-size:15px;margin-top:14px">protocolo monetário pós-quântico</div><div class="mono gold" style="font-size:17px;margin-top:20px;letter-spacing:.08em">blokun.org</div></div></div>`,
+ launch: `${big(0,150)}<div class="wm" style="font-size:78px;margin-top:26px">Blokun</div><div class="tg" style="font-size:17px;margin-top:16px">rede pública de testes</div>
+   <div class="pill" style="margin-top:44px;padding:26px 60px"><div class="tg" style="font-size:14px">abre em</div><div class="mono gold" style="font-size:66px;margin-top:12px;letter-spacing:.04em">11/12 · 00:01</div><div class="tg" style="font-size:13px;margin-top:12px">horário de Brasília · blokun.org</div></div>`,
+ pq: `${big(0,110)}<div style="font-size:60px;font-weight:300;margin-top:30px;line-height:1.15">Assinaturas feitas para<br><span class="gold">resistir a computador quântico</span>.</div>
+   <div class="mono" style="font-size:20px;color:#b9b2a3;margin-top:30px;letter-spacing:.06em">W-OTS+ nível 5 · SHA-256 · 21 milhões de BLUN · código aberto</div>`,
+ twofa: `${big(0,110)}<div style="font-size:60px;font-weight:300;margin-top:30px;line-height:1.15">2FA dentro da regra da rede:<br><span class="gold">dois aparelhos</span> para gastar.</div>
+   <div class="mono" style="font-size:20px;color:#b9b2a3;margin-top:30px;letter-spacing:.06em">sem servidor · sem empresa no meio · desde o bloco zero</div>`,
+ historia: `<div style="display:grid;grid-template-columns:auto 1fr;gap:16px 34px;text-align:left;align-items:baseline;font-size:30px;font-weight:300;line-height:1.3">
+   <span class="mono gold" style="font-size:24px">2008</span><span>Ninguém queria. Um PDF e uma ideia.</span>
+   <span class="mono gold" style="font-size:24px">2010</span><span>10 mil bitcoins pagaram duas pizzas.</span>
+   <span class="mono gold" style="font-size:24px">2025</span><span>Um bitcoin passou de US$ 120 mil.</span>
+   <span class="mono gold" style="font-size:24px">2026</span><span>As assinaturas dele ainda não são pós-quânticas.</span></div>
+   <div style="display:flex;align-items:center;gap:26px;margin-top:56px">${big(0,90)}<div style="text-align:left"><div style="font-size:44px;font-weight:300">Blokun nasce <span class="gold">pós-quântico</span>.</div><div class="tg" style="font-size:14px;margin-top:12px">do zero · sem pré-mineração · código aberto · blokun.org</div></div></div>`,
+ words: `${big(0,110)}<div style="font-size:60px;font-weight:300;margin-top:30px;line-height:1.15">Sua carteira são <span class="gold">17 palavras</span>.<br>Nenhum servidor guarda por você.</div>
+   <div class="mono" style="font-size:20px;color:#b9b2a3;margin-top:30px;letter-spacing:.06em">256 bits · minere e pague direto do navegador · blokun.org</div>`,
+}[kind];
+c.innerHTML = T;
+await document.fonts.ready; document.body.dataset.ready='1';
+</script>

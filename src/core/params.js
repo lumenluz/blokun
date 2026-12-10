@@ -13,14 +13,15 @@ export const NETWORKS = {
     initialReward: 50 * COIN,
     halvingInterval: 210_000,
     maxSupply: 21_000_000 * COIN,
-    powLimitBits: 16,            // dificuldade mínima: 16 bits zero (~65 mil hashes)
+    pow: { algo: 'argon2id', memoryKiB: 4096, time: 1, parallelism: 1 }, // 4 MiB por tentativa
+    powLimitBits: 10,            // dificuldade mínima: ~1.000 tentativas Argon2id
     maxBlockBytes: 262_144,      // 256 KB: assinaturas nível 5 têm 1,1 KB por entrada
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
   },
-  // Rede principal: só depois da rede de testes e de revisão externa. Data definida no lançamento.
+  // Rede oficial: abre 11/12/2026 00:01 (Brasília).
   principal: {
     id: 'blokun-1',
     hrp: 'blk1',
@@ -29,18 +30,27 @@ export const NETWORKS = {
     initialReward: 50 * COIN,
     halvingInterval: 210_000,
     maxSupply: 21_000_000 * COIN,
-    powLimitBits: 16,
-    maxBlockBytes: 1_048_576,
+    pow: { algo: 'argon2id', memoryKiB: 4096, time: 1, parallelism: 1 }, // 4 MiB por tentativa: máquinas de Bitcoin não ajudam
+    powLimitBits: 10,            // dificuldade mínima: ~1.000 tentativas (um celular leva dezenas de segundos)
+    maxBlockBytes: 262_144,      // 256 KB: cabe nos relays públicos de Nostr (1 MB não caberia)
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 100,
-    genesisTime: 1798761600,
-    genesisText: 'Blokun · rede oficial',
+    genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
+    genesisText: 'Blokun · rede oficial · 11/12/2026',
   },
 };
 
-export const NET = NETWORKS.teste;
+export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.env?.BLOKUN_TEST_NET] || NETWORKS.principal; // BLOKUN_TEST_NET: só simulador
 // Só para testes automáticos e simulador: abrir a rede antes da hora. Nunca definido no app publicado.
-{ const t = Number(globalThis.BLOKUN_TEST_GENESIS ?? globalThis.process?.env?.BLOKUN_TEST_GENESIS); if (t > 0) NETWORKS.teste.genesisTime = t; }
+{ const t = Number(globalThis.BLOKUN_TEST_GENESIS ?? globalThis.process?.env?.BLOKUN_TEST_GENESIS);
+  // Testes de lógica (milhares de blocos) usam SHA-256 para rodar rápido; o Argon2id tem teste próprio (tests/pow.test.mjs).
+  const sha = (globalThis.BLOKUN_TEST_POW ?? globalThis.process?.env?.BLOKUN_TEST_POW) === 'sha256';
+  const maturity = Number(globalThis.BLOKUN_TEST_MATURITY ?? globalThis.process?.env?.BLOKUN_TEST_MATURITY);
+  for (const n of Object.values(NETWORKS)) {
+    if (t > 0) n.genesisTime = t;
+    if (sha) { n.pow = { algo: 'sha256' }; n.powLimitBits = 16; }
+    if (maturity > 0) n.coinbaseMaturity = maturity;
+  } }
 
 /** Segundos que faltam para a rede abrir (0 = aberta). */
 export function launchWait(net = NET, now = Date.now()) {

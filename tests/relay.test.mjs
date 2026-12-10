@@ -74,4 +74,4 @@ const spam = ws(); spam.serializeAttachment({ subs: {}, ip: '9.9.9.9' });
 let limited = 0;
 for (let i = 0; i < 70; i++) { await relay.webSocketMessage(spam, JSON.stringify(['EVENT', { ...wrongId, kind: 4748 }])); if (String(spam.out.at(-1)[3]).startsWith('rate-limited')) limited++; }
 assert.ok(limited >= 9, `limite por IP: ${limited}`);
-console.log('✓ relay: guarda bloco válido, recusa adulterado/sem PoW/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');
+console.log('✓ relay: guarda bloco válido, recusa adulterado/id falso/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');
