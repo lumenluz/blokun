@@ -4,3 +4,4 @@ dist/
 !relay/dist/
 sim/www/
 sim/*.png
+sim/resultado-*.json
