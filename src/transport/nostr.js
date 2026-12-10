@@ -18,7 +18,7 @@ import { sha256 } from '../core/hash.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
-export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+export const RELAYS = ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 const PARENT_BATCH_SIZE = 32;
@@ -51,7 +51,7 @@ export class NostrSync {
         const savedRelays = JSON.parse(store.get('blokun.nostr.relays') ?? 'null');
         if (Array.isArray(savedRelays)) {
           const valid = savedRelays.filter(u => typeof u === 'string' && /^wss:\/\/[^\s]+$/i.test(u));
-          if (valid.length) this.relays = [...new Set(valid)];
+          if (valid.length) this.relays = [...new Set([RELAYS[0], ...valid])]; // o arquivo da rede Blokun fica sempre na lista
         }
       } catch { /* usa relays padrão */ }
     }
