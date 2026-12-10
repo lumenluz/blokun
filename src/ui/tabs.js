@@ -297,7 +297,12 @@ export function welcomeScreen(start, restoreWallet = null) {
   const boxes = [];
   const grid = h('div', { class: 'word-grid' });
   const msg = h('p', { class: 'word-msg', role: 'status' }, '');
-  const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => b.value).join(' ')), (error) => { msg.textContent = error.message; msg.classList.add('bad'); }) }, 'Restaurar carteira');
+  const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => b.value).join(' ')), (error) => {
+    msg.textContent = /checksum/i.test(error.message)
+      ? 'As palavras existem, mas não formam a sua carteira. Confira se cada uma está na caixa com o mesmo número do cartão.'
+      : error.message;
+    msg.classList.add('bad');
+  }) }, 'Restaurar carteira');
   const refresh = () => {
     let filled = 0, wrong = 0;
     for (const b of boxes) {
@@ -326,7 +331,13 @@ export function welcomeScreen(start, restoreWallet = null) {
     box.addEventListener('paste', (e) => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); spread(i, t); refresh(); } });
     box.addEventListener('keydown', (e) => {
       if (e.key === 'Backspace' && !box.value && i > 0) { e.preventDefault(); boxes[i - 1].focus(); }
-      if ((e.key === ' ' || e.key === 'Enter' || e.key === ',') ) { e.preventDefault(); if (e.key === 'Enter' && !confirm.disabled) confirm.click(); else if (i + 1 < WORD_COUNT) boxes[i + 1].focus(); }
+      if (e.key === ' ' || e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        if (e.key === 'Enter' && !confirm.disabled) { confirm.click(); return; }
+        // A caixa vazia é a que acabou de receber o foco sozinha (a palavra anterior completou 5 letras):
+        // o espaço só confirma a palavra, não pula outra caixa.
+        if (box.value && i + 1 < WORD_COUNT) boxes[i + 1].focus();
+      }
     });
     boxes.push(box);
     grid.append(h('label', { class: 'word-box' }, h('b', {}, String(i + 1)), box));
