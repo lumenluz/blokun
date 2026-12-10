@@ -297,7 +297,7 @@ export function welcomeScreen(start, restoreWallet = null) {
   const boxes = [];
   const grid = h('div', { class: 'word-grid' });
   const msg = h('p', { class: 'word-msg', role: 'status' }, '');
-  const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => b.value).join(' ')), (error) => {
+  const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => clean(b.value)).join(' ')), (error) => {
     msg.classList.add('bad');
     if (!/checksum/i.test(error.message)) { msg.textContent = error.message; return; }
     msg.textContent = 'As palavras existem, mas não formam a sua carteira. Procurando a palavra errada…';
@@ -305,7 +305,7 @@ export function welcomeScreen(start, restoreWallet = null) {
   }) }, 'Restaurar carteira');
   // Checksum falhou: acha a letra trocada ou as duas palavras invertidas e mostra onde está.
   async function suggestFix() {
-    const fixes = await findPhraseFixes(boxes.map((b) => b.value).join(' '));
+    const fixes = await findPhraseFixes(boxes.map((b) => clean(b.value)).join(' '));
     for (const b of boxes) b.parentElement.classList.remove('suspect');
     if (fixes.length !== 1) {
       msg.textContent = 'As palavras existem, mas não formam a sua carteira. Confira cada caixa com o mesmo número do cartão, letra por letra.';
@@ -329,7 +329,7 @@ export function welcomeScreen(start, restoreWallet = null) {
   const refresh = () => {
     let filled = 0, wrong = 0;
     for (const b of boxes) {
-      const v = b.value;
+      const v = clean(b.value);
       b.parentElement.classList.toggle('ok', isWord(v));
       b.parentElement.classList.toggle('bad', v.length === WORD_LETTERS && !isWord(v));
       if (isWord(v)) filled++; else if (v.length === WORD_LETTERS) wrong++;
@@ -340,6 +340,8 @@ export function welcomeScreen(start, restoreWallet = null) {
       : filled === WORD_COUNT ? 'Tudo certo. Toque em restaurar.'
       : `${filled} de ${WORD_COUNT} palavras`;
   };
+  // Lê a caixa sem mexer nela: maiúscula, acento e espaço solto não importam.
+  const clean = (v) => phraseWords(v).join('');
   const spread = (from, text) => {
     const words = phraseWords(text);
     if (!words.length) { boxes[from].value = ''; return; }
@@ -350,7 +352,18 @@ export function welcomeScreen(start, restoreWallet = null) {
   };
   for (let i = 0; i < WORD_COUNT; i++) {
     const box = h('input', { class: 'mono', inputmode: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': `Palavra ${i + 1}` });
-    box.addEventListener('input', () => { spread(i, box.value); refresh(); });
+    box.addEventListener('input', (e) => {
+      // No iPhone, reescrever o texto da caixa enquanto o teclado ainda está compondo a palavra
+      // (sugestões, maiúscula automática) pode duplicar ou mover letras. Só mexe quando precisa:
+      // texto colado, separador digitado ou mais de 5 letras.
+      if (e.isComposing) return;
+      const v = box.value;
+      if (/^[A-Za-zÀ-ÿ]{0,5}$/.test(v)) {
+        if (clean(v).length === WORD_LETTERS && i + 1 < WORD_COUNT && !boxes[i + 1].value) boxes[i + 1].focus();
+      } else spread(i, v);
+      refresh();
+    });
+    box.addEventListener('compositionend', () => { if (!/^[A-Za-zÀ-ÿ]{0,5}$/.test(box.value)) spread(i, box.value); refresh(); });
     box.addEventListener('paste', (e) => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); spread(i, t); refresh(); } });
     box.addEventListener('keydown', (e) => {
       if (e.key === 'Backspace' && !box.value && i > 0) { e.preventDefault(); boxes[i - 1].focus(); }

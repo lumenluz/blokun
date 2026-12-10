@@ -1337,3 +1337,4 @@ body.single-return .top .net{font-size:10px}
 .pre-launch .main-mine{opacity:.35;cursor:not-allowed}
 .genesis .word-box.suspect{border-color:#f0c04ccc;background:#2a2210;box-shadow:0 0 0 3px #f0c04c22}
 .genesis .word-msg .link{color:#f0d28f;text-decoration:underline;padding:0 0 0 4px;font-size:inherit}
+.genesis .word-box input{text-transform:lowercase}
