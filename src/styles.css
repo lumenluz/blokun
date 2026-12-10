@@ -1307,3 +1307,24 @@ body.single-return .top .net{font-size:10px}
 .tp-io-row b{font-weight:500;color:#ece9e2;white-space:nowrap}
 @media(max-width:560px){.tp-flow{grid-template-columns:1fr}.tp-arrow{transform:rotate(90deg);justify-self:center}}
 .tp-empty{margin:0;color:#9c9e9b;font:400 13px var(--sans)}
+
+/* Boas-vindas: escolher criar ou restaurar */
+.genesis .wallet-choice,.genesis .restore-panel{display:flex;flex-direction:column;align-items:center;gap:12px;width:min(420px,100%);margin-top:22px}
+.genesis .wallet-choice.hidden,.genesis .restore-panel.hidden{display:none}
+.genesis .choice-main{width:100%;padding:15px 20px;border:0;border-radius:14px;background:linear-gradient(180deg,#f3d68e,#c99a3e);color:#1a1103;font-weight:600;font-size:15px;letter-spacing:.02em;box-shadow:0 8px 24px #c99a3e33,inset 0 1px 0 #fff6}
+.genesis .choice-main:disabled{opacity:.35;box-shadow:none}
+.genesis .choice-alt{width:100%;padding:14px 20px;border-radius:14px;background:#15171bcc;border:1px solid #e0d2b333;color:#e9e1cf;font-size:15px}
+.genesis .restore-panel h2{font-size:16px;font-weight:600;color:#efe6d2;text-align:center;margin:0}
+.genesis .word-hint{font-size:12.5px;line-height:1.5;color:#b9b2a3;text-align:center;margin:0}
+.genesis .word-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.genesis .word-box{display:flex;align-items:center;gap:6px;padding:0 10px;height:46px;border-radius:12px;background:#121418;border:1px solid #ffffff1a;transition:border-color .15s}
+.genesis .word-box b{font-size:10px;font-weight:600;color:#8d8576;min-width:12px}
+.genesis .word-box input{flex:1;min-width:0;background:none;border:0;outline:0;color:#f1e9d6;font-size:15px;letter-spacing:.06em;padding:0}
+.genesis .word-box:focus-within{border-color:#e7c477aa}
+.genesis .word-box.ok{border-color:#7fbf8a66}
+.genesis .word-box.bad{border-color:#e0706099;background:#2a1513}
+.genesis .word-msg{font-size:12.5px;color:#a79f90;margin:0;min-height:18px;text-align:center}
+.genesis .word-msg.bad{color:#f09486}
+.genesis .keep-tip{font-size:12px;line-height:1.5;color:#b9b2a3;text-align:center;max-width:320px;margin:4px 0 0;padding:10px 14px;border-radius:12px;background:#ffffff0a}
+.genesis .net-reset-note{max-width:320px;margin:4px auto 0;text-align:center;font-size:12.5px;line-height:1.5;color:rgba(232,200,120,.82)}
+.genesis .word-box input:focus,.genesis .word-box input:focus-visible{outline:none;box-shadow:none}

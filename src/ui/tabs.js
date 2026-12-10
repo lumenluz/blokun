@@ -18,6 +18,7 @@ import { COIN, NET, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { issuancePanel } from './issuance.js';
 import { internetReceive, internetSend } from './online-payment.js';
 import { buildBackupCardBlob } from './card.js';
+import { WORD_COUNT, WORD_LETTERS, isWord, phraseWords } from '../core/seed.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
 import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
@@ -246,29 +247,101 @@ function onboarding(ctx, refresh) {
   });
 }
 
+function oldNetworkWallet() {
+  try {
+    const mine = 'blokun.keys.' + NET.id;
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('blokun.keys.') && k !== mine) return true; }
+  } catch {}
+  return false;
+}
+
 export function welcomeScreen(start, restoreWallet = null) {
   const root = h('div', { class: 'screen genesis' });
-  const input = h('input', { class: 'mono', placeholder: 'suas 9 palavras', autocomplete: 'off', spellcheck: 'false' });
-  const action = async (button, perform) => {
+  let running = false;
+  const action = async (button, perform, onError = (error) => toast(error.message, 'err')) => {
     if (running) return;
     running = button.disabled = true;
     try { await perform(); }
-    catch (error) { toast(error.message, 'err'); }
+    catch (error) { onError(error); }
     finally { running = button.disabled = false; }
   };
-  let running = false;
-  const ignite = h('button', { class: 'ignite', type: 'button', onclick: () => action(ignite, start) }, h('i'), h('span', {}, 'acender'));
-  root.append(
+  const brand = [
     h('div', { class: 'brand-big', html: logoSVG(64) }),
     h('h1', { class: 'wordmark' }, 'Blokun'),
     h('p', { class: 'tagline' }, 'protocolo monetário pós-quântico'),
-    ignite);
-  if (restoreWallet) {
-    const confirm = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restaurar carteira', onclick: () => action(confirm, () => restoreWallet(input.value)) }, svgIcon('check', 18));
-    const restore = h('div', { class: 'restore hidden' }, input, confirm);
-    root.append(h('button', { class: 'link', type: 'button', onclick: () => restore.classList.toggle('hidden') }, 'já tenho uma carteira'), restore);
+  ];
+  const keepTip = storageTip();
+
+  // Já existe carteira neste aparelho: só entrar (PIN).
+  if (!restoreWallet) {
+    const enter = h('button', { class: 'ignite', type: 'button', onclick: () => action(enter, start) }, h('i'), h('span', {}, 'entrar'));
+    root.append(...brand, enter);
+    return root;
   }
+
+  // Aparelho sem carteira: a pessoa escolhe.
+  const chooser = h('div', { class: 'wallet-choice' });
+  const create = h('button', { class: 'choice-main', type: 'button', onclick: () => action(create, start) }, 'Criar carteira nova');
+  const have = h('button', { class: 'choice-alt', type: 'button', onclick: () => { chooser.classList.add('hidden'); panel.classList.remove('hidden'); boxes[0].focus(); } }, 'Já tenho uma carteira');
+  chooser.append(create, have);
+  if (oldNetworkWallet()) chooser.append(h('p', { class: 'net-reset-note' },
+    'A rede foi reiniciada. Uma carteira da rede anterior não vale nesta: crie uma nova e guarde o cartão de backup outra vez.'));
+  if (keepTip) chooser.append(keepTip);
+
+  // Restaurar: uma caixa por palavra.
+  const boxes = [];
+  const grid = h('div', { class: 'word-grid' });
+  const msg = h('p', { class: 'word-msg', role: 'status' }, '');
+  const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => b.value).join(' ')), (error) => { msg.textContent = error.message; msg.classList.add('bad'); }) }, 'Restaurar carteira');
+  const refresh = () => {
+    let filled = 0, wrong = 0;
+    for (const b of boxes) {
+      const v = b.value;
+      b.parentElement.classList.toggle('ok', isWord(v));
+      b.parentElement.classList.toggle('bad', v.length === WORD_LETTERS && !isWord(v));
+      if (isWord(v)) filled++; else if (v.length === WORD_LETTERS) wrong++;
+    }
+    confirm.disabled = filled !== WORD_COUNT;
+    msg.classList.toggle('bad', wrong > 0);
+    msg.textContent = wrong ? 'Alguma palavra está diferente do cartão. Confira as marcadas em vermelho.'
+      : filled === WORD_COUNT ? 'Tudo certo. Toque em restaurar.'
+      : `${filled} de ${WORD_COUNT} palavras`;
+  };
+  const spread = (from, text) => {
+    const words = phraseWords(text);
+    if (!words.length) { boxes[from].value = ''; return; }
+    let i = from;
+    for (const w of words) { if (i >= WORD_COUNT) break; boxes[i++].value = w; }
+    const next = boxes.findIndex((b, k) => k >= from && b.value.length < WORD_LETTERS);
+    (boxes[next >= 0 ? next : Math.min(i, WORD_COUNT) - 1]).focus();
+  };
+  for (let i = 0; i < WORD_COUNT; i++) {
+    const box = h('input', { class: 'mono', inputmode: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': `Palavra ${i + 1}` });
+    box.addEventListener('input', () => { spread(i, box.value); refresh(); });
+    box.addEventListener('paste', (e) => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); spread(i, t); refresh(); } });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !box.value && i > 0) { e.preventDefault(); boxes[i - 1].focus(); }
+      if ((e.key === ' ' || e.key === 'Enter' || e.key === ',') ) { e.preventDefault(); if (e.key === 'Enter' && !confirm.disabled) confirm.click(); else if (i + 1 < WORD_COUNT) boxes[i + 1].focus(); }
+    });
+    boxes.push(box);
+    grid.append(h('label', { class: 'word-box' }, h('b', {}, String(i + 1)), box));
+  }
+  const panel = h('div', { class: 'restore-panel hidden' },
+    h('h2', {}, `Digite as ${WORD_COUNT} palavras do seu cartão de backup`),
+    h('p', { class: 'word-hint' }, 'Uma palavra em cada caixa, na ordem do cartão. Cada palavra tem 5 letras. Pode digitar sem espaço, ou colar a frase inteira na primeira caixa: o app separa sozinho.'),
+    grid, msg, confirm,
+    h('button', { class: 'link', type: 'button', onclick: () => { panel.classList.add('hidden'); chooser.classList.remove('hidden'); } }, 'voltar'));
+  refresh();
+  root.append(...brand, chooser, panel);
   return root;
+}
+
+/** No iPhone, fora da Tela de Início, o Safari pode apagar os dados do site. */
+function storageTip() {
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const installed = matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+  if (!ios || installed) return null;
+  return h('p', { class: 'keep-tip' }, 'No iPhone, para a carteira não sumir: toque em Compartilhar e depois em "Adicionar à Tela de Início", e abra o Blokun por lá.');
 }
 
 // ================================================================= ENVIAR

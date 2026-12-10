@@ -14,6 +14,23 @@ import { sha256 } from './hash.js';
 const CONS = 'bdfghjklmnprstvz';
 const VOWS = 'aiou';
 const PBKDF2_ITERATIONS = 210000;
+const SEED_BYTES = 16;
+/** Quantas palavras tem a frase (semente/2 + 1 de checksum). */
+export const WORD_COUNT = SEED_BYTES / 2 + 1;
+export const WORD_LETTERS = 5;
+
+/** A palavra é escrevível (5 letras do alfabeto da frase)? */
+export function isWord(w) {
+  return w.length === 5 && CONS.includes(w[0]) && VOWS.includes(w[1]) && CONS.includes(w[2]) && VOWS.includes(w[3]) && CONS.includes(w[4]);
+}
+
+/** Aceita qualquer formato: espaços, vírgulas, hífens, quebras de linha, maiúsculas ou tudo junto. */
+export function phraseWords(text) {
+  const letters = String(text).toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  const words = [];
+  for (let i = 0; i < letters.length; i += WORD_LETTERS) words.push(letters.slice(i, i + WORD_LETTERS));
+  return words;
+}
 
 function wordFromU16(n) {
   return CONS[(n >> 12) & 15] + VOWS[(n >> 10) & 3] + CONS[(n >> 6) & 15] + VOWS[(n >> 4) & 3] + CONS[n & 15];
@@ -27,29 +44,29 @@ function u16FromWord(w) {
 }
 
 export function generateSeed() {
-  return randomBytes(16);
+  return randomBytes(SEED_BYTES);
 }
 
 export async function seedToPhrase(seed) {
-  if (seed.length !== 16) throw new Error('Semente deve ter 16 bytes');
+  if (seed.length !== SEED_BYTES) throw new Error(`Semente deve ter ${SEED_BYTES} bytes`);
   const words = [];
-  for (let i = 0; i < 16; i += 2) words.push(wordFromU16((seed[i] << 8) | seed[i + 1]));
+  for (let i = 0; i < SEED_BYTES; i += 2) words.push(wordFromU16((seed[i] << 8) | seed[i + 1]));
   const check = await sha256(seed);
   words.push(wordFromU16((check[0] << 8) | check[1]));
   return words.join(' ');
 }
 
 export async function phraseToSeed(phrase) {
-  const words = phrase.trim().toLowerCase().split(/[\s-]+/).filter(Boolean);
-  if (words.length !== 9) throw new Error('A frase deve ter 9 palavras');
-  const seed = new Uint8Array(16);
-  for (let i = 0; i < 8; i++) {
+  const words = phraseWords(phrase);
+  if (words.length !== WORD_COUNT || words.at(-1).length !== WORD_LETTERS) throw new Error(`A frase deve ter ${WORD_COUNT} palavras de 5 letras`);
+  const seed = new Uint8Array(SEED_BYTES);
+  for (let i = 0; i < WORD_COUNT - 1; i++) {
     const n = u16FromWord(words[i]);
     seed[i * 2] = n >> 8; seed[i * 2 + 1] = n & 255;
   }
   const check = await sha256(seed);
   const expected = Uint8Array.of(check[0], check[1]);
-  const n = u16FromWord(words[8]);
+  const n = u16FromWord(words[WORD_COUNT - 1]);
   if (!bytesEqual(expected, Uint8Array.of(n >> 8, n & 255))) {
     throw new Error('Checksum da frase não confere — verifique as palavras');
   }
