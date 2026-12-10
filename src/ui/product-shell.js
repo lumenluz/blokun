@@ -1,5 +1,4 @@
-import {h,svgIcon,downloadBlob} from './dom.js';
-import {diagnosticSnapshot,clearDiagnostic} from '../transport/diagnostics.js';
+import {h,svgIcon} from './dom.js';
 import {materialIcon} from './material-icon.js';
 import {chime} from './visual.js';
 import {fmtLMN} from '../core/params.js';
@@ -23,7 +22,7 @@ export function productCommands(compact=false, extra){
   const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':'Operações',title:'Operações'},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   if(extra)panel.children[0].after(extra);
-  panel.append(h('button',{class:'product-command',onclick:()=>{details.open=false;const data=diagnosticSnapshot();downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'blokun-historico-diagnostico.json');}},svgIcon('download',22),h('span',{},'Exportar histórico de diagnóstico')),h('button',{class:'product-command',onclick:()=>{if(window.confirm('Apagar apenas os registros locais de diagnóstico? A carteira não será alterada.'))clearDiagnostic();details.open=false;}},svgIcon('close',22),h('span',{},'Limpar diagnóstico')));
+  // Diagnóstico do antigo modo offline (som/rádio) saiu do menu: na rede pela internet ele não registra nada útil.
   const details=h('details',{class:'product-command-menu',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();details.open=false;summary.focus();}}},summary,panel);
   return details;
 }
