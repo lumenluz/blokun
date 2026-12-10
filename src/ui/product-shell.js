@@ -4,12 +4,12 @@ import {materialIcon} from './material-icon.js';
 import {chime} from './visual.js';
 import {fmtLMN} from '../core/params.js';
 import {blockGalaxyURL} from './block-field.js';
-import {CORE_ART} from './core-art.js';
+import {blockHeroURL} from './brand.js';
 import {confirmationLabel,describePaymentRecord,describeOfflineBond} from './payment-record.js';
 
 export function installProductArt(){
   document.documentElement.style.setProperty('--product-nebula','url("'+blockGalaxyURL()+'")');
-  document.documentElement.style.setProperty('--product-accretion','url("'+CORE_ART+'")');
+  document.documentElement.style.setProperty('--product-accretion','url("'+blockHeroURL()+'")');
 }
 const go=id=>dispatchEvent(new CustomEvent('blokun:go',{detail:id}));
 export function productNav(active){

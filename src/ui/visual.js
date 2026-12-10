@@ -1,5 +1,5 @@
 import {blockTexture} from './block-material.js';
-import {CORE_ART} from './core-art.js';
+import {blockHeroURL, logoSVG as brandLogo} from './brand.js';
 // Blokun — visuais gerados no próprio aparelho (canvas). Nenhuma imagem externa.
 import { TONES, NUM_TONES } from '../transport/modem.js';
 import { fromHex } from '../core/bytes.js';
@@ -74,7 +74,7 @@ export class Constellation {
 export class MinerOrb {
   constructor(canvas) {
     this.c=canvas;this.g=canvas.getContext('2d');this.target=0;this.energy=0;this.last=0;this.t=0;this.sats=[];this.dead=false;
-    this.art=new Image();this.art.src=CORE_ART;this._raf=requestAnimationFrame(t=>this._draw(t));
+    this.art=new Image();this.art.src=blockHeroURL();this._raf=requestAnimationFrame(t=>this._draw(t));
   }
   set running(v){this.target=v?1:0;}
   found(seedHex=''){
@@ -203,10 +203,7 @@ export function emissionWave(){
 }
 
 /** Marca Blokun: ponto de luz + ondas (som) + raio (luz). */
-export function logoSVG(size = 28) {
-  // Marca geométrica Blokun: bloco isométrico central envolto por anéis concêntricos em âmbar fosco.
-  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true"><circle cx="32" cy="32" r="26" stroke="#d49b38" stroke-opacity=".75" stroke-width="2.2" stroke-dasharray="28 12.8" stroke-dashoffset="6"/><circle cx="32" cy="32" r="19" stroke="#d49b38" stroke-opacity=".9" stroke-width="2" stroke-dasharray="20 9.8" stroke-dashoffset="4"/><polygon points="32,18 44,25 32,32 20,25" fill="#f5d08a"/><polygon points="20,25 32,32 32,46 20,39" fill="#b57d24"/><polygon points="44,25 32,32 32,46 44,39" fill="#d49b38"/></svg>`;
-}
+export function logoSVG(size = 28) { return brandLogo(size); }
 
 
 // =====================================================================

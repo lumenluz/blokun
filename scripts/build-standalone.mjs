@@ -18,7 +18,8 @@ const ENTRY = 'src/main.js';
 const OUT = join(ROOT, 'dist', 'blokun.html');
 
 const modules = new Map(); // caminho → código transformado
-const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe2a0"/><stop offset="1" stop-color="#f3a531"/></linearGradient><linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c7832a"/><stop offset="1" stop-color="#7c4c12"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e29a34"/><stop offset="1" stop-color="#9c6216"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="#07080b"/><g transform="translate(64 60) scale(6)"><path d="M32 5 L56 18.5 L32 32 L8 18.5 Z" fill="url(#t)"/><path d="M8 18.5 L32 32 L32 59 L8 45.5 Z" fill="url(#l)"/><path d="M32 32 L56 18.5 L56 45.5 L32 59 Z" fill="url(#r)"/><path d="M8 27.68 L32 41.18 L56 27.68 M8 36.59 L32 50.09 L56 36.59" fill="none" stroke="#07080b" stroke-width="1.9" stroke-linejoin="round"/></g></svg>`;
+const { logoSVG } = await import('../src/ui/brand.js');
+const ICON = logoSVG(512, { id: 'i' }).replace('</defs>', '</defs><rect width="64" height="64" fill="#07080b"/>');
 
 const IMPORT_RE = /import\s*\{([\s\S]*?)\}\s*from\s*['"](.+?)['"];?/g;
 const EXPORT_DECL_RE = /^export\s+(async\s+function|function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;

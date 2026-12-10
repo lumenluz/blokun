@@ -2,8 +2,8 @@ import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
-import { blockGalaxyURL } from './block-field.js';
-import {CORE_ART} from './core-art.js';
+import { BlockNetwork } from './block-network.js';
+import { logoSVG } from './brand.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
 import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
@@ -23,7 +23,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.'});
   const g=canvas.getContext('2d');
   const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
-  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML='<circle cx="32" cy="32" r="26" fill="none" stroke="#d49b38" stroke-opacity=".75" stroke-width="2.4" stroke-dasharray="28 12.8" stroke-dashoffset="6"/><circle cx="32" cy="32" r="19" fill="none" stroke="#d49b38" stroke-opacity=".9" stroke-width="2.2" stroke-dasharray="20 9.8" stroke-dashoffset="4"/><polygon points="32,18 44,25 32,32 20,25" fill="#f5d08a"/><polygon points="20,25 32,32 32,46 20,39" fill="#b57d24"/><polygon points="44,25 32,32 32,46 44,39" fill="#d49b38"/>';
+  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML=logoSVG(64,{id:'uvl'}).replace(/^<svg[^>]*>|<\/svg>$/g,'');
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
   const network=h('div',{class:'universe-network'},'Rede de teste · BLUN pós-quântico');
   const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
@@ -167,7 +167,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   if(!g){root.classList.add('no-canvas');details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Fundo de blocos indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
-  tex.src=blockGalaxyURL();ring.src=CORE_ART;
+  const blockNet=new BlockNetwork(innerWidth<768?28:46);
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
   const show=b=>{
     selected=b.id;
@@ -232,13 +232,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const t=(now||0)*.00038*(active?1.7:1);
     const rotY=t+angle*.7,rotX=.54+Math.sin(t*.55)*.14,rotZ=Math.cos(t*.38)*.08;
     const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
-    const open=reduced()?0:miningBlend*(foundAt?Math.min(1,(performance.now()-foundAt)/1800):1);
-    const pulse=reduced()?0:(.5+.5*Math.sin(t*2.2));
+    // Parado: bloco fechado, o cubo de dentro escondido. Minerando: pulsa (batimento a cada
+    // 1,6 s) e as frestas revelam o cubo dourado — uma nova mineração recomeçando.
+    const beat=reduced()?0:Math.pow(Math.max(0,Math.sin((now||0)*TAU/1600)),3);
+    const close=foundAt?Math.min(1,(performance.now()-foundAt)/1800):1;
+    const open=reduced()?0:miningBlend*close*(.16+.34*beat);
+    const pulse=0;
     const faces=[];
     for(let ci=0;ci<SUB_CUBES.length;ci++){
       const c=SUB_CUBES[ci];
-      const half=c.core?(0.43+open*0.18):(0.43-open*0.04);
-      const sp=0.89+open*(0.52+c.dist*0.32+pulse*0.10)+Math.sin(t*1.8+c.phase)*open*0.07;
+      const half=c.core?(0.43+open*0.22):(0.43-open*0.06);
+      const sp=0.89+open*(0.50+c.dist*0.30);
       const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
       const pts=new Array(8);
       for(let vi=0;vi<8;vi++){
@@ -269,21 +273,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     glow.addColorStop(0,active?'rgba(201,187,146,0.20)':'rgba(166,155,130,0.09)');
     glow.addColorStop(1,'rgba(8,10,13,0)');
     g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*2.8,0,TAU);g.fill();
-    // Mineração: cada face que acende é uma tentativa de nonce; uma faixa de luz varre as
-    // camadas do bloco procurando o hash. Bloco achado: o cubo inteiro vira ouro e se fecha.
-    const now2=now||0,found=foundAt&&!reduced()?Math.max(0,1-(now2-foundAt)/1800):0;
-    const slot=Math.floor(now2/110),scan=Math.sin(now2*.0021)*1.35;
-    const tries=open*(.10+Math.min(.18,(miner.hashrate||0)/400000));
+    // Bloco achado: o cubo de dentro brilha e o bloco se fecha de novo.
+    const found=foundAt&&!reduced()?Math.max(0,1-(performance.now()-foundAt)/1800):0;
     for(let i=0;i<faces.length;i++){
-      const f=faces[i];let l=f.lum,heat=found;
-      if(open>.02&&!reduced()){
-        const hsh=((Math.imul(f.ci*7+f.fi+1,2654435761)^Math.imul(slot,40503))>>>0)/4294967296;
-        if(hsh<tries)heat=Math.max(heat,.55+.45*(1-hsh/tries));
-        const band=Math.max(0,1-Math.abs(f.ry-scan)/.55)*open;
-        l=Math.min(1.15,l+band*.22);heat=Math.max(heat,band*.28);
-      }
+      const f=faces[i],l=f.lum,heat=f.gold?found:0;
       const grad=g.createLinearGradient(f.p0.x,f.p0.y,f.p2.x,f.p2.y);
-      if(f.gold||heat>.5){
+      if(f.gold){
         const r1=Math.round(68+150*l),g1=Math.round(60+134*l),b1=Math.round(46+98*l);
         const r2=Math.round(42+110*l),g2=Math.round(38+98*l),b2=Math.round(30+70*l);
         grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
@@ -297,11 +292,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       g.closePath();
       g.fillStyle=grad;
       g.fill();
-      if(heat>0&&heat<=.5&&!f.gold){g.fillStyle=`rgba(226,178,96,${(heat*.5).toFixed(3)})`;g.fill();}
-      g.strokeStyle=(f.gold||heat>.5)?`rgba(225,210,172,${(0.22+l*.35).toFixed(2)})`:`rgba(200,206,212,${(0.14+l*.24).toFixed(2)})`;
+      if(heat>0){g.fillStyle=`rgba(255,226,160,${(heat*.6).toFixed(3)})`;g.fill();}
+      g.strokeStyle=f.gold?`rgba(225,210,172,${(0.22+l*.35).toFixed(2)})`:`rgba(200,206,212,${(0.14+l*.24).toFixed(2)})`;
       g.lineWidth=0.65;
       g.stroke();
     }
+    if(open>.01){const cg=g.createRadialGradient(0,0,0,0,0,scale*1.4);cg.addColorStop(0,`rgba(255,214,140,${(open*.55).toFixed(3)})`);cg.addColorStop(1,'rgba(255,214,140,0)');g.globalCompositeOperation='lighter';g.fillStyle=cg;g.beginPath();g.arc(0,0,scale*1.4,0,TAU);g.fill();g.globalCompositeOperation='source-over';}
     g.restore();
   }
   function draw(){
@@ -311,6 +307,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const cx=(w-side)*.5,cy=(topSpace+hh-bottomSpace)*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
+    blockNet.draw(g,w,hh,performance.now(),{px,py,scale:Math.exp(Math.max(-1,Math.min(1,zoom))*.3),active:!!(miner.running&&miner.workers?.length),still:reduced()});
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22,now,active);g.restore();
