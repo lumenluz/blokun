@@ -1,6 +1,6 @@
 // Blokun — pacotes que viajam por som, luz, texto ou arquivo.
 //   "LM" | versão u8 (=2) | tipo u8 | corpo
-//   tipo 2    CÓDIGO DE RECEBER: n u8 | endereços (20 B cada) [| m u8 | ponto da cadeia de quem recebe (8 B cada)]
+//   tipo 2    CÓDIGO DE RECEBER: n u8 | endereços (32 B cada) [| m u8 | ponto da cadeia de quem recebe (8 B cada)]
 //   tipo 0x10 TRANSAÇÃO:         bytes da transação
 //   tipo 0x11 MEU PONTO:         n u8 | hashes truncados (8 B cada) — pedido de sincronização
 //   tipo 0x12 BLOCOS:            n u16 | (tamanho u32 | bloco) × n
@@ -9,6 +9,7 @@
 //                                recebe ainda não tem (moedas mineradas offline), para conferir sem internet
 
 import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
+import { ADDR_BYTES } from './wots.js';
 
 export const PACKET_VERSION = 2;
 export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16,
@@ -29,7 +30,7 @@ export function encodePayment(txs, blocks = []) {
 }
 // tipo 0x15 RECEBIDO: txid (32 B) — quem recebeu devolve pela luz; quem pagou vê "chegou"
 // PAIR only acknowledges discovery, never acceptance or payment authorization.
-export function encodePair(addr) { if(!(addr instanceof Uint8Array)||addr.length!==20)throw Error('Destino inválido');return concatBytes(head(PKT.PAIR),addr); }
+export function encodePair(addr) { if(!(addr instanceof Uint8Array)||addr.length!==ADDR_BYTES)throw Error('Destino inválido');return concatBytes(head(PKT.PAIR),addr); }
 export function encodeAck(txid, pending = false) { return concatBytes(head(pending ? PKT.PENDING_ACK : PKT.ACK), txid); }
 export function encodeSessionHello(nonce) { return concatBytes(head(PKT.SESSION_HELLO), nonce); }
 export function encodeSessionOffer(nonce, publicKey, addr, locator) {
@@ -60,11 +61,11 @@ export function decodePacket(u8) {
   const body = u8.subarray(4);
   if (type === PKT.RECEIVE) {
     const n = body[0];
-    if(!n||n>16||body.length<1+n*20)throw Error('Código de recebimento inválido');
+    if(!n||n>16||body.length<1+n*ADDR_BYTES)throw Error('Código de recebimento inválido');
     const addrs = [];
-    for (let i = 0; i < n; i++) addrs.push(body.slice(1 + i * 20, 21 + i * 20));
-    if (addrs.some((a) => a.length !== 20)) throw new Error('Código de recebimento truncado');
-    let off = 1 + n * 20;
+    for (let i = 0; i < n; i++) addrs.push(body.slice(1 + i * ADDR_BYTES, 1 + (i + 1) * ADDR_BYTES));
+    if (addrs.some((a) => a.length !== ADDR_BYTES)) throw new Error('Código de recebimento truncado');
+    let off = 1 + n * ADDR_BYTES;
     const locator = [];
     if (off < body.length) {
       const m = body[off++];
@@ -99,7 +100,7 @@ export function decodePacket(u8) {
     if (!txs.length||off!==body.length) throw new Error('Pagamento inválido');
     return { type: PKT.PAYMENT, txs, tx: txs[txs.length - 1], blocks };
   }
-  if(type===PKT.PAIR){if(body.length!==20)throw Error('Pareamento inválido');return {type,addr:body.slice()};}
+  if(type===PKT.PAIR){if(body.length!==ADDR_BYTES)throw Error('Pareamento inválido');return {type,addr:body.slice()};}
   if (type === PKT.ACK || type === PKT.PENDING_ACK) {
     if (body.length !== 32) throw new Error('Recebido truncado');
     return { type, txid: body };

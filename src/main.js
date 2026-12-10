@@ -382,6 +382,23 @@ async function boot() {
   });
   render();
   ctx.resumeInternet();
+
+  // Confirmação automática: com um pagamento seu (enviado ou recebido) esperando bloco, o app
+  // minera sozinho com 1 núcleo até ele entrar na cadeia. Ninguém precisa ficar minerando 24 h.
+  let autoMining = false, autoPaused = false;
+  const hex = (u8) => Array.from(u8, b => b.toString(16).padStart(2, '0')).join('');
+  setInterval(async () => {
+    if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked || document.hidden) return;
+    const miner = getMiner(ctx);
+    const sent = new Set((wallet.state.sent || []).map(s => s.txidHex));
+    const waiting = [...chain.mempool.values()].some(m => sent.has(m.txidHex) || m.tx.outputs.some(o => wallet.isMine(hex(o.addr))));
+    if (autoMining && !miner.running) { autoMining = false; autoPaused = true; }   // a pessoa pausou: respeita
+    if (!waiting) { autoPaused = false; if (autoMining) { autoMining = false; miner.stop(); } return; }
+    if (!miner.running && !autoPaused) {
+      autoMining = true;
+      try { await miner.start({ threads: 1 }); } catch { autoMining = false; }
+    }
+  }, 5000);
 }
 
 boot().catch(() => {

@@ -60,39 +60,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     commands.open=false;
     walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
     const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
-    const bondSummaryBadge=h('small',{class:'wallet-bond-badge'}),bondList=h('div',{class:'wallet-bond-list'}),bondStatus=h('p',{class:'wallet-bond-status',role:'status','aria-live':'polite'});
-    const minLock=chain.net.bondMinLockBlocks||20;
-    const bondAmountInput=h('input',{type:'text',inputmode:'decimal',placeholder:'Ex.: 10',ariaLabel:'Valor da caução em BLUN'});
-    const bondBlocksInput=h('input',{type:'number',min:String(minLock),step:'1',value:String(minLock),ariaLabel:'Prazo da caução em blocos'});
-    const bondBtn=h('button',{type:'button',class:'cta wallet-bond-btn',onclick:async()=>{
-      bondStatus.textContent='';
-      bondBtn.disabled=true;
-      try{
-        const fotons=parseLMN(bondAmountInput.value);
-        const blocks=Math.floor(Number(bondBlocksInput.value));
-        const guardAddr=await wallet.newAddress('caução-offline');
-        const {bytes,unlockHeight}=await wallet.createBond(chain,guardAddr,fotons,blocks,0);
-        const r=await chain.addTx(bytes);
-        if(r.status!=='aceita')throw new Error(r.reason||'Caução recusada');
-        bondAmountInput.value='';
-        bondStatus.textContent=`Caução de ${fmtLMN(fotons,4)} BLUN criada · destrava no bloco #${number(unlockHeight)}`;
-        paintWallet();
-      }catch(e){
-        bondStatus.textContent=e.message||'Não foi possível criar a caução';
-      }finally{
-        bondBtn.disabled=false;
-      }
-    }},'Travar caução 1x');
-    const bondPanel=h('details',{class:'wallet-bond'},
-      h('summary',{},h('span',{},'Caução offline (1x)'),bondSummaryBadge),
-      h('div',{class:'wallet-bond-body'},
-        h('p',{class:'wallet-bond-hint'},'Trave 1x antes de pagar sem internet. Se agir honestamente, 100% volta ao vencer o prazo.'),
-        h('div',{class:'wallet-bond-fields'},
-          h('label',{},h('span',{},'Valor (BLUN)'),bondAmountInput),
-          h('label',{},h('span',{},'Prazo (blocos)'),bondBlocksInput)),
-        bondBtn,
-        bondStatus,
-        bondList));
     let historyTab='transferencias', historyPage=25, previous='';
     const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},'Transferências');
     const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},'Mineração');
@@ -106,17 +73,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
       if(sig===previous)return;previous=sig;
       total.textContent=number(b.spendable/100000000)+' BLUN';
-      sub.textContent=[b.bonded?number(b.bonded/100000000)+' em caução':'',b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
-      bondSummaryBadge.textContent=b.bonded?`${fmtLMN(b.bonded,4)} BLUN ativa`:'inativa';
-      const activeBonds=b.coins?.bonded||[];
-      if(activeBonds.length){
-        bondList.replaceChildren(...activeBonds.map(item=>{
-          const left=Math.max(0,item.bond.unlockHeight-chain.height);
-          return h('div',{class:'wallet-bond-item'},h('b',{},`${fmtLMN(item.value,4)} BLUN`),h('small',{},`destrava no bloco #${number(item.bond.unlockHeight)} (faltam ${number(left)})`));
-        }));
-      }else{
-        bondList.replaceChildren(h('small',{class:'wallet-bond-empty'},'Nenhuma caução travada no momento.'));
-      }
+      sub.textContent=[b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
       tabTransfers.classList.toggle('on',historyTab==='transferencias');
       tabMining.classList.toggle('on',historyTab==='mineracao');
       tabTransfers.textContent=`Transferências (${number(transferRows.length)})`;

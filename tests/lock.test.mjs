@@ -9,7 +9,7 @@ const raw = JSON.stringify(store.load());
 assert.ok(!raw.includes(phrase.split(' ')[0]) && !/"masterHex":"[0-9a-f]/.test(raw), 'frase e chave-mestra não ficam abertas no armazenamento');
 await w.lock();
 assert.equal(w.locked, true); assert.equal(w.ready, false);
-const a1 = await w.minerAddress(); assert.equal(a1.length, 20, 'trancada, a mineração continua com chaves preparadas');
+const a1 = await w.minerAddress(); assert.equal(a1.length, 32, 'trancada, a mineração continua com chaves preparadas');
 await assert.rejects(() => w.unlock('000000'), /Senha errada/);
 assert.equal(await w.checkPin('000000'), false);
 await w.unlock('482913');

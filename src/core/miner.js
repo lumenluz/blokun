@@ -1,13 +1,12 @@
 // Blokun — mineração de blocos da cadeia Blokun em Web Workers.
 //
 // Cada worker testa nonces no cabeçalho (81 bytes; nonce = últimos 8 bytes) até achar
-// PoW(cabeçalho) ≤ alvo — SHA-256 (v1) ou Argon2id memory-hard (v2 / Fase 3).
+// SHA-256(cabeçalho) ≤ alvo.
 // O código do worker é serializado num Blob: funciona servido por HTTP ou dentro do HTML único offline.
 
-import { encodeBlock, targetBytes, BLOCK_VERSION_ARGON2 } from './block.js';
-import { argon2idCore } from './argon2id.js';
+import { encodeBlock, targetBytes } from './block.js';
 
-function workerMain(argon2idCore) {
+function workerMain() {
   let running = false;
   const le = (a, b) => { for (let i = 0; i < 32; i++) { if (a[i] !== b[i]) return a[i] < b[i]; } return true; };
   self.onmessage = async (e) => {
@@ -17,26 +16,14 @@ function workerMain(argon2idCore) {
     running = true;
     const base = new Uint8Array(m.header);
     const target = new Uint8Array(m.target);
-    const useArgon2 = m.argon2 && base[0] === 2;
     const hi = m.hi >>> 0;
     base[73] = hi >>> 24; base[74] = (hi >>> 16) & 255; base[75] = (hi >>> 8) & 255; base[76] = hi & 255;
     let lo = 0, count = 0, last = performance.now();
-    const BATCH = useArgon2 ? 4 : 256;
+    const BATCH = 256;
     while (running) {
       const started = performance.now();
       let lastHash = null;
-      if (useArgon2) {
-        const salt = base.subarray(0, 33);
-        const { memoryKiB = 4096, time = 1, parallelism = 1 } = m.argon2;
-        for (let i = 0; i < BATCH && running; i++) {
-          const b = base.slice();
-          const n = (lo + i) >>> 0;
-          b[77] = n >>> 24; b[78] = (n >>> 16) & 255; b[79] = (n >>> 8) & 255; b[80] = n & 255;
-          const h = argon2idCore(b, salt, memoryKiB, time, parallelism, 32);
-          lastHash = h;
-          if (le(h, target)) { running = false; self.postMessage({ type: 'found', header: b }); break; }
-        }
-      } else {
+      {
         const bufs = new Array(BATCH), proms = new Array(BATCH);
         for (let i = 0; i < BATCH; i++) {
           const b = base.slice();
@@ -65,7 +52,7 @@ function workerMain(argon2idCore) {
 
 const WORKER_URL = (() => {
   try {
-    const src = `(${workerMain.toString()})(${argon2idCore.toString()})`;
+    const src = `(${workerMain.toString()})()`;
     return URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
   } catch { return null; }
 })();
@@ -95,13 +82,12 @@ export class Miner {
     const addr = this.addr || await this.wallet.minerAddress();
     if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
     this.addr = addr;
-    const tpl = await this.chain.template(addr, 'Blokun · minerado na luz');
+    const tpl = await this.chain.template(addr, 'Blokun');
     if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
     this.template = tpl; this.templateTip = this.chain.tipHex;
     this.h.onTemplate?.(tpl);
     const id = Symbol('round');
     this.roundId = id;
-    const argon2 = tpl.header.version === BLOCK_VERSION_ARGON2 ? (this.chain.net.argon2 || { memoryKiB: 4096, time: 1, parallelism: 1 }) : null;
     for (let t = 0; t < this.threads; t++) {
       const w = new Worker(WORKER_URL);
       w.onmessage = async (e) => {
@@ -120,7 +106,7 @@ export class Miner {
         if (m.type === 'exhausted') this._round();
       };
       const hi = (crypto.getRandomValues(new Uint32Array(1))[0] & 0xffffff00) | t;
-      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi, argon2 });
+      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi });
       this.workers.push(w);
     }
   }

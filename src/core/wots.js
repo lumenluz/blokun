@@ -1,35 +1,35 @@
 // Blokun — Assinatura de uso único baseada em hash (W-OTS+, Winternitz w=256).
 //
 // Por que não Lamport puro? Lamport sobre 256 bits gera assinaturas de ~8 KB, que
-// levariam minutos para passar por som. Winternitz é a generalização de Lamport:
-// troca tamanho por tempo de CPU. Com n=16 bytes e w=256 a assinatura cai para 304 bytes.
+// pesariam demais em cada pagamento. Winternitz é a generalização de Lamport:
+// troca tamanho por tempo de CPU. Com n=32 bytes e w=256 a assinatura fica em 1.120 bytes.
 //
 // Segurança: a única suposição é que SHA-256 é uma função de mão única.
-// n = 16 bytes é o mesmo parâmetro do SPHINCS+-128 (nível 1 do NIST pós-quântico,
-// ~128 bits clássicos / ~64 bits contra o algoritmo de Grover).
+// n = 32 bytes é o parâmetro do SLH-DSA/SPHINCS+-256 (nível 5 do NIST pós-quântico,
+// ~256 bits clássicos / ~128 bits contra o algoritmo de Grover).
 // A função de cadeia é "tweakable" (pubSeed + endereço da cadeia + passo), como no
 // WOTS+/SPHINCS+, para evitar ataques multi-alvo.
 //
 // ATENÇÃO: cada chave assina UMA única vez. Assinar duas mensagens diferentes com a
 // mesma chave vaza segredo. A carteira (wallet.js) impõe essa regra.
 //
-// Layout da assinatura (304 bytes): pubSeed(16) || sig_0 .. sig_17 (16 bytes cada)
-// Endereço (20 bytes) = trunc20(SHA-256("blokun/addr" || pubSeed || pk_0..pk_17))
+// Layout da assinatura (1.120 bytes): pubSeed(32) || sig_0 .. sig_33 (32 bytes cada)
+// Endereço (32 bytes) = SHA-256("blokun/addr" || pubSeed || pk_0..pk_33)
 
 import { concatBytes, u32be } from './bytes.js';
 import { sha256, taggedHash } from './hash.js';
 
-export const WOTS_N = 16;            // bytes por elemento de cadeia
+export const WOTS_N = 32;            // bytes por elemento de cadeia (nível 5)
 export const WOTS_W = 256;           // base de Winternitz (1 byte por dígito)
-export const WOTS_LEN1 = WOTS_N;     // 16 dígitos da mensagem
-export const WOTS_LEN2 = 2;          // 2 dígitos de checksum (máx 16*255 = 4080)
-export const WOTS_LEN = WOTS_LEN1 + WOTS_LEN2; // 18 cadeias
-export const SIG_BYTES = WOTS_N + WOTS_LEN * WOTS_N; // 304
-export const ADDR_BYTES = 20;
+export const WOTS_LEN1 = WOTS_N;     // 32 dígitos da mensagem
+export const WOTS_LEN2 = 2;          // 2 dígitos de checksum (máx 32*255 = 8160)
+export const WOTS_LEN = WOTS_LEN1 + WOTS_LEN2; // 34 cadeias
+export const SIG_BYTES = WOTS_N + WOTS_LEN * WOTS_N; // 1.120
+export const ADDR_BYTES = 32;
 
 const MAX_STEP = WOTS_W - 1;
 
-/** Entrada de F(pubSeed, cadeia, passo, x) = trunc16(SHA-256(0x01 || pubSeed || cadeia || passo || x)). */
+/** Entrada de F(pubSeed, cadeia, passo, x) = SHA-256(0x01 || pubSeed || cadeia || passo || x). */
 function chainInput(pubSeed, chainIdx) {
   const buf = new Uint8Array(1 + WOTS_N + 2 + WOTS_N);
   buf[0] = 0x01;
@@ -63,9 +63,9 @@ function verifyPublicChain(hash, x, start, pubSeed, chainIdx) {
   return v;
 }
 
-/** Converte o digest de 16 bytes em 18 dígitos base-256 (mensagem + checksum). */
+/** Converte o digest de 32 bytes em 34 dígitos base-256 (mensagem + checksum). */
 export function baseW(digest) {
-  if (digest.length !== WOTS_N) throw new Error('Digest deve ter 16 bytes');
+  if (digest.length !== WOTS_N) throw new Error(`Digest deve ter ${WOTS_N} bytes`);
   const d = Array.from(digest);
   let csum = 0;
   for (const b of d) csum += MAX_STEP - b;
@@ -87,7 +87,7 @@ export async function addressFromPk(pubSeed, pk) {
   return (await taggedHash('blokun/addr', pubSeed, ...pk)).slice(0, ADDR_BYTES);
 }
 
-/** Gera a chave pública (endereço) da chave de índice `index`. ~4.600 hashes. */
+/** Gera a chave pública (endereço) da chave de índice `index`. ~8.700 hashes. */
 export async function wotsKeygen(master, index) {
   const { pubSeed, sk } = await keyMaterial(master, index);
   const pk = await Promise.all(sk.map((s, i) => runChain(s, 0, MAX_STEP, pubSeed, i)));
@@ -95,7 +95,7 @@ export async function wotsKeygen(master, index) {
   return { index, pubSeed, address };
 }
 
-/** Assina um digest de 16 bytes. Retorna Uint8Array(304). */
+/** Assina um digest de 32 bytes. Retorna Uint8Array(1120). */
 export async function wotsSign(master, index, digest) {
   const { pubSeed, sk } = await keyMaterial(master, index);
   const digits = baseW(digest);

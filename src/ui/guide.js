@@ -290,7 +290,7 @@ const SCENARIOS = [
     steps: [
       ['1 · Zero poder especial', 'Não existe conta administradora, botão de congelar saldo ou taxa escondida no protocolo.'],
       ['2 · Código verificável', 'Todo o código é aberto e gera um arquivo único com hash SHA-256 conferível por qualquer pessoa.'],
-      ['3 · Lançamento justo', 'A rede de testes (blokun-teste-1) não tem valor e será zerada no lançamento oficial, com data pública.'],
+      ['3 · Lançamento justo', 'A rede de testes não tem valor e será zerada no lançamento oficial, com data pública.'],
     ],
     tech: 'Protocolo aberto · 0% pré-mineração na rede oficial · validação independente',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
@@ -386,7 +386,7 @@ export function guideView({ publicMode = false } = {}) {
       h('div', { class: 'guide-grid-2' },
         h('div', { class: 'guide-card' }, h('b', {}, 'Onde o Blokun avança sobre o Bitcoin'), h('p', {}, 'O Bitcoin usa assinaturas de curva elíptica (ECDSA), que um computador quântico suficientemente grande pode quebrar com o algoritmo de Shor. O Blokun usa W-OTS+, baseado apenas em hashes SHA-256 de uso único.')),
         h('div', { class: 'guide-card' }, h('b', {}, 'Transparência técnica'), h('p', {}, 'Cada chave assina uma única vez e é descartada — o troco vai automaticamente para um endereço novo. O Blokun supera o Bitcoin em resistência pós-quântica; já a força contra ataques de 51% cresce conforme mais pessoas mineram — numa rede nova ela ainda é pequena.'))),
-      h('p', { class: 'guide-tech' }, 'Rede de testes: W-OTS+ de 304 bytes · rede oficial: nível 5 (≈1,1 KB, hash de 256 bits) · zero curva elíptica nas moedas')),
+      h('p', { class: 'guide-tech' }, 'W-OTS+ nível 5: assinatura de 1.120 bytes, hash de 256 bits · zero curva elíptica nas moedas')),
 
     h('section', { id: 'guide-caminhos', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
@@ -407,7 +407,7 @@ export function guideView({ publicMode = false } = {}) {
       ...SCENARIOS.map((item, idx) => scenarioCard(item, idx === 0))),
 
     h('footer', { class: 'guide-foot' },
-      h('p', { class: 'whisper' }, 'Rede atual: blokun-teste-1 (moedas de teste, sem valor). O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
+      h('p', { class: 'whisper' }, 'Rede de testes: moedas sem valor. O código-fonte completo e as especificações técnicas estão abertos no GitHub para auditoria pública.'),
       openWallet ? h('button', {
         type: 'button',
         class: 'link',

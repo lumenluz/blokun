@@ -4,10 +4,9 @@
 export const COIN = 100_000_000; // 1 BLUN = 100.000.000 kostab
 
 export const NETWORKS = {
-  // Rede de teste da Fase 1: blocos de 1 minuto para testar rápido. As moedas daqui NÃO valem nada
-  // e morrem no lançamento da rede principal.
+  // Rede de testes: blocos de 1 minuto. As moedas daqui não valem nada e somem no lançamento oficial.
   teste: {
-    id: 'blokun-teste-1',
+    id: 'blokun-teste-2',
     hrp: 'tblk1',                // prefixo dos endereços da rede de testes (rede oficial: blk1)
     blockTime: 60,               // segundos (rede principal: 600)
     lwmaN: 60,                   // janela do ajuste de dificuldade
@@ -15,16 +14,13 @@ export const NETWORKS = {
     halvingInterval: 210_000,
     maxSupply: 21_000_000 * COIN,
     powLimitBits: 16,            // dificuldade mínima: 16 bits zero (~65 mil hashes)
-    maxBlockBytes: 65_536,
+    maxBlockBytes: 262_144,      // 256 KB: assinaturas nível 5 têm 1,1 KB por entrada
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
-    bondMinLockBlocks: 20,       // trava mínima da caução offline (rede principal: 144 = 24h)
-    powAlgo: 'sha256',           // Fase 1/2: sha256 · Fase 3 (rede principal): 'argon2id'
-    argon2: { memoryKiB: 4096, time: 1, parallelism: 1 },
-    genesisTime: 1796860800,     // 10/12/2026 00:00 UTC
-    genesisText: 'Blokun · rede pública de testes · 11/12/2026',
+    genesisTime: 1796860800,     // 10/12/2026 00:00 UTC (precisa estar no passado)
+    genesisText: 'Blokun · rede pública de testes · 11/12/2026 · W-OTS+ nível 5',
   },
-  // Rede principal (Fase 3): pronta para ativação com Argon2id (anti-ASIC) e trava de caução de 24h.
+  // Rede principal: só depois da rede de testes e de revisão externa. Data definida no lançamento.
   principal: {
     id: 'blokun-1',
     hrp: 'blk1',
@@ -34,12 +30,9 @@ export const NETWORKS = {
     halvingInterval: 210_000,
     maxSupply: 21_000_000 * COIN,
     powLimitBits: 16,
-    maxBlockBytes: 65_536,
+    maxBlockBytes: 1_048_576,
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 100,
-    bondMinLockBlocks: 144,      // ~24 horas
-    powAlgo: 'argon2id',
-    argon2: { memoryKiB: 4096, time: 1, parallelism: 1 },
     genesisTime: 1798761600,
     genesisText: 'Blokun · rede oficial',
   },

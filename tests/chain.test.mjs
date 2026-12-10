@@ -65,13 +65,13 @@ async function sync(from, to) {
 
 const utxoFingerprint = (c) => [...c.utxo.keys()].sort().join('|');
 
-console.log('LUMEN — testes da Cadeia de Luz (rede de teste)');
+console.log('Blokun — testes da cadeia');
 
 await test('SHA-256 do navegador recupera os mesmos endereços W-OTS+ da Web Crypto', async () => {
   const source = await readFile(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
   const bundled = new Function(`${source}; return nobleSchnorr;`)();
   const master = new Uint8Array(32).fill(7);
-  const digest = Uint8Array.from({ length: 16 }, (_, i) => 17 * i);
+  const digest = Uint8Array.from({ length: 32 }, (_, i) => 7 * i);
   const { address } = await wotsKeygen(master, 4);
   const signature = await wotsSign(master, 4, digest);
   const changed = signature.slice();
@@ -106,7 +106,7 @@ await test('emissão do Scan acompanha a moeda criada, o halving e a reorganiza�
   assert.equal(initial.mined, 0);
   assert.equal(initial.remaining, initial.cap);
   async function blockWithReward(branch, value, tag) {
-    const address = new Uint8Array(20);
+    const address = new Uint8Array(32);
     address[0] = tag;
     const template = await branch.template(address, 'scan');
     const tx = decodeTx(template.txs[0]).tx;
@@ -191,7 +191,7 @@ await test('gasto duplo: duas versões em galhos diferentes — só uma sobreviv
   const key = A.wallet.state.keys[coin.addrHex];
   const [h, i] = coin.key.split(':');
   const make = async (dest) => {
-    const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }], outputs: [{ value: coin.value - 1000, addr: dest }] };
+    const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(1120) }], outputs: [{ value: coin.value - 1000, addr: dest }] };
     const id = await txidOf(tx);
     tx.inputs[0].sig = await wotsSign(A.wallet.master, key.index, await sighash(id, 0));
     return encodeTx(tx);
@@ -331,7 +331,7 @@ await test('núcleo: recusa entradas repetidas, bytes excedentes e conflito com 
   await mine(P,5);await sync(P,Q);
   const coin=P.wallet.coins(P.chain).spendable[0];
   const [h,i]=coin.key.split(':');const addr=await Q.wallet.newAddress();
-  const input={prevTxid:fromHex(h),prevIndex:+i,sig:new Uint8Array(304)};
+  const input={prevTxid:fromHex(h),prevIndex:+i,sig:new Uint8Array(1120)};
   const bad=encodeTx({coinbase:null,inputs:[input,input],outputs:[{value:coin.value*2,addr}]});
   const rejected=await Q.chain.addTx(bad);assert.equal(rejected.status,'inválida');assert.match(rejected.reason,/entrada repetida/);
   const good=await P.wallet.pay(P.chain,addr,COIN,1000);

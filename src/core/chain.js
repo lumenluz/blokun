@@ -10,10 +10,16 @@
 
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
-import { decodeTx, encodeTx, txidOf, verifyTxSigs, verifySlash, outKey } from './tx.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
+
+// Tetos de memória contra inundação: fila de pagamentos e blocos sem pai conhecido.
+export const MAX_MEMPOOL_TXS = 2000;
+export const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024;
+export const MAX_ORPHANS = 256;
+export const MAX_ORPHAN_BYTES = 16 * 1024 * 1024;
 import {
-  HEADER_BYTES, BLOCK_VERSION, BLOCK_VERSION_ARGON2, encodeHeader, decodeBlock, headerHash, headerPowHash, merkleRoot, compactToTarget, targetToCompact,
+  HEADER_BYTES, BLOCK_VERSION, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
   workOf, hashMeetsTarget, encodeBlock,
 } from './block.js';
 
@@ -55,7 +61,7 @@ export class Chain {
   // ------------------------------------------------------------ gênese e carga
 
   async genesisBlock() {
-    const cb = { coinbase: { height: 0, extra: textEncoder.encode(this.net.genesisText).slice(0, 64) }, inputs: [], outputs: [{ value: 0, addr: new Uint8Array(20) }] };
+    const cb = { coinbase: { height: 0, extra: textEncoder.encode(this.net.genesisText).slice(0, 64) }, inputs: [], outputs: [{ value: 0, addr: new Uint8Array(32) }] };
     const cbBytes = encodeTx(cb);
     const header = { prev: new Uint8Array(32), merkle: await merkleRoot([await txidOf(cb)]), time: this.net.genesisTime, bits: targetToCompact(this.limit), nonce: new Uint8Array(8) };
     return encodeBlock(header, [cbBytes]);
@@ -176,6 +182,18 @@ export class Chain {
     return run;
   }
 
+  _mempoolBytes() { let n = 0; for (const m of this.mempool.values()) n += m.bytes.length; return n; }
+
+  _trimOrphans(incoming) {
+    let count = 0, size = incoming;
+    for (const list of this.orphans.values()) { count += list.length; for (const b of list) size += b.length; }
+    while ((count >= MAX_ORPHANS || size > MAX_ORPHAN_BYTES) && this.orphans.size) {
+      const [k, list] = this.orphans.entries().next().value;
+      this.orphans.delete(k);
+      count -= list.length; for (const b of list) size -= b.length;
+    }
+  }
+
   async _addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
     if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
     let blk;
@@ -186,6 +204,10 @@ export class Chain {
     const prevHex = toHex(blk.header.prev);
     const parent = this.entries.get(prevHex);
     if (!parent) {
+      // Bloco sem pai conhecido: só guarda se tiver ao menos a prova de trabalho mínima da rede,
+      // e com teto de quantidade e de bytes (senão qualquer um enche a memória com lixo).
+      if (blk.header.version !== BLOCK_VERSION || !hashMeetsTarget(hash, powLimit(this.net))) return { status: 'inválido', hex, reason: 'prova de trabalho insuficiente' };
+      this._trimOrphans(bytes.length);
       const list = this.orphans.get(prevHex) || [];
       if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
       this.orphans.set(prevHex, list);
@@ -193,8 +215,7 @@ export class Chain {
     }
     if (parent.status === 'invalid') return { status: 'inválido', hex, reason: 'descende de bloco inválido' };
 
-    const powHash = blk.header.version === BLOCK_VERSION_ARGON2 ? await headerPowHash(bytes.subarray(0, HEADER_BYTES), this.net) : hash;
-    const reason = await this._checkStateless(blk, powHash, parent, trusted);
+    const reason = await this._checkStateless(blk, hash, parent, trusted);
     if (reason) return { status: 'inválido', hex, reason };
 
     const txs = await this._decorate(blk.txs);
@@ -237,8 +258,7 @@ export class Chain {
 
   async _checkStateless(blk, hash, parent, trusted) {
     const h = blk.header;
-    const expectedVer = this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION;
-    if (h.version !== expectedVer) return 'versão de bloco incompatível com o algoritmo PoW desta rede';
+    if (h.version !== BLOCK_VERSION) return 'versão de bloco desconhecida';
     if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
     if (!hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
     if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
@@ -252,14 +272,7 @@ export class Chain {
   async _checkSigs(txs) {
     const local = new Map();
     for (const t of txs) {
-      if (t.tx.slash) {
-        const ph = toHex(t.tx.slash.bondTxid);
-        const outs = local.get(ph) || this.allOutputs.get(ph);
-        const bondOut = outs?.[t.tx.slash.bondIndex];
-        if (!bondOut?.bond) return `caução desconhecida (${ph.slice(0, 12)}…)`;
-        const err = await verifySlash(t.tx, bondOut.bond.guardAddr);
-        if (err) return err;
-      } else if (!t.tx.coinbase) {
+      if (!t.tx.coinbase) {
         const addrs = [];
         for (const inp of t.tx.inputs) {
           const ph = toHex(inp.prevTxid);
@@ -283,20 +296,12 @@ export class Chain {
     let feesBig = 0n;
     for (const t of entry.txs.slice(1)) {
       let sumInBig = 0n;
-      if (t.tx.slash) {
-        const k = outKey(toHex(t.tx.slash.bondTxid), t.tx.slash.bondIndex);
-        const u = get(k);
-        if (!u || !u.bond) return { err: `caução inexistente ou já confiscada (${k.slice(0, 14)}…)` };
-        removed.add(k);
-        added.delete(k);
-        sumInBig = BigInt(u.value);
-      } else {
+      {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
           const u = get(k);
           if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
           if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
-          if (u.bond && entry.height < u.bond.unlockHeight) return { err: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
           removed.add(k);
           added.delete(k);
           sumInBig += BigInt(u.value);
@@ -311,7 +316,7 @@ export class Chain {
       if (sumOutBig > sumInBig) return { err: 'transação cria valor do nada' };
       feesBig += sumInBig - sumOutBig;
       if (feesBig > maxSupBig) return { err: 'soma de taxas fora do limite' };
-      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false, bond: o.bond || null }));
+      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false }));
     }
     const cb = entry.txs[0];
     let cbOutBig = 0n;
@@ -422,8 +427,7 @@ export class Chain {
       seen.add(h);
       const m = this.mempool.get(h);
       if (!m) return;
-      if (m.tx.slash) visit(toHex(m.tx.slash.bondTxid));
-      else for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
+      for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
       out.push(m.bytes);
     };
     visit(txidHex);
@@ -433,8 +437,7 @@ export class Chain {
   _mempoolSpent() {
     const spent = new Map();
     for (const m of this.mempool.values()) {
-      if (m.tx.slash) spent.set(outKey(toHex(m.tx.slash.bondTxid), m.tx.slash.bondIndex), m.txidHex);
-      else for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
+      for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
     }
     return spent;
   }
@@ -445,7 +448,7 @@ export class Chain {
     if (u) return u;
     const [txh, idx] = k.split(':');
     const m = this.mempool.get(txh);
-    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true, bond: o.bond || null }; }
+    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true }; }
     return null;
   }
 
@@ -512,22 +515,7 @@ export class Chain {
     const maxSupBig = BigInt(this.net.maxSupply);
     let sumInBig = 0n, waiting = false;
     const addrs = [];
-    let slashGuardAddr = null;
-    if (tx.slash) {
-      const k = outKey(toHex(tx.slash.bondTxid), tx.slash.bondIndex);
-      if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'caução já está sendo confiscada ou resgatada na mempool' };
-      const u = this._findOutput(k);
-      if (!u) {
-        const previous = toHex(tx.slash.bondTxid);
-        if (this.txLoc.has(previous)) return { status: 'conflito', txidHex, reason: 'caução já gasta ou confiscada na cadeia local' };
-        waiting = true;
-      } else if (!u.bond) {
-        return { status: 'inválida', txidHex, reason: 'saída referenciada pelo SLASH não é uma caução' };
-      } else {
-        sumInBig = BigInt(u.value);
-        slashGuardAddr = u.bond.guardAddr;
-      }
-    } else {
+    {
       const ownInputs=new Set();
       for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
       for (const inp of tx.inputs) {
@@ -543,9 +531,6 @@ export class Chain {
         if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) {
           if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
           waiting = true;
-        }
-        if (u.bond && this.height + 1 < u.bond.unlockHeight) {
-          return { status: 'inválida', txidHex, reason: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
         }
         addrs.push(u.addr);
         sumInBig += BigInt(u.value);
@@ -567,10 +552,11 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    if (this.mempool.size >= MAX_MEMPOOL_TXS || this._mempoolBytes() + bytes.length > MAX_MEMPOOL_BYTES) {
+      return { status: 'inválida', txidHex, reason: 'Fila de pagamentos cheia · tente de novo depois do próximo bloco' };
+    }
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
-    const err = tx.slash
-      ? await verifySlash(tx, slashGuardAddr)
-      : await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
+    const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
     if (mayWait) await this._savePayment(txidHex, bytes, true);
     this.pendingTx.delete(txidHex);
@@ -597,7 +583,7 @@ export class Chain {
     const cbBytes = encodeTx(cb);
     const txids = [await txidOf(cb), ...picked.map((m) => m.txid)];
     const header = {
-      version: this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION,
+      version: BLOCK_VERSION,
       prev: tip.hash,
       merkle: await merkleRoot(txids),
       time: Math.max(this.clock(), this.medianTimePast(tip) + 1),
