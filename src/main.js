@@ -1,3 +1,4 @@
+import { NOBLE_ARGON2_SRC } from './vendor/noble-argon2-src.js';
 import {shouldLock,transferDeadline} from './ui/session-lock.js';
 // Blokun — ponto de entrada (protocolo P2P pós-quântico).
 import { h, svgIcon } from './ui/dom.js';
@@ -235,6 +236,12 @@ async function boot() {
     main.replaceChildren(guideView({ publicMode: true }));
     return;
   }
+  if (fromHash === 'aparelho') {
+    document.body.classList.add('product-shell');
+    heightEl.classList.add('hidden');
+    main.replaceChildren(deviceCheckView());
+    return;
+  }
   let chain;
   const publicScan = fromHash === 'scan';
   const wallet = publicScan ? null : new KeyWallet(localKeyStore());
@@ -426,4 +433,39 @@ if ('serviceWorker' in navigator && isSecureContext && /^https?:$/.test(location
   link.rel = 'manifest'; link.href = 'manifest.webmanifest';
   document.head.append(link);
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { /* o arquivo único segue funcionando */ });
+}
+
+// blokun.org/#aparelho — confere se este aparelho calcula o Argon2id igual à rede e mede a velocidade de mineração.
+function deviceCheckView() {
+  const EXPECTED = 'cd3d4f6bd9bc70c7df4484f9428108768f36018b5d4e48aa8eb30db86a7749fe';
+  const status = h('p', { class: 'word-hint' }, 'Conferindo…');
+  const speed = h('strong', { class: 'mono' }, '…');
+  const view = h('div', { class: 'screen genesis' },
+    h('div', { class: 'brand-big', html: logoSVG(54) }),
+    h('h1', { class: 'wordmark' }, 'Blokun'),
+    h('p', { class: 'tagline' }, 'teste deste aparelho'),
+    h('div', { class: 'universe-launch', style: 'position:static;transform:none;margin-top:28px' }, h('small', {}, 'tentativas por segundo'), speed, h('small', {}, 'mineração Argon2id · 4 MiB')),
+    status);
+  const work = `${NOBLE_ARGON2_SRC};
+    const salt = new TextEncoder().encode('blokun/pow/v1');
+    const o = { t: 1, m: 4096, p: 1, dkLen: 32 };
+    const hx = (u) => Array.from(u, (b) => b.toString(16).padStart(2, '0')).join('');
+    const base = new Uint8Array(81).map((_, i) => (i * 7) & 255);
+    const first = hx(NobleArgon2.argon2id(base, salt, o));
+    const t0 = performance.now(); let n = 0;
+    while (performance.now() - t0 < 4000) { base[80] = n & 255; NobleArgon2.argon2id(base, salt, o); n++; }
+    postMessage({ first, rate: n / ((performance.now() - t0) / 1000) });`;
+  try {
+    const url = URL.createObjectURL(new Blob([work], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    w.onmessage = ({ data }) => {
+      speed.textContent = data.rate.toFixed(0);
+      const same = data.first === EXPECTED;
+      status.textContent = same ? '✓ Este aparelho calcula exatamente igual à rede. Pode minerar na abertura.' : '✗ Este aparelho calculou diferente da rede. Mande um print para o suporte.';
+      status.style.color = same ? '#9fd8a8' : '#f09486';
+      w.terminate(); URL.revokeObjectURL(url);
+    };
+    w.onerror = (e) => { status.textContent = '✗ O minerador não abriu neste navegador: ' + (e.message || 'erro'); status.style.color = '#f09486'; };
+  } catch (e) { status.textContent = '✗ ' + e.message; }
+  return view;
 }
