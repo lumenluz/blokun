@@ -17,7 +17,7 @@ export const NETWORKS = {
     maxBlockBytes: 262_144,      // 256 KB: assinaturas nível 5 têm 1,1 KB por entrada
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
-    genesisTime: 1796860800,     // 10/12/2026 00:00 UTC (precisa estar no passado)
+    genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
   },
   // Rede principal: só depois da rede de testes e de revisão externa. Data definida no lançamento.
@@ -39,6 +39,13 @@ export const NETWORKS = {
 };
 
 export const NET = NETWORKS.teste;
+// Só para testes automáticos e simulador: abrir a rede antes da hora. Nunca definido no app publicado.
+{ const t = Number(globalThis.BLOKUN_TEST_GENESIS ?? globalThis.process?.env?.BLOKUN_TEST_GENESIS); if (t > 0) NETWORKS.teste.genesisTime = t; }
+
+/** Segundos que faltam para a rede abrir (0 = aberta). */
+export function launchWait(net = NET, now = Date.now()) {
+  return Math.max(0, Math.ceil(net.genesisTime - now / 1000));
+}
 
 /** Recompensa do bloco na altura `height`, em kostab. Cai pela metade a cada `halvingInterval`. */
 export function blockReward(height, net = NET) {

@@ -8,7 +8,7 @@ import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './u
 import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
-import { parseLMN, fmtLMN } from '../core/params.js';
+import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -105,7 +105,16 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
   const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},'protocolo monetário pós-quântico'));
-  root.append(canvas,heroBrand,top,details,mineState,rewardState,dock,walletPanel);
+  // Contagem até a abertura da rede: a mineração só libera na hora marcada, sozinha.
+  const launchTime=h('strong',{}),launchAt=new Date(chain.net.genesisTime*1000);
+  const launch=h('div',{class:'universe-launch',role:'timer','aria-live':'off',hidden:true},h('small',{},'a rede abre em'),launchTime,
+    h('small',{},launchAt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' às '+launchAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})));
+  const tickLaunch=()=>{const s=launchWait(chain.net);launch.hidden=!s;mine.disabled=!!s;root.classList.toggle('pre-launch',!!s);
+    if(s){const p=n=>String(n).padStart(2,'0');launchTime.textContent=`${p(Math.floor(s/3600))}:${p(Math.floor(s/60)%60)}:${p(s%60)}`;}
+    else if(launchTimer){clearInterval(launchTimer);launchTimer=0;refresh();}};
+  let launchTimer=launchWait(chain.net)?setInterval(tickLaunch,1000):0;tickLaunch();
+  cleanup.add(()=>{if(launchTimer)clearInterval(launchTimer);});
+  root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;

@@ -27,6 +27,7 @@ const errors = [];
 
 async function device(name) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await ctx.addInitScript(() => { globalThis.BLOKUN_TEST_GENESIS = 1796860800; });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
   await p.goto(URL0); await p.waitForTimeout(1200);
