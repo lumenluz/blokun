@@ -1,0 +1,178 @@
+// Blokun · relay — arquivo público 24 h da rede Blokun, em Cloudflare Workers + Durable Objects (SQLite).
+// Fala Nostr (NIP-01) só para os eventos da rede: kind 4747 (bloco) e 4748 (pagamento) com tag t=blokun-*.
+// Não decide nada: os aparelhos conferem cada bloco e cada assinatura. O relay só guarda e repassa.
+// Antispam barato: tamanho máximo, id conferido, assinatura Schnorr (BIP-340) e, para blocos,
+// prova de trabalho mínima da rede no cabeçalho.
+// (o arquivo final é gerado por relay/build.mjs: biblioteca noble-schnorr + este código)
+
+const KINDS = new Set([4747, 4748]);
+const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
+const MAX_TX_KEEP = 5000;
+const MIN_POW_BITS = 16;
+const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const tag = (ev, k) => ev.tags.find((t) => Array.isArray(t) && t[0] === k)?.[1];
+
+async function sha256(u8) { return new Uint8Array(await crypto.subtle.digest('SHA-256', u8)); }
+function zeroBits(h) { let n = 0; for (const b of h) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; } return n; }
+
+async function check(ev) {
+  if (!ev || typeof ev !== 'object') return 'invalid: evento';
+  if (!KINDS.has(ev.kind)) return 'blocked: só blocos e pagamentos Blokun';
+  if (!/^[a-f0-9]{64}$/.test(ev.id) || !/^[a-f0-9]{64}$/.test(ev.pubkey) || !/^[a-f0-9]{128}$/.test(ev.sig)) return 'invalid: campos';
+  if (!Number.isSafeInteger(ev.created_at) || !Array.isArray(ev.tags) || typeof ev.content !== 'string') return 'invalid: campos';
+  if (ev.created_at > Date.now() / 1000 + 600) return 'invalid: data no futuro';
+  const t = tag(ev, 't'), x = tag(ev, 'x');
+  if (typeof t !== 'string' || !/^blokun-[a-z0-9-]{1,32}$/.test(t)) return 'blocked: rede desconhecida';
+  if (typeof x !== 'string' || !/^[a-f0-9]{64}$/.test(x)) return 'invalid: sem hash';
+  if (ev.content.length > MAX_CONTENT[ev.kind]) return 'invalid: grande demais';
+  const serial = JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]);
+  const id = await sha256(new TextEncoder().encode(serial));
+  if (hex(id) !== ev.id) return 'invalid: id não confere';
+  try { if (!nobleSchnorr.schnorr.verify(fromHex(ev.sig), id, fromHex(ev.pubkey))) return 'invalid: assinatura'; }
+  catch { return 'invalid: assinatura'; }
+  let bytes;
+  try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
+  if (ev.kind === 4747) {
+    if (bytes.length < 81) return 'invalid: bloco curto';
+    const hh = await sha256(bytes.subarray(0, 81));
+    if (hex(hh) !== x) return 'invalid: hash do bloco';
+    if (zeroBits(hh) < MIN_POW_BITS) return 'invalid: prova de trabalho';
+    const h = tag(ev, 'h');
+    if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
+  }
+  return null;
+}
+
+export class Relay {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS events (
+      id TEXT PRIMARY KEY, kind INTEGER, created_at INTEGER, t TEXT, x TEXT, h INTEGER, json TEXT)`);
+    this.sql.exec('CREATE INDEX IF NOT EXISTS ev_kt ON events(kind, t, created_at)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS ev_x ON events(x)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS ev_h ON events(h)');
+  }
+
+  async fetch(request) {
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  send(ws, msg) { try { ws.send(JSON.stringify(msg)); } catch { /* conexão fechada */ } }
+
+  async webSocketMessage(ws, data) {
+    if (typeof data !== 'string' || data.length > 400_000) return;
+    let msg; try { msg = JSON.parse(data); } catch { return; }
+    if (!Array.isArray(msg)) return;
+    const [type] = msg;
+    if (type === 'EVENT') return this.onEvent(ws, msg[1]);
+    if (type === 'REQ') return this.onReq(ws, msg[1], msg.slice(2));
+    if (type === 'CLOSE') return this.onClose(ws, msg[1]);
+  }
+
+  async onEvent(ws, ev) {
+    const err = await check(ev);
+    if (err) return this.send(ws, ['OK', ev?.id ?? '', false, err]);
+    const exists = this.sql.exec('SELECT 1 FROM events WHERE id = ?', ev.id).toArray().length;
+    if (!exists) {
+      const h = tag(ev, 'h');
+      this.sql.exec('INSERT OR IGNORE INTO events (id, kind, created_at, t, x, h, json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ev.id, ev.kind, ev.created_at, tag(ev, 't'), tag(ev, 'x'), h === undefined ? null : Number(h), JSON.stringify(ev));
+      if (ev.kind === 4748) {
+        this.sql.exec(`DELETE FROM events WHERE kind = 4748 AND id NOT IN
+          (SELECT id FROM events WHERE kind = 4748 ORDER BY created_at DESC LIMIT ${MAX_TX_KEEP})`);
+      }
+      this.broadcast(ws, ev);
+    }
+    this.send(ws, ['OK', ev.id, true, exists ? 'duplicate: já guardado' : '']);
+  }
+
+  subs(ws) { return ws.deserializeAttachment() || {}; }
+
+  matches(f, ev) {
+    if (f.kinds && !f.kinds.includes(ev.kind)) return false;
+    if (f['#t'] && !f['#t'].includes(tag(ev, 't'))) return false;
+    if (f['#x'] && !f['#x'].includes(tag(ev, 'x'))) return false;
+    if (f['#h'] && !f['#h'].includes(tag(ev, 'h'))) return false;
+    if (f.since && ev.created_at < f.since) return false;
+    if (f.until && ev.created_at > f.until) return false;
+    return true;
+  }
+
+  broadcast(from, ev) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const subs = this.subs(ws);
+      for (const [id, filters] of Object.entries(subs)) {
+        if (filters.some((f) => this.matches(f, ev))) { this.send(ws, ['EVENT', id, ev]); break; }
+      }
+    }
+  }
+
+  onReq(ws, id, filters) {
+    if (typeof id !== 'string' || id.length > 64) return;
+    filters = filters.filter((f) => f && typeof f === 'object').slice(0, 4);
+    const subs = this.subs(ws);
+    if (Object.keys(subs).length >= 20 && !subs[id]) return this.send(ws, ['CLOSED', id, 'error: assinaturas demais']);
+    subs[id] = filters;
+    ws.serializeAttachment(subs);
+    const seen = new Set();
+    for (const f of filters) {
+      const where = [], args = [];
+      const list = (col, arr, fn = (v) => v) => {
+        if (!Array.isArray(arr)) return;
+        const vals = arr.slice(0, 500).map(fn).filter((v) => v !== null);
+        where.push(vals.length ? `${col} IN (${vals.map(() => '?').join(',')})` : '0');
+        args.push(...vals);
+      };
+      list('kind', f.kinds, (k) => (Number.isSafeInteger(k) ? k : null));
+      list('t', f['#t'], (v) => (typeof v === 'string' ? v : null));
+      list('x', f['#x'], (v) => (typeof v === 'string' ? v : null));
+      list('h', f['#h'], (v) => (/^\d{1,9}$/.test(v) ? Number(v) : null));
+      list('id', f.ids, (v) => (typeof v === 'string' ? v : null));
+      if (Number.isSafeInteger(f.since)) { where.push('created_at >= ?'); args.push(f.since); }
+      if (Number.isSafeInteger(f.until)) { where.push('created_at <= ?'); args.push(f.until); }
+      const limit = Math.min(Number.isSafeInteger(f.limit) ? f.limit : 500, 1000);
+      const rows = this.sql.exec(`SELECT json FROM events ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ${limit}`, ...args).toArray();
+      for (const r of rows) {
+        const ev = JSON.parse(r.json);
+        if (seen.has(ev.id)) continue;
+        seen.add(ev.id);
+        this.send(ws, ['EVENT', id, ev]);
+      }
+    }
+    this.send(ws, ['EOSE', id]);
+  }
+
+  onClose(ws, id) {
+    const subs = this.subs(ws);
+    delete subs[id];
+    ws.serializeAttachment(subs);
+  }
+
+  async webSocketClose(ws, code) { try { ws.close(code, 'tchau'); } catch { /* já fechada */ } }
+}
+
+const INFO = {
+  name: 'Blokun relay',
+  description: 'Arquivo público da rede Blokun: blocos e pagamentos (kinds 4747/4748). Cada aparelho confere tudo sozinho.',
+  supported_nips: [1, 11],
+  software: 'https://github.com/lumenluz/blokun',
+  version: '1',
+  limitation: { max_message_length: 400000, max_subscriptions: 20, max_filters: 4, restricted_writes: true },
+};
+
+export default {
+  async fetch(request, env) {
+    if (request.headers.get('Upgrade') === 'websocket') {
+      return env.RELAY.get(env.RELAY.idFromName('blokun')).fetch(request);
+    }
+    if ((request.headers.get('Accept') || '').includes('application/nostr+json')) {
+      return new Response(JSON.stringify(INFO), { headers: { 'content-type': 'application/nostr+json', 'access-control-allow-origin': '*' } });
+    }
+    return new Response('Blokun relay · wss://relay.blokun.org · arquivo público da rede Blokun\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  },
+};
