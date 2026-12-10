@@ -388,6 +388,7 @@ export function welcomeScreen(start, restoreWallet = null) {
     grid, msg, confirm,
     h('button', { class: 'link', type: 'button', onclick: () => { panel.classList.add('hidden'); chooser.classList.remove('hidden'); } }, 'voltar'));
   refresh();
+  chooser.append(h('a', { class: 'link device-link', href: '#aparelho', onclick: () => setTimeout(() => location.reload(), 0) }, 'testar este aparelho'));
   root.append(...brand, chooser, panel);
   return root;
 }

@@ -440,12 +440,29 @@ function deviceCheckView() {
   const EXPECTED = 'cd3d4f6bd9bc70c7df4484f9428108768f36018b5d4e48aa8eb30db86a7749fe';
   const status = h('p', { class: 'word-hint' }, 'Conferindo…');
   const speed = h('strong', { class: 'mono' }, '…');
+  // Onde a carteira fica guardada neste aparelho (sem ler nada dela).
+  const storageList = h('ul', { class: 'device-facts' });
+  const fact = (ok, text) => storageList.append(h('li', { class: ok ? 'ok' : 'bad' }, (ok ? '✓ ' : '✗ ') + text));
+  (async () => {
+    const standalone = matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+    let writable = false;
+    try { localStorage.setItem('blokun.teste', '1'); writable = localStorage.getItem('blokun.teste') === '1'; localStorage.removeItem('blokun.teste'); } catch {}
+    let persisted = null;
+    try { persisted = await navigator.storage?.persisted?.(); if (!persisted) persisted = await navigator.storage?.persist?.(); } catch {}
+    let wallet = false;
+    try { wallet = !!localStorage.getItem('blokun.keys.' + NET.id); } catch {}
+    fact(standalone, standalone ? 'Aberto como app da Tela de Início' : 'Aberto no navegador (não como app da Tela de Início)');
+    fact(writable, writable ? 'O navegador deixa guardar a carteira' : 'O navegador está BLOQUEANDO guardar dados: no iPhone, Ajustes › Apps › Safari › desligue "Bloquear Todos os Cookies"');
+    if (persisted !== null && persisted !== undefined) fact(!!persisted, persisted ? 'Dados protegidos contra limpeza automática' : 'O navegador pode apagar os dados sozinho');
+    fact(wallet, wallet ? 'Há uma carteira guardada aqui' : 'Nenhuma carteira guardada aqui');
+  })();
   const view = h('div', { class: 'screen genesis' },
     h('div', { class: 'brand-big', html: logoSVG(54) }),
     h('h1', { class: 'wordmark' }, 'Blokun'),
     h('p', { class: 'tagline' }, 'teste deste aparelho'),
     h('div', { class: 'universe-launch', style: 'position:static;transform:none;margin-top:28px' }, h('small', {}, 'tentativas por segundo'), speed, h('small', {}, 'mineração Argon2id · 4 MiB')),
-    status);
+    status, storageList,
+    h('a', { class: 'link device-link', href: '#', onclick: (e) => { e.preventDefault(); location.hash = ''; location.reload(); } }, 'voltar'));
   const work = `${NOBLE_ARGON2_SRC};
     const salt = new TextEncoder().encode('blokun/pow/v1');
     const o = { t: 1, m: 4096, p: 1, dkLen: 32 };

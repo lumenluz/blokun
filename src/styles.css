@@ -1338,3 +1338,6 @@ body.single-return .top .net{font-size:10px}
 .genesis .word-box.suspect{border-color:#f0c04ccc;background:#2a2210;box-shadow:0 0 0 3px #f0c04c22}
 .genesis .word-msg .link{color:#f0d28f;text-decoration:underline;padding:0 0 0 4px;font-size:inherit}
 .genesis .word-box input{text-transform:lowercase}
+.device-facts{list-style:none;padding:0;margin:18px auto 0;max-width:360px;display:grid;gap:8px;font-size:13px;line-height:1.45;text-align:left}
+.device-facts li.ok{color:#9fd8a8}.device-facts li.bad{color:#f09486}
+.genesis .device-link{font-size:12px;color:#8d8576;margin-top:6px}
