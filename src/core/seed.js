@@ -74,6 +74,39 @@ export async function phraseToSeed(phrase) {
   return seed;
 }
 
+/** A frase passa no checksum? (sem lançar erro) */
+async function phraseOk(words) {
+  try { await phraseToSeed(words.join(' ')); return true; } catch { return false; }
+}
+
+/**
+ * Quando o checksum falha: procura o erro mais comum — UMA letra trocada (que ainda forma palavra válida)
+ * ou duas palavras vizinhas invertidas — e devolve as correções que fazem a frase fechar.
+ * O checksum tem 16 bits, então cerca de 2% das buscas acham uma correção por acaso: a tela sempre
+ * pede para a pessoa conferir no cartão antes de aceitar.
+ */
+export async function findPhraseFixes(text) {
+  const words = phraseWords(text);
+  if (words.length !== WORD_COUNT || !words.every(isWord)) return [];
+  const fixes = [];
+  for (let i = 0; i < WORD_COUNT; i++) {
+    for (let k = 0; k < WORD_LETTERS; k++) {
+      const pool = k % 2 === 0 ? CONS : VOWS;
+      for (const c of pool) {
+        if (c === words[i][k]) continue;
+        const w = words[i].slice(0, k) + c + words[i].slice(k + 1);
+        const trial = words.slice(); trial[i] = w;
+        if (await phraseOk(trial)) fixes.push({ kind: 'letra', index: i, from: words[i], to: w });
+      }
+    }
+  }
+  for (let i = 0; i + 1 < WORD_COUNT; i++) {
+    const trial = words.slice(); [trial[i], trial[i + 1]] = [trial[i + 1], trial[i]];
+    if (await phraseOk(trial)) fixes.push({ kind: 'ordem', index: i, from: words[i], to: words[i + 1] });
+  }
+  return fixes;
+}
+
 /** Deriva a chave-mestra (32 bytes) da semente com PBKDF2 nativo. */
 export async function deriveMaster(seed) {
   const key = await crypto.subtle.importKey('raw', seed, 'PBKDF2', false, ['deriveBits']);

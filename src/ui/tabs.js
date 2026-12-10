@@ -18,7 +18,7 @@ import { COIN, NET, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { issuancePanel } from './issuance.js';
 import { internetReceive, internetSend } from './online-payment.js';
 import { buildBackupCardBlob } from './card.js';
-import { WORD_COUNT, WORD_LETTERS, isWord, phraseWords } from '../core/seed.js';
+import { WORD_COUNT, WORD_LETTERS, isWord, phraseWords, findPhraseFixes } from '../core/seed.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
 import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
@@ -298,11 +298,34 @@ export function welcomeScreen(start, restoreWallet = null) {
   const grid = h('div', { class: 'word-grid' });
   const msg = h('p', { class: 'word-msg', role: 'status' }, '');
   const confirm = h('button', { class: 'choice-main', type: 'button', disabled: true, onclick: () => action(confirm, () => restoreWallet(boxes.map((b) => b.value).join(' ')), (error) => {
-    msg.textContent = /checksum/i.test(error.message)
-      ? 'As palavras existem, mas não formam a sua carteira. Confira se cada uma está na caixa com o mesmo número do cartão.'
-      : error.message;
     msg.classList.add('bad');
+    if (!/checksum/i.test(error.message)) { msg.textContent = error.message; return; }
+    msg.textContent = 'As palavras existem, mas não formam a sua carteira. Procurando a palavra errada…';
+    void suggestFix();
   }) }, 'Restaurar carteira');
+  // Checksum falhou: acha a letra trocada ou as duas palavras invertidas e mostra onde está.
+  async function suggestFix() {
+    const fixes = await findPhraseFixes(boxes.map((b) => b.value).join(' '));
+    for (const b of boxes) b.parentElement.classList.remove('suspect');
+    if (fixes.length !== 1) {
+      msg.textContent = 'As palavras existem, mas não formam a sua carteira. Confira cada caixa com o mesmo número do cartão, letra por letra.';
+      return;
+    }
+    const f = fixes[0], n = f.index + 1;
+    const apply = h('button', { class: 'link', type: 'button', onclick: () => {
+      if (f.kind === 'letra') boxes[f.index].value = f.to;
+      else { boxes[f.index].value = f.to; boxes[f.index + 1].value = f.from; }
+      for (const b of boxes) b.parentElement.classList.remove('suspect');
+      refresh();
+    } }, 'Corrigir');
+    if (f.kind === 'letra') {
+      boxes[f.index].parentElement.classList.add('suspect');
+      msg.replaceChildren(`A palavra ${n} parece ter uma letra trocada. No seu cartão está "${f.to}" em vez de "${f.from}"? `, apply);
+    } else {
+      boxes[f.index].parentElement.classList.add('suspect'); boxes[f.index + 1].parentElement.classList.add('suspect');
+      msg.replaceChildren(`As palavras ${n} e ${n + 1} parecem estar invertidas. Confira no cartão. `, apply);
+    }
+  }
   const refresh = () => {
     let filled = 0, wrong = 0;
     for (const b of boxes) {

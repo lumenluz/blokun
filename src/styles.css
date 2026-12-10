@@ -1335,3 +1335,5 @@ body.single-return .top .net{font-size:10px}
 .universe-launch small{font:500 10px/1 var(--sans);letter-spacing:.24em;text-transform:uppercase;color:#a9aaa6}
 .universe-launch strong{font:500 clamp(30px,7vw,40px)/1 var(--mono);letter-spacing:.06em;color:#f0d28f;text-shadow:0 0 24px #e7b45a55;font-variant-numeric:tabular-nums}
 .pre-launch .main-mine{opacity:.35;cursor:not-allowed}
+.genesis .word-box.suspect{border-color:#f0c04ccc;background:#2a2210;box-shadow:0 0 0 3px #f0c04c22}
+.genesis .word-msg .link{color:#f0d28f;text-decoration:underline;padding:0 0 0 4px;font-size:inherit}
