@@ -1,0 +1,254 @@
+import { addressFromText, addressToText } from '../core/address.js';
+import { toHex } from '../core/bytes.js';
+import { fmtLMN, NET, parseLMN } from '../core/params.js';
+import { decodeTx } from '../core/tx.js';
+import { CameraReceiver, drawQR } from '../transport/optical.js';
+import { copyText, h, svgIcon } from './dom.js';
+import { materialIcon } from './material-icon.js';
+import { confirmationLabel } from './payment-record.js';
+
+function internetReady(ctx) {
+  return navigator.onLine && ctx.net.running && ctx.net.connected > 0;
+}
+
+function watchInternet(cleanup, update) {
+  const events = ['blokun:net', 'online', 'offline'];
+  for (const event of events) addEventListener(event, update);
+  cleanup.add(() => { for (const event of events) removeEventListener(event, update); });
+  update();
+}
+
+function internetControl(ctx, cleanup) {
+  const status = h('span', { role: 'status' });
+  const toggle = h('button', { type: 'button', class: 'link', onclick: () => ctx.setInternet(!ctx.net.running) });
+  const bar = h('div', { class: 'payment-network', hidden: true }, materialIcon('internet', 22), status, toggle);
+  watchInternet(cleanup, () => {
+    const connected = internetReady(ctx);
+    bar.dataset.connected = String(connected);
+    status.textContent = connected ? 'Internet conectada' : ctx.net.running && navigator.onLine ? 'Conectando à internet' : 'Internet desligada';
+    toggle.textContent = ctx.net.running ? 'Desligar' : 'Ligar internet';
+    toggle.setAttribute('aria-label', ctx.net.running ? 'Desligar internet' : 'Ligar internet');
+  });
+  return bar;
+}
+
+function receivingTx(chain, address) {
+  for (const [key, output] of chain.utxo) {
+    if (!output.coinbase && output.addrHex === address) return key.split(':')[0];
+  }
+  for (const [id, row] of chain.mempool) {
+    if (row.tx.outputs.some(o => toHex(o.addr) === address)) return id;
+  }
+  for (const [id, bytes] of chain.pendingTx) {
+    try { if (decodeTx(bytes).tx.outputs.some(o => toHex(o.addr) === address)) return id; }
+    catch { /* uma transação sem dados válidos não identifica recebimento */ }
+  }
+  return null;
+}
+
+export function receiveAddressCard(ctx, cleanup, openRecord = null) {
+  const { chain, wallet } = ctx;
+  let closed = false, address = '', text = '', txid = null, value = 0, excluded = null;
+  const code = h('code', { class: 'payment-address' }, 'Gerando endereço…');
+  const copy = h('button', { type: 'button', class: 'material-command payment-copy', 'aria-label': 'Copiar endereço', title: 'Copiar endereço', disabled: true,
+    onclick: () => { if (text && !txid) void copyText(text); } }, svgIcon('copy', 19));
+  const qr = h('canvas', { class: 'payment-address-qr', role: 'img', 'aria-label': 'QR do endereço da carteira', hidden: true });
+  const showQR = h('button', { type: 'button', class: 'material-command payment-copy', disabled: true,
+    title: 'Mostrar QR do endereço', 'aria-label': 'Mostrar QR do endereço', 'aria-expanded': 'false', onclick: () => {
+      if (!text || txid) return;
+      setQR(qr.hidden);
+    } }, materialIcon('light', 21));
+  function setQR(visible) {
+    if (visible) drawQR(qr, text, 300);
+    qr.hidden = !visible;
+    showQR.setAttribute('aria-expanded', String(visible));
+  }
+  const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, 'Novo endereço');
+  const status = h('small', { class: 'address-use', role: 'status' }, 'Para um recebimento · rede de teste');
+  const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
+    if (txid && value) openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
+  } }, 'Ver transação');
+  const update = () => {
+    if (!address) return;
+    txid ||= receivingTx(chain, address);
+    if (!txid) return;
+    const height = chain.txLoc.get(txid);
+    let outputs = chain.allOutputs.get(txid);
+    if (!outputs && chain.pendingTx.has(txid)) {
+      try { outputs = decodeTx(chain.pendingTx.get(txid)).tx.outputs; } catch { /* aguarda dados válidos */ }
+    }
+    value = outputs?.filter(o => toHex(o.addr) === address).reduce((sum, o) => sum + o.value, 0) || 0;
+    const message = height !== undefined || chain.mempool.has(txid)
+      ? `+${fmtLMN(value)} BLUN · ${confirmationLabel(chain, txid)}`
+      : chain.pendingTx.has(txid) ? 'Aguardando validação' : 'Fora da cadeia local atual';
+    if (status.textContent !== message) status.textContent = message;
+    copy.disabled = showQR.disabled = true;
+    setQR(false);
+    next.hidden = false;
+    receipt.hidden = !(openRecord && value);
+  };
+  async function load() {
+    if (address) excluded = address;
+    address = text = '';
+    txid = null;
+    value = 0;
+    code.textContent = 'Gerando endereço…';
+    copy.disabled = showQR.disabled = true;
+    setQR(false);
+    receipt.hidden = next.hidden = true;
+    status.textContent = 'Para um recebimento · rede de teste';
+    try {
+      const [bytes] = await wallet.receiveAddresses(chain, 1, { exclude: excluded });
+      const formatted = await addressToText(bytes);
+      if (closed || wallet.locked) return;
+      address = toHex(bytes);
+      text = code.textContent = formatted;
+      copy.disabled = showQR.disabled = false;
+      update();
+    } catch {
+      if (closed) return;
+      code.textContent = 'Endereço indisponível';
+      next.hidden = false;
+    }
+  }
+  const unsubscribe = chain.onChange(update);
+  cleanup.add(() => { closed = true; unsubscribe(); });
+  void load();
+  return h('section', { class: 'wallet-address-card', 'aria-label': 'Endereço da carteira' }, h('h3', {}, 'Endereço da carteira'),
+    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, next, receipt));
+}
+
+export function internetReceive(ctx, cleanup, openRecord) {
+  return h('section', { class: 'online-payment', 'aria-label': 'Receber pela internet' },
+    internetControl(ctx, cleanup), receiveAddressCard(ctx, cleanup, openRecord));
+}
+
+export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
+  const { chain, wallet } = ctx;
+  let alive = true, busy = false, camera = null;
+  const address = h('input', { placeholder: `${NET.hrp}…`, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 96, required: true });
+  const amount = h('input', { placeholder: '0,00', inputmode: 'decimal', autocomplete: 'off', maxlength: 24, required: true });
+  const error = h('p', { class: 'payment-form-message', role: 'status' });
+  const balance = h('small', { class: 'payment-balance' });
+  const review = h('button', { type: 'submit', class: 'cta' }, 'Revisar envio');
+  const video = h('video', { class: 'cam', muted: true, playsinline: true });
+  const preview = h('div', { class: 'cam-wrap payment-address-camera', hidden: true }, video, h('div', { class: 'cam-frame', 'aria-hidden': 'true' }));
+  const scan = h('button', { type: 'button', class: 'material-command payment-copy', title: 'Ler QR do endereço',
+    'aria-label': 'Ler QR do endereço', 'aria-expanded': 'false', onclick: () => void toggleScanner() }, materialIcon('camera', 22));
+  const form = h('form', { class: 'payment-form' }, h('div', { class: 'payment-recipient' },
+    h('label', {}, h('span', {}, 'Endereço do destinatário'), address), scan), preview,
+    h('label', {}, h('span', {}, 'Valor em BLUN'), amount), balance, error, review);
+  const details = h('div', { class: 'payment-review', hidden: true });
+  const updateBalance = () => { balance.textContent = `${fmtLMN(wallet.balance(chain).spendable)} BLUN confirmados · rede ${NET.id}`; };
+  updateBalance();
+  cleanup.add(chain.onChange(updateBalance));
+  cleanup.add(() => { alive = false; closeScanner(); });
+
+  async function recipient(text) {
+    let dest;
+    try { dest = await addressFromText(text); }
+    catch { throw Error(`Confira o endereço Blokun (${NET.hrp}…).`); }
+    if (wallet.isMine(toHex(dest))) throw Error('Este endereço é da sua carteira.');
+    return dest;
+  }
+
+  function closeScanner() {
+    camera?.stop();
+    camera = null;
+    preview.hidden = true;
+    scan.setAttribute('aria-expanded', 'false');
+    scan.setAttribute('aria-label', 'Ler QR do endereço');
+    scan.title = 'Ler QR do endereço';
+  }
+
+  async function toggleScanner() {
+    error.textContent = '';
+    if (camera) { closeScanner(); return; }
+    if (!alive || busy) return;
+    let reading = false, lastText;
+    const reader = new CameraReceiver({ video, onText: async text => {
+      if (camera !== reader || reading || text === lastText) return;
+      reading = true;
+      lastText = text;
+      try {
+        if (text.length > address.maxLength) throw Error(`Confira o endereço Blokun (${NET.hrp}…).`);
+        const formatted = await addressToText(await recipient(text));
+        if (camera !== reader) return;
+        address.value = formatted;
+        error.textContent = '';
+        closeScanner();
+        amount.focus();
+      } catch (err) {
+        if (camera === reader && error.textContent !== err.message) error.textContent = err.message;
+      } finally { reading = false; }
+    } });
+    camera = reader;
+    preview.hidden = false;
+    scan.setAttribute('aria-expanded', 'true');
+    scan.setAttribute('aria-label', 'Fechar câmera');
+    scan.title = 'Fechar câmera';
+    try { await reader.start(undefined, 'environment'); }
+    catch {
+      if (camera !== reader) return;
+      closeScanner();
+      error.textContent = 'Câmera indisponível. Digite ou cole o endereço.';
+    }
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy || !alive) return;
+    closeScanner();
+    error.textContent = '';
+    busy = true;
+    try {
+      const dest = await recipient(address.value);
+      const entered = amount.value.trim();
+      if (!/^\d+(?:[,.]\d{1,8})?$/.test(entered)) throw Error('Confira o valor.');
+      const value = parseLMN(entered.replace('.', ','));
+      if (!Number.isSafeInteger(value + fee) || value <= 0) throw Error('Confira o valor.');
+      if (value + fee > wallet.balance(chain).spendable) throw Error('Saldo confirmado insuficiente.');
+      const fullAddress = await addressToText(dest);
+      if (!alive) return;
+      const feedback = h('p', { class: 'payment-form-message', role: 'status' });
+      const edit = h('button', { type: 'button', class: 'link', onclick: () => {
+        details.hidden = true;
+        form.hidden = false;
+        address.focus();
+      } }, 'Editar');
+      const confirm = h('button', { type: 'button', class: 'cta', onclick: async () => {
+        if (!alive || busy) return;
+        feedback.textContent = '';
+        if (!internetReady(ctx)) { feedback.textContent = 'Conecte a internet para enviar.'; return; }
+        busy = true;
+        edit.disabled = confirm.disabled = true;
+        let signed = null;
+        try {
+          if (!await authorize(`Enviar ${fmtLMN(value)} BLUN`) || !alive || wallet.locked) return;
+          if (!internetReady(ctx)) throw Error('A conexão caiu. Conecte e tente de novo.');
+          feedback.textContent = 'Assinando…';
+          signed = await wallet.pay(chain, dest, value, fee, { channel: 'internet' });
+          const res = await chain.addTx(signed.bytes);
+          if (!['aceita', 'duplicada', 'confirmada'].includes(res.status)) {
+            signed = null;
+            throw Error(res.reason || `Transação não aceita (${res.status}).`);
+          }
+        } catch (e) {
+          if (alive) feedback.textContent = e.message || 'Não foi possível enviar.';
+        } finally {
+          busy = false;
+          edit.disabled = confirm.disabled = !!signed;
+          if (alive && signed) openRecord({ txid: signed.txidHex, value, kind: 'enviado', receipt: 'internet' });
+        }
+      } }, materialIcon('send', 22), 'Enviar');
+      details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${fmtLMN(value)} BLUN`),
+        h('code', { class: 'payment-address' }, fullAddress), h('small', {}, `Taxa ${fmtLMN(fee)} BLUN · Total ${fmtLMN(value + fee)} BLUN`),
+        feedback, h('div', { class: 'payment-review-actions' }, edit, confirm));
+      form.hidden = true;
+      details.hidden = false;
+      confirm.focus();
+    } catch (e) { error.textContent = e.message; }
+    finally { busy = false; }
+  };
+  return h('section', { class: 'online-payment', 'aria-label': 'Enviar pela internet' }, internetControl(ctx, cleanup), form, details);
+}

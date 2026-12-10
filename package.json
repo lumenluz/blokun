@@ -1,0 +1,15 @@
+{
+  "name": "blokun",
+  "version": "0.5.0",
+  "description": "Blokun — blockchain pós-quântica (W-OTS+), mineração no navegador e cadeia pública conferida em cada aparelho.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/serve.mjs 5173",
+    "build": "node scripts/build-standalone.mjs",
+    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/argon2.test.mjs && node tests/nostr.test.mjs && node tests/net-preference.test.mjs && node tests/payment-record.test.mjs && node tests/session-lock.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "keywords": ["blockchain", "post-quantum", "hash-based-signatures", "winternitz", "proof-of-work", "nostr"]
+}

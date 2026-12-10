@@ -1,0 +1,38 @@
+# Protocolo Blokun — rede pública de testes (`blokun-teste-1`)
+
+Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
+
+## Moeda
+
+- 1 BLUN = 100.000.000 kostab.
+- Recompensa: 50 BLUN por bloco, metade a cada 210.000 blocos, teto de 21.000.000 BLUN.
+- Sem pré-mineração: o gênese não tem saída.
+- Recompensa só pode ser gasta depois de 10 blocos (rede de testes).
+
+## Blocos
+
+- Cabeçalho de 81 bytes: versão, hash anterior, raiz Merkle, horário, alvo compacto e nonce de 8 bytes.
+- Prova de trabalho SHA-256 (rede de testes). A rede oficial usará Argon2id padrão auditado.
+- Dificuldade LWMA sobre 60 blocos, alvo de 60 s (rede oficial: 600 s).
+- Horário maior que a mediana dos 11 anteriores e no máximo 2 h no futuro.
+- Tamanho máximo de 64 KB. A cadeia válida é a de mais trabalho acumulado.
+
+## Transações e assinaturas
+
+- Modelo UTXO com troco.
+- O txid não inclui as assinaturas. Cada entrada assina `H("blokun/sighash/v1" ‖ txid ‖ índice)`.
+- W-OTS+ sobre SHA-256: n=16 bytes, w=256, 18 cadeias, assinatura de 304 bytes. Cada chave assina uma única vez.
+- Endereço: 20 bytes derivados da chave pública. Em texto: `tblk1` + base32(endereço ‖ checksum de 4 bytes).
+- A rede oficial sobe para n=32 (nível 5 do NIST) e endereços de 32 bytes.
+
+## Rede
+
+- Eventos Nostr (NIP-01) em relays públicos. kind 4747 = bloco, 4748 = transação, etiqueta `t` = `blokun-teste-1`.
+- Nenhum relay é confiável: cada bloco e cada assinatura são conferidos no aparelho.
+- Relay mentiroso ou bloco adulterado são recusados.
+
+## Carteira
+
+- Frase de 9 palavras (proquint) → semente por PBKDF2-SHA256 (210 mil iterações).
+- Chaves cifradas com a senha (AES-GCM; chave da senha por PBKDF2, a trocar por Argon2id na Etapa 4).
+- Trava após 1 min fora da tela ou 5 min sem toque.

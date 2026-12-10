@@ -1,0 +1,657 @@
+// Blokun — cadeia Blokun: validação, escolha da cadeia mais pesada, UTXO e mempool.
+//
+// Regras de consenso (todas conferidas por cada aparelho, sozinho):
+//  1. Cabeçalho aponta para um bloco conhecido; tempo > mediana dos últimos 11 e ≤ agora + 2 h.
+//  2. Alvo = exatamente o que o ajuste LWMA (últimos 60 blocos) manda; hash ≤ alvo.
+//  3. Primeira transação = coinbase com a altura certa; valor ≤ recompensa + taxas.
+//  4. Toda entrada gasta uma saída existente e ainda não gasta, com assinatura W-OTS+ válida.
+//     Recompensas só podem ser gastas após `coinbaseMaturity` blocos.
+//  5. Vale a cadeia válida com MAIS TRABALHO acumulado. Empate: a que chegou primeiro.
+
+import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
+import { NET, blockReward, powLimit } from './params.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, verifySlash, outKey } from './tx.js';
+import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
+import {
+  HEADER_BYTES, BLOCK_VERSION, BLOCK_VERSION_ARGON2, encodeHeader, decodeBlock, headerHash, headerPowHash, merkleRoot, compactToTarget, targetToCompact,
+  workOf, hashMeetsTarget, encodeBlock,
+} from './block.js';
+
+export function memoryChainStore() {
+  const m = new Map();
+  const payments = new Map();
+  return {
+    async loadBlocks() { return [...m.values()].sort((a, b) => a.height - b.height).map((x) => x.bytes); },
+    async saveBlock(hex, bytes, height) { m.set(hex, { bytes, height }); },
+    async loadPayments() { return [...payments.values()]; },
+    async savePayment(row) { payments.set(row.hex, { ...row, bytes: row.bytes.slice() }); return row; },
+    async deletePayments(ids) { for (const id of ids) payments.delete(id); },
+    async clear() { m.clear(); payments.clear(); },
+  };
+}
+
+export class Chain {
+  #paymentSignatures = new WeakMap();
+
+  constructor(store = memoryChainStore(), { net = NET, clock = () => Math.floor(Date.now() / 1000) } = {}) {
+    this.store = store;
+    this.net = net;
+    this.clock = clock;
+    this.limit = powLimit(net);
+    this.entries = new Map();   // hex → entrada
+    this.orphans = new Map();   // hex do pai → [bytes]
+    this.allOutputs = new Map(); // txid hex → saídas (de qualquer bloco válido ou da mempool)
+    this.mempool = new Map();   // txid hex → { tx, bytes, txid, fee, t }
+    this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
+    this.savedPayments = new Map(); // txid hex → pagamento fora de bloco, preservado no armazenamento
+    this.listeners = new Set();
+    this.seq = 0;
+    this._lock = Promise.resolve();
+  }
+
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  _emit(ev) { for (const fn of this.listeners) { try { fn(ev); } catch (e) { console.error(e); } } }
+
+  // ------------------------------------------------------------ gênese e carga
+
+  async genesisBlock() {
+    const cb = { coinbase: { height: 0, extra: textEncoder.encode(this.net.genesisText).slice(0, 64) }, inputs: [], outputs: [{ value: 0, addr: new Uint8Array(20) }] };
+    const cbBytes = encodeTx(cb);
+    const header = { prev: new Uint8Array(32), merkle: await merkleRoot([await txidOf(cb)]), time: this.net.genesisTime, bits: targetToCompact(this.limit), nonce: new Uint8Array(8) };
+    return encodeBlock(header, [cbBytes]);
+  }
+
+  async init({ onProgress } = {}) {
+    const [gBytes, stored] = await Promise.all([this.genesisBlock(), this.store.loadBlocks((checked, total) => onProgress?.(checked, total, 'storage'))]);
+    const g = decodeBlock(gBytes);
+    const hash = await headerHash(gBytes.subarray(0, HEADER_BYTES));
+    const txs = await this._decorate(g.txs);
+    const target = compactToTarget(g.header.bits);
+    const e = { hash, hex: toHex(hash), header: g.header, bytes: gBytes, height: 0, target, work: workOf(target), prevHex: null, status: 'valid', txs, seq: this.seq++ };
+    this.entries.set(e.hex, e);
+    this.genesisHex = e.hex;
+    for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
+    this._rebuild();
+    if (stored.length) await onProgress?.(0, stored.length, 'blocks');
+    for (const [index, bytes] of stored.entries()) {
+      await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
+      await onProgress?.(index + 1, stored.length, 'blocks');
+    }
+    await onProgress?.(0, 0, 'payments');
+    const confirmed = [];
+    for (const row of await (this.store.loadPayments?.() ?? [])) {
+      if (this.txLoc.has(row.hex)) confirmed.push(row.hex);
+      else this.savedPayments.set(row.hex, row);
+    }
+    if (confirmed.length) {
+      // A previous session may have closed after saving a block but before pruning its payments.
+      // The verified block already supersedes these rows; disk cleanup can finish later.
+      void Promise.resolve().then(() => this.store.deletePayments?.(confirmed)).catch(error => console.error(error));
+    }
+    const total = this.savedPayments.size;
+    let checked = 0;
+    for (const { bytes } of this.savedPayments.values()) {
+      await this._addTx(bytes, { quiet: true, noRetry: true });
+      await onProgress?.(++checked, total, 'payments');
+    }
+    await this._retryPending();
+    this._emit({ type: 'init' });
+    return this;
+  }
+
+  async _decorate(txs) {
+    const out = [];
+    for (const t of txs) {
+      const txid = await txidOf(t.tx);
+      out.push({ ...t, txid, txidHex: toHex(txid) });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ consultas
+
+  get tip() { return this.entries.get(this.tipHex); }
+  get height() { return this.tip.height; }
+  entryAt(height) { const hex = this.best[height]; return hex ? this.entries.get(hex) : null; }
+
+  ancestors(entry, n) {
+    const out = [];
+    let e = entry;
+    while (e && out.length < n) { out.push(e); e = e.prevHex ? this.entries.get(e.prevHex) : null; }
+    return out.reverse();
+  }
+
+  medianTimePast(entry) {
+    const times = this.ancestors(entry, 11).map((e) => e.header.time).sort((a, b) => a - b);
+    return times[Math.floor(times.length / 2)];
+  }
+
+  /** Ajuste de dificuldade LWMA: média ponderada dos últimos N tempos de bloco. */
+  nextBits(parent) {
+    const N = this.net.lwmaN, T = this.net.blockTime;
+    const n = Math.min(N, parent.height);
+    if (n < 1) return targetToCompact(this.limit);
+    const win = this.ancestors(parent, n + 1);
+    let weighted = 0, sumTarget = 0n;
+    for (let i = 1; i <= n; i++) {
+      const st = Math.max(1, Math.min(6 * T, win[i].header.time - win[i - 1].header.time));
+      weighted += st * i;
+      sumTarget += win[i].target;
+    }
+    let next = (sumTarget / BigInt(n)) * BigInt(weighted) / BigInt((n * (n + 1) / 2) * T);
+    if (next > this.limit) next = this.limit;
+    if (next < 1n) next = 1n;
+    return targetToCompact(next);
+  }
+
+  supplyAt(height) {
+    let s = 0;
+    const interval = this.net.halvingInterval;
+    for (let h = 1; h <= height; h += interval) {
+      const reward = blockReward(h, this.net);
+      if (!reward) break;
+      s += Math.min(interval, height - h + 1) * reward;
+    }
+    return s;
+  }
+
+  issuance() {
+    const scheduled = this.supplyAt(this.height);
+    const cap = this.supplyAt(Infinity);
+    return { mined: this.mined, remaining: cap - scheduled, unclaimed: scheduled - this.mined, cap };
+  }
+
+  // ------------------------------------------------------------ blocos
+
+  /**
+   * Recebe um bloco de qualquer origem (mineração, som, luz, arquivo, rede).
+   * Retorna { status: 'aceito'|'duplicado'|'órfão'|'inválido', reason?, hex, tipChanged }
+   */
+  async addBlock(bytes, opts = {}) { return this._serial(() => this._addBlock(bytes, opts)); }
+
+  /** Uma alteração por vez: mineração, som, arquivo e internet podem chegar ao mesmo tempo. */
+  _serial(fn) {
+    const run = this._lock.then(fn, fn);
+    this._lock = run.catch(() => {});
+    return run;
+  }
+
+  async _addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
+    if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
+    let blk;
+    try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
+    const hash = await headerHash(bytes.subarray(0, HEADER_BYTES));
+    const hex = toHex(hash);
+    if (this.entries.has(hex)) return { status: 'duplicado', hex };
+    const prevHex = toHex(blk.header.prev);
+    const parent = this.entries.get(prevHex);
+    if (!parent) {
+      const list = this.orphans.get(prevHex) || [];
+      if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
+      this.orphans.set(prevHex, list);
+      return { status: 'órfão', hex, reason: 'falta o bloco anterior — sincronize mais para trás' };
+    }
+    if (parent.status === 'invalid') return { status: 'inválido', hex, reason: 'descende de bloco inválido' };
+
+    const powHash = blk.header.version === BLOCK_VERSION_ARGON2 ? await headerPowHash(bytes.subarray(0, HEADER_BYTES), this.net) : hash;
+    const reason = await this._checkStateless(blk, powHash, parent, trusted);
+    if (reason) return { status: 'inválido', hex, reason };
+
+    const txs = await this._decorate(blk.txs);
+    const target = compactToTarget(blk.header.bits);
+    const entry = { hash, hex, header: blk.header, bytes, height: parent.height + 1, target, work: parent.work + workOf(target), prevHex, status: 'valid', txs, seq: this.seq++ };
+    const merkle = await merkleRoot(txs.map((t) => t.txid));
+    if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
+    if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
+    {
+      const sigErr = await this._checkSigs(txs);
+      if (sigErr) return { status: 'inválido', hex, reason: sigErr };
+    }
+    this.entries.set(hex, entry);
+    for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
+    let tipChanged = false;
+    if (entry.work > this.tip.work) {
+      if (entry.prevHex === this.tipHex) {
+        const r = this._connect(entry);
+        if (r) { entry.status = 'invalid'; return { status: 'inválido', hex, reason: r }; }
+      } else {
+        this._rebuild();
+      }
+      tipChanged = this.tipHex === hex || this.best.includes(hex);
+      await this._revalidateMempool();
+    }
+    if (save && entry.status === 'valid') {
+      await this.store.saveBlock(hex, bytes, entry.height);
+      if (this.best[entry.height] === hex) await this._forgetPayments(txs.map(t => t.txidHex));
+    }
+    const result = { status: entry.status === 'invalid' ? 'inválido' : 'aceito', hex, tipChanged, reason: entry.invalidReason };
+
+    const waiting = this.orphans.get(hex);
+    if (waiting) {
+      this.orphans.delete(hex);
+      for (const b of waiting) await this._addBlock(b, { trusted, save, quiet: true });
+    }
+    if (!quiet) this._emit({ type: 'block', hex, tipChanged });
+    return result;
+  }
+
+  async _checkStateless(blk, hash, parent, trusted) {
+    const h = blk.header;
+    const expectedVer = this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION;
+    if (h.version !== expectedVer) return 'versão de bloco incompatível com o algoritmo PoW desta rede';
+    if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
+    if (!hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
+    if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
+    if (!trusted && h.time > this.clock() + this.net.maxFutureSeconds) return 'horário no futuro (relógio adiantado?)';
+    if (!blk.txs.length || !blk.txs[0].tx.coinbase) return 'primeira transação não é coinbase';
+    if (blk.txs[0].tx.coinbase.height !== parent.height + 1) return 'altura errada na coinbase';
+    if (blk.txs.slice(1).some((t) => t.tx.coinbase)) return 'mais de uma coinbase';
+    return null;
+  }
+
+  async _checkSigs(txs) {
+    const local = new Map();
+    for (const t of txs) {
+      if (t.tx.slash) {
+        const ph = toHex(t.tx.slash.bondTxid);
+        const outs = local.get(ph) || this.allOutputs.get(ph);
+        const bondOut = outs?.[t.tx.slash.bondIndex];
+        if (!bondOut?.bond) return `caução desconhecida (${ph.slice(0, 12)}…)`;
+        const err = await verifySlash(t.tx, bondOut.bond.guardAddr);
+        if (err) return err;
+      } else if (!t.tx.coinbase) {
+        const addrs = [];
+        for (const inp of t.tx.inputs) {
+          const ph = toHex(inp.prevTxid);
+          const outs = local.get(ph) || this.allOutputs.get(ph);
+          if (!outs || !outs[inp.prevIndex]) return `entrada desconhecida (${ph.slice(0, 12)}…)`;
+          addrs.push(outs[inp.prevIndex].addr);
+        }
+        const err = await verifyTxSigs(t.tx, t.txid, addrs);
+        if (err) return err;
+      }
+      local.set(t.txidHex, t.tx.outputs);
+    }
+    return null;
+  }
+
+  /** Aplica um bloco sobre um UTXO (com sobreposição: só altera se tudo for válido). */
+  _apply(entry, utxo) {
+    const added = new Map(), removed = new Set();
+    const get = (k) => (removed.has(k) ? null : added.get(k) || utxo.get(k));
+    const maxSupBig = BigInt(this.net.maxSupply);
+    let feesBig = 0n;
+    for (const t of entry.txs.slice(1)) {
+      let sumInBig = 0n;
+      if (t.tx.slash) {
+        const k = outKey(toHex(t.tx.slash.bondTxid), t.tx.slash.bondIndex);
+        const u = get(k);
+        if (!u || !u.bond) return { err: `caução inexistente ou já confiscada (${k.slice(0, 14)}…)` };
+        removed.add(k);
+        added.delete(k);
+        sumInBig = BigInt(u.value);
+      } else {
+        for (const inp of t.tx.inputs) {
+          const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+          const u = get(k);
+          if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
+          if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
+          if (u.bond && entry.height < u.bond.unlockHeight) return { err: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
+          removed.add(k);
+          added.delete(k);
+          sumInBig += BigInt(u.value);
+          if (sumInBig > maxSupBig) return { err: 'soma de entradas fora do limite' };
+        }
+      }
+      let sumOutBig = 0n;
+      for (const o of t.tx.outputs) {
+        sumOutBig += BigInt(o.value);
+        if (sumOutBig > maxSupBig) return { err: 'soma de saídas fora do limite' };
+      }
+      if (sumOutBig > sumInBig) return { err: 'transação cria valor do nada' };
+      feesBig += sumInBig - sumOutBig;
+      if (feesBig > maxSupBig) return { err: 'soma de taxas fora do limite' };
+      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false, bond: o.bond || null }));
+    }
+    const cb = entry.txs[0];
+    let cbOutBig = 0n;
+    for (const o of cb.tx.outputs) {
+      cbOutBig += BigInt(o.value);
+      if (cbOutBig > maxSupBig) return { err: 'recompensa maior que a permitida' };
+    }
+    if (cbOutBig > BigInt(blockReward(entry.height, this.net)) + feesBig) return { err: 'recompensa maior que a permitida' };
+    cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
+    const fees = Number(feesBig);
+    const cbOut = Number(cbOutBig);
+    return {
+      fees,
+      minted: Math.max(0, cbOut - fees),
+      commit: () => { for (const k of removed) utxo.delete(k); for (const [k, v] of added) utxo.set(k, v); },
+    };
+  }
+
+  _connect(entry) {
+    const r = this._apply(entry, this.utxo);
+    if (r.err) { entry.invalidReason = r.err; return r.err; }
+    r.commit();
+    this.mined += r.minted;
+    this.tipHex = entry.hex;
+    this.best.push(entry.hex);
+    for (const t of entry.txs) this.txLoc.set(t.txidHex, entry.height);
+    return null;
+  }
+
+  /** Escolhe a cadeia válida mais pesada e reconstrói o UTXO do zero (usado em reorganizações). */
+  _rebuild() {
+    const oldBest = this.best ? new Set(this.best) : new Set();
+    for (;;) {
+      let cand = null;
+      for (const e of this.entries.values()) {
+        if (e.status !== 'valid') continue;
+        if (!cand || e.work > cand.work || (e.work === cand.work && e.seq < cand.seq)) cand = e;
+      }
+      const path = this.ancestors(cand, cand.height + 1);
+      const utxo = new Map();
+      let mined = 0;
+      let bad = null;
+      for (const e of path) {
+        if (e.height === 0) { e.txs[0].tx.outputs.forEach((o, i) => utxo.set(outKey(e.txs[0].txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: 0, coinbase: true })); continue; }
+        const r = this._apply(e, utxo);
+        if (r.err) { bad = e; e.invalidReason = r.err; break; }
+        r.commit();
+        mined += r.minted;
+      }
+      if (bad) { this._invalidate(bad); continue; }
+      this.utxo = utxo;
+      this.mined = mined;
+      this.best = path.map((e) => e.hex);
+      this.tipHex = cand.hex;
+      this.txLoc = new Map();
+      for (const e of path) for (const t of e.txs) this.txLoc.set(t.txidHex, e.height);
+      // transações de blocos que saíram da cadeia principal voltam para a mempool
+      this._disconnected = [];
+      for (const hex of oldBest) if (!this.best.includes(hex)) {
+        const e = this.entries.get(hex);
+        if (e) for (const t of e.txs.slice(1)) this._disconnected.push(t.bytes);
+      }
+      return;
+    }
+  }
+
+  _invalidate(entry) {
+    entry.status = 'invalid';
+    for (const e of this.entries.values()) if (e.prevHex === entry.hex && e.status !== 'invalid') this._invalidate(e);
+  }
+
+  // ------------------------------------------------------------ mempool
+
+  async _revalidateMempool() {
+    const again = [...this.mempool.values()].map(tx => tx.bytes).concat(this._disconnected || [], [...this.pendingTx.values()]);
+    for (const [id, row] of this.savedPayments) {
+      if (!this.mempool.has(id) && !this.pendingTx.has(id)) again.push(row.bytes);
+    }
+    this._disconnected = [];
+    this.mempool.clear();
+    this.pendingTx.clear();
+    for (const b of again) await this._addTx(b, { quiet: true, noRetry: true });
+    await this._retryPending();
+  }
+
+  /** Tenta de novo as transações que esperavam moedas desconhecidas. */
+  async _retryPending() {
+    let progress = true;
+    while (progress && this.pendingTx.size) {
+      progress = false;
+      for (const [h, b] of [...this.pendingTx]) {
+        this.pendingTx.delete(h);
+        const r = await this._addTx(b, { quiet: true, noRetry: true });
+        if (r.status === 'aceita') progress = true;
+      }
+    }
+  }
+
+  /**
+   * Pacote de envio: a transação e, antes dela, as transações ainda não confirmadas de que
+   * ela depende (ex.: troco de um pagamento anterior). Assim quem recebe por som/luz/texto
+   * consegue validar tudo sem internet, mesmo se o pagamento anterior nunca chegou a ele.
+   */
+  packageFor(txidHex) {
+    const out = [], seen = new Set();
+    const visit = (h) => {
+      if (seen.has(h)) return;
+      seen.add(h);
+      const m = this.mempool.get(h);
+      if (!m) return;
+      if (m.tx.slash) visit(toHex(m.tx.slash.bondTxid));
+      else for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
+      out.push(m.bytes);
+    };
+    visit(txidHex);
+    return out;
+  }
+
+  _mempoolSpent() {
+    const spent = new Map();
+    for (const m of this.mempool.values()) {
+      if (m.tx.slash) spent.set(outKey(toHex(m.tx.slash.bondTxid), m.tx.slash.bondIndex), m.txidHex);
+      else for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
+    }
+    return spent;
+  }
+
+  /** Saída disponível para a próxima transação: confirmada (UTXO) ou criada na mempool. */
+  _findOutput(k) {
+    const u = this.utxo.get(k);
+    if (u) return u;
+    const [txh, idx] = k.split(':');
+    const m = this.mempool.get(txh);
+    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true, bond: o.bond || null }; }
+    return null;
+  }
+
+  /**
+   * Recebe uma transação avulsa (pagamento por som/luz/texto).
+   * status: 'aceita' | 'duplicada' | 'confirmada' | 'pendente' | 'conflito' | 'inválida'
+   */
+  async addTx(bytes, opts = {}) { return this._serial(() => this._addTx(bytes, opts)); }
+
+  async _savePayment(hex, bytes, checked) {
+    if (!this.store.savePayment) return false;
+    const previous = this.savedPayments.get(hex);
+    if (previous && (!checked || bytesEqual(previous.bytes, bytes))) {
+      return this.store.persistent === true && bytesEqual(previous.bytes, bytes);
+    }
+    const size = [...this.savedPayments.values()].reduce((sum, row) => sum + row.bytes.length, 0);
+    if ((!previous && this.savedPayments.size >= MAX_STORED_PAYMENTS) || size + bytes.length - (previous?.bytes.length || 0) > MAX_STORED_PAYMENT_BYTES) {
+      throw Error('O armazenamento de pagamentos está cheio');
+    }
+    const row = { hex, bytes: bytes.slice(), time: previous?.time ?? Date.now() };
+    const saved = await this.store.savePayment(row, { checked });
+    this.savedPayments.set(hex, saved);
+    return this.store.persistent === true && bytesEqual(saved.bytes, bytes);
+  }
+
+  async _forgetPayments(ids) {
+    const saved = ids.filter(id => this.savedPayments.has(id));
+    if (!saved.length) return;
+    try {
+      await this.store.deletePayments(saved);
+      for (const id of saved) this.savedPayments.delete(id);
+    } catch (error) { console.error(error); }
+  }
+
+  async _verifyPaymentSignatures(bytes, signedBytes, tx, txid, addresses) {
+    const previous = this.#paymentSignatures.get(bytes);
+    if (previous && bytesEqual(previous.bytes, signedBytes) && previous.addresses.length === addresses.length &&
+        addresses.every((addr, i) => bytesEqual(addr, previous.addresses[i]))) return null;
+    // A new block rechecks spendability and fees. Repeat the hash work only if the
+    // exact signed bytes or any previous output's owner changed in this session.
+    const owners = addresses.map(addr => addr.slice());
+    const error = await verifyTxSigs(tx, txid, owners);
+    if (!error) this.#paymentSignatures.set(bytes, { bytes: signedBytes, addresses: owners });
+    return error;
+  }
+
+  async _addTx(bytes, { quiet = false, noRetry = false, remember = false } = {}) {
+    let tx, signedBytes;
+    try {
+      const decoded = decodeTx(bytes);
+      if (decoded.off !== bytes.length) throw Error('Bytes sobrando na transação');
+      ({ tx, bytes: signedBytes } = decoded);
+    } catch (e) { return { status: 'inválida', reason: e.message }; }
+    if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
+    const txid = await txidOf(tx);
+    const txidHex = toHex(txid);
+    if (this.txLoc.has(txidHex)) return { status: 'confirmada', txidHex, height: this.txLoc.get(txidHex) };
+    if (this.mempool.has(txidHex)) {
+      if (remember) await this._savePayment(txidHex, this.mempool.get(txidHex).bytes, true);
+      return { status: 'duplicada', txidHex };
+    }
+    const spent = this._mempoolSpent();
+    const mayWait = remember || this.savedPayments.has(txidHex);
+    const maxSupBig = BigInt(this.net.maxSupply);
+    let sumInBig = 0n, waiting = false;
+    const addrs = [];
+    let slashGuardAddr = null;
+    if (tx.slash) {
+      const k = outKey(toHex(tx.slash.bondTxid), tx.slash.bondIndex);
+      if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'caução já está sendo confiscada ou resgatada na mempool' };
+      const u = this._findOutput(k);
+      if (!u) {
+        const previous = toHex(tx.slash.bondTxid);
+        if (this.txLoc.has(previous)) return { status: 'conflito', txidHex, reason: 'caução já gasta ou confiscada na cadeia local' };
+        waiting = true;
+      } else if (!u.bond) {
+        return { status: 'inválida', txidHex, reason: 'saída referenciada pelo SLASH não é uma caução' };
+      } else {
+        sumInBig = BigInt(u.value);
+        slashGuardAddr = u.bond.guardAddr;
+      }
+    } else {
+      const ownInputs=new Set();
+      for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
+      for (const inp of tx.inputs) {
+        const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+        if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
+        const u = this._findOutput(k);
+        if (!u) {
+          const previous=toHex(inp.prevTxid);
+          if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
+          waiting = true;
+          continue;
+        }
+        if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) {
+          if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
+          waiting = true;
+        }
+        if (u.bond && this.height + 1 < u.bond.unlockHeight) {
+          return { status: 'inválida', txidHex, reason: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
+        }
+        addrs.push(u.addr);
+        sumInBig += BigInt(u.value);
+        if (sumInBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de entradas fora do limite' };
+      }
+    }
+    let sumOutBig = 0n;
+    for (const o of tx.outputs) {
+      sumOutBig += BigInt(o.value);
+      if (sumOutBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de saídas fora do limite' };
+    }
+    if (waiting) {
+      if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
+        return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
+      }
+      const stored = remember && await this._savePayment(txidHex, bytes, false);
+      this.pendingTx.set(txidHex, this.savedPayments.get(txidHex)?.bytes ?? bytes);
+      if (!quiet) this._emit({ type: 'tx', txidHex });
+      return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
+    }
+    if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
+    const err = tx.slash
+      ? await verifySlash(tx, slashGuardAddr)
+      : await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
+    if (err) return { status: 'inválida', txidHex, reason: err };
+    if (mayWait) await this._savePayment(txidHex, bytes, true);
+    this.pendingTx.delete(txidHex);
+    this.mempool.set(txidHex, { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
+    this.allOutputs.set(txidHex, tx.outputs);
+    if (!noRetry) await this._retryPending();
+    if (!quiet) this._emit({ type: 'tx', txidHex });
+    return { status: 'aceita', txidHex, fee: sumIn - sumOut };
+  }
+
+  // ------------------------------------------------------------ mineração
+
+  /** Monta o próximo bloco: coinbase para `minerAddr` + transações da mempool. */
+  async template(minerAddr, extraText = 'Blokun') {
+    const tip = this.tip;
+    const height = tip.height + 1;
+    const picked = [];
+    let size = HEADER_BYTES + 200, fees = 0;
+    for (const m of this.mempool.values()) {
+      if (size + m.bytes.length + 2 > this.net.maxBlockBytes) break;
+      picked.push(m); size += m.bytes.length + 2; fees += m.fee;
+    }
+    const cb = { coinbase: { height, extra: textEncoder.encode(extraText).slice(0, 64) }, inputs: [], outputs: [{ value: blockReward(height, this.net) + fees, addr: minerAddr }] };
+    const cbBytes = encodeTx(cb);
+    const txids = [await txidOf(cb), ...picked.map((m) => m.txid)];
+    const header = {
+      version: this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION,
+      prev: tip.hash,
+      merkle: await merkleRoot(txids),
+      time: Math.max(this.clock(), this.medianTimePast(tip) + 1),
+      bits: this.nextBits(tip),
+      nonce: new Uint8Array(8),
+    };
+    return { height, header, headerBytes: encodeHeader(header), txs: [cbBytes, ...picked.map((m) => m.bytes)], target: compactToTarget(header.bits), reward: blockReward(height, this.net), fees };
+  }
+
+  // ------------------------------------------------------------ sincronização
+
+  /** "Meu ponto": hashes (8 bytes) da cadeia em alturas h, h-1, h-2, h-4, h-8… 0. */
+  locator(dense = 10) {
+    const out = [];
+    let h = this.height, step = 1;
+    while (h > 0) {
+      out.push(fromHex(this.best[h]).slice(0, 8));
+      if (out.length >= dense) step *= 2;
+      h -= step;
+    }
+    out.push(fromHex(this.best[0]).slice(0, 8));
+    return out;
+  }
+
+  /** Dado o ponto de outro aparelho, quais blocos meus ele não tem. */
+  blocksAfterLocator(locator, maxBytes = 30_000) {
+    const prefix = new Map(this.best.map((hex, h) => [hex.slice(0, 16), h]));
+    let fork = 0;
+    for (const p of locator) {
+      const h = prefix.get(toHex(p));
+      if (h !== undefined) { fork = h; break; }
+    }
+    const out = [];
+    let size = 0;
+    for (let h = fork + 1; h <= this.height; h++) {
+      const b = this.entryAt(h).bytes;
+      if (out.length && size + b.length > maxBytes) break;
+      out.push(b); size += b.length;
+    }
+    return { fork, blocks: out, complete: fork + out.length === this.height };
+  }
+
+  /** Toda a cadeia principal (sem a gênese), para arquivo/pen drive. */
+  allBlocks() {
+    return this.best.slice(1).map((hex) => this.entries.get(hex).bytes);
+  }
+
+  async importBlocks(list) {
+    const counts = {};
+    for (const b of list) {
+      const r = await this.addBlock(b, { quiet: true });
+      counts[r.status] = (counts[r.status] || 0) + 1;
+    }
+    this._emit({ type: 'sync' });
+    return counts;
+  }
+}
