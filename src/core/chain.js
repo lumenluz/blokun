@@ -196,6 +196,8 @@ export class Chain {
 
   async _addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
     if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
+    // Antes da abertura da rede nenhum bloco é aceito (ninguém minera em vantagem).
+    if (Date.now() / 1000 < this.net.genesisTime) return { status: 'inválido', reason: 'a rede ainda não abriu' };
     let blk;
     try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
     const hash = await headerHash(bytes.subarray(0, HEADER_BYTES));

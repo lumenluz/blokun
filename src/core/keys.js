@@ -277,7 +277,7 @@ export class KeyWallet {
       if(key.used||pickedAddresses.has(u.addrHex))continue;
       pickedAddresses.add(u.addrHex); // one WOTS signature per key, including within one payment
       picked.push(u); totalBig += BigInt(u.value);
-      if (picked.length >= 40) break; // 40 × 1.153 B cabe no limite de 64 KB por transação
+      if (picked.length >= 40) break; // 40 × 1.154 B cabe no limite de 64 KB por transação
     }
     const total = Number(totalBig);
     if (totalBig < neededBig) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} kostab)`);

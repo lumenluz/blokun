@@ -27,15 +27,19 @@ const errors = [];
 
 async function device(name) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await ctx.addInitScript(() => { globalThis.BLOKUN_TEST_GENESIS = 1796860800; });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
   await p.goto(URL0); await p.waitForTimeout(1200);
   return p;
 }
 async function wallet(p) {
-  await p.getByRole('button', { name: /acender/i }).first().click(); await p.waitForTimeout(1200);
+  await p.getByRole('button', { name: 'Criar carteira nova' }).click(); await p.waitForTimeout(1200);
   for (let k = 0; k < 2; k++) { for (const d of PIN) await p.keyboard.press(d); await p.waitForTimeout(1500); }
   await p.waitForTimeout(2000);
+  // A carteira abre sozinha mostrando as palavras: confirma e fecha o painel.
+  await p.getByRole('button', { name: 'Anotei no papel' }).click({ timeout: 8000 });
+  await p.getByRole('button', { name: 'Fechar carteira' }).click(); await p.waitForTimeout(600);
 }
 const text = (p) => p.locator('body').innerText();
 async function until(fn, ms, every = 1500) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn().catch(() => null); if (v) return v; await new Promise((r) => setTimeout(r, every)); } return null; }

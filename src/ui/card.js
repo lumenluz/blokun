@@ -1,6 +1,6 @@
 // Blokun — cartões em PNG no formato de cartão de crédito (85,6 × 54 mm), black, com a marca
 // do bloco aberto e a rede de blocos ao fundo. Dois modelos:
-//  · backup: as 9 palavras + endereço e QR (guardar em segredo)
+//  · backup: as palavras secretas + endereço e QR (guardar em segredo)
 //  · endereço: só o endereço e o QR (pode compartilhar para receber)
 import { drawQR } from '../transport/optical.js';
 import { logoSVG } from './brand.js';
@@ -84,21 +84,22 @@ function addressLines(g, address, x, y, width, font, lh = 46) {
   return lines.length;
 }
 
-/** Cartão de backup: 9 palavras (como os números de um cartão) + endereço e QR. */
+/** Cartão de backup: as palavras (como os números de um cartão) + endereço e QR. */
 export async function buildBackupCardBlob(phrase, address) {
   const { c, g } = await base('CARTÃO DE BACKUP');
-  const words = (phrase || '').trim().split(/\s+/).filter(Boolean).slice(0, 9);
-  const x0 = 96, y0 = 340, colW = 340, rowH = 132;
+  const words = (phrase || '').trim().split(/\s+/).filter(Boolean);
+  const many = words.length > 9;
+  const x0 = 96, y0 = many ? 318 : 340, colW = many ? 360 : 340, rowH = many ? 96 : 132, size = many ? 42 : 50;
   words.forEach((w, i) => {
     const x = x0 + (i % 3) * colW, y = y0 + Math.floor(i / 3) * rowH;
     g.fillStyle = 'rgba(217,176,106,0.85)'; g.font = `600 24px ${MONO}`; g.fillText(String(i + 1).padStart(2, '0'), x, y);
-    g.fillStyle = silver(g, y + 8, y + 62); g.font = `600 50px ${MONO}`; g.fillText(w.toUpperCase(), x, y + 58);
+    g.fillStyle = silver(g, y + 8, y + 62); g.font = `600 ${size}px ${MONO}`; g.fillText(w.toUpperCase(), x, y + size + 8);
   });
   qrPanel(g, address, W - 84 - 380, 300, 380);
   g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 22px ${MONO}`; g.fillText('ENDEREÇO', W - 84 - 380, 724);
   g.fillStyle = '#e8d3a8'; addressLines(g, address, W - 84 - 380, 764, 380, `500 26px ${MONO}`, 36);
   g.fillStyle = '#ff9ba5'; g.font = `600 26px ${SANS}`;
-  g.fillText('SECRETO · QUEM TEM ESTAS 9 PALAVRAS CONTROLA O SALDO', 96, H - 128);
+  g.fillText(`SECRETO · QUEM TEM ESTAS ${words.length} PALAVRAS CONTROLA O SALDO`, 96, H - 128);
   g.fillStyle = 'rgba(220,224,230,0.5)'; g.font = `400 24px ${SANS}`;
   g.fillText('Guarde impresso, longe de fotos e nuvem. Nunca envie para ninguém.', 96, H - 88);
   g.textAlign = 'right'; g.fillStyle = 'rgba(220,224,230,0.7)'; g.font = `600 26px ${MONO}`; g.fillText('blokun.org', W - 84, H - 88); g.textAlign = 'left';

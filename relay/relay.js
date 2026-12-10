@@ -9,7 +9,7 @@ const KINDS = new Set([4747, 4748]);
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
 const MAX_TX_KEEP = 5000;
 const MIN_POW_BITS = 16;
-const SIG = 1120, IN = 32 + 1 + SIG, OUT = 8 + 32;
+const SIG = 1120, OUT = 8 + 1 + 32;
 const RATE = { 4747: 60, 4748: 60 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
@@ -46,13 +46,20 @@ async function check(ev) {
   } else {
     // pagamento: formato exato e id (txid = SHA-256 da transação sem as assinaturas)
     if (bytes.length < 3 || bytes[0] !== 1 || bytes[1] === 0) return 'invalid: pagamento';
-    const nIn = bytes[1], outAt = 2 + nIn * IN;
-    if (outAt >= bytes.length) return 'invalid: pagamento';
-    const nOut = bytes[outAt];
-    if (!nOut || bytes.length !== outAt + 1 + nOut * OUT) return 'invalid: tamanho do pagamento';
-    const parts = [bytes.subarray(0, 2)];
-    for (let i = 0; i < nIn; i++) parts.push(bytes.subarray(2 + i * IN, 2 + i * IN + 33));
-    parts.push(bytes.subarray(outAt));
+    const nIn = bytes[1], parts = [bytes.subarray(0, 2)];
+    let at = 2;
+    for (let i = 0; i < nIn; i++) {
+      if (at + 34 > bytes.length) return 'invalid: pagamento';
+      const nSigs = bytes[at + 33];
+      if (nSigs < 1 || nSigs > 2) return 'invalid: assinaturas';
+      parts.push(bytes.subarray(at, at + 34));
+      at += 34 + nSigs * SIG;
+    }
+    if (at >= bytes.length) return 'invalid: pagamento';
+    const nOut = bytes[at];
+    if (!nOut || bytes.length !== at + 1 + nOut * OUT) return 'invalid: tamanho do pagamento';
+    for (let i = 0; i < nOut; i++) { const type = bytes[at + 1 + i * OUT + 8]; if (type !== 1 && type !== 2) return 'invalid: tipo de endereço'; }
+    parts.push(bytes.subarray(at));
     const unsigned = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
     let o = 0; for (const p of parts) { unsigned.set(p, o); o += p.length; }
     if (hex(await sha256(unsigned)) !== x) return 'invalid: id do pagamento';

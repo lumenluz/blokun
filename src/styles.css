@@ -1329,3 +1329,9 @@ body.single-return .top .net{font-size:10px}
 .genesis .net-reset-note{max-width:320px;margin:4px auto 0;text-align:center;font-size:12.5px;line-height:1.5;color:rgba(232,200,120,.82)}
 .genesis .word-box input:focus,.genesis .word-box input:focus-visible{outline:none;box-shadow:none}
 
+/* Contagem até a abertura da rede */
+.universe-launch{position:absolute;z-index:4;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);display:grid;justify-items:center;gap:7px;padding:16px 26px 14px;border-radius:20px;background:#0f1114d9;border:1px solid #e7c4772e;box-shadow:0 14px 40px #0009,inset 0 1px 0 #ffffff0d;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);pointer-events:none;text-align:center;white-space:nowrap}
+.universe-launch[hidden]{display:none}
+.universe-launch small{font:500 10px/1 var(--sans);letter-spacing:.24em;text-transform:uppercase;color:#a9aaa6}
+.universe-launch strong{font:500 clamp(30px,7vw,40px)/1 var(--mono);letter-spacing:.06em;color:#f0d28f;text-shadow:0 0 24px #e7b45a55;font-variant-numeric:tabular-nums}
+.pre-launch .main-mine{opacity:.35;cursor:not-allowed}

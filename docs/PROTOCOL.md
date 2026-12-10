@@ -22,7 +22,9 @@ Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
 - Modelo UTXO com troco.
 - O txid não inclui as assinaturas. Cada entrada assina `H("blokun/sighash/v1" ‖ txid ‖ índice)`.
 - W-OTS+ sobre SHA-256, nível 5: n=32 bytes, w=256, 34 cadeias, assinatura de 1.120 bytes. Cada chave assina uma única vez.
-- Endereço: 32 bytes (SHA-256 da chave pública). Em texto: `tblk1` + base32(endereço ‖ checksum de 4 bytes).
+- Endereço: 32 bytes (SHA-256 da chave pública) mais 1 byte de tipo (1 = W-OTS+ simples). Cada saída grava `valor u64 ‖ tipo u8 ‖ endereço(32)`; tipo desconhecido é recusado, e tipos novos (2FA multisig, outra assinatura) entram como novo número sem mudar o formato.
+- Entrada: `txid anterior(32) ‖ índice u8 ‖ nAssinaturas u8 ‖ assinaturas`. 1 assinatura: o endereço recuperado tem de ser o dono. 2 assinaturas (tipo 2, 2FA com dois aparelhos): `H("blokun/addr2fa" ‖ endereço A ‖ endereço B)` tem de ser o dono. O número de assinaturas entra no txid.
+- Em texto: `tblk1` + base32(tipo ‖ endereço ‖ checksum de 4 bytes). O checksum cobre prefixo da rede + tipo + endereço, então um endereço da rede de testes não vale na oficial nem trocando o prefixo.
 - A rede oficial sobe para n=32 (nível 5 do NIST) e endereços de 32 bytes.
 
 ## Rede

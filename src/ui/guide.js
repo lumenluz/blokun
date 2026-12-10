@@ -162,7 +162,7 @@ const SCENARIOS = [
     title: 'E se a minha internet cair?',
     badge: 'Seguro',
     steps: [
-      ['1 · O app abre', 'Instalado, o Blokun abre sem rede: você vê saldo, histórico e suas 9 palavras continuam valendo.'],
+      ['1 · O app abre', 'Instalado, o Blokun abre sem rede: você vê saldo, histórico e suas palavras secretas continuam valendo.'],
       ['2 · Nada é gasto às cegas', 'Sem internet não há pagamento. É isso que impede alguém de gastar a mesma moeda duas vezes.'],
       ['3 · Volta e sincroniza', 'Quando a conexão volta, o app baixa os blocos novos, confere tudo e segue de onde parou.'],
     ],
@@ -236,16 +236,16 @@ const SCENARIOS = [
     id: 'perder-celular',
     tag: 'Recuperação',
     title: 'E se eu perder ou quebrar o celular?',
-    badge: '9 palavras',
+    badge: 'palavras secretas',
     steps: [
       ['1 · Protegido por PIN', 'No aparelho, a frase secreta fica cifrada com AES-GCM 256 derivada da sua senha.'],
-      ['2 · Frase no papel', 'Em outro aparelho, você digita suas 9 palavras e a carteira recalcula todas as chaves matematicamente.'],
+      ['2 · Frase no papel', 'Em outro aparelho, você digita suas palavras secretas e a carteira recalcula todas as chaves matematicamente.'],
       ['3 · Regra de ouro', 'Sincronize a cadeia antes de gastar na carteira restaurada para nunca repetir uma chave já usada.'],
     ],
     tech: 'PBKDF2-SHA256 (310k iterações) + AES-GCM 256 · derivação determinística',
     svg: `<svg viewBox="0 0 520 90" xmlns="http://www.w3.org/2000/svg" fill="none">
       <rect x="14" y="20" width="132" height="48" rx="10" fill="#0d111a" stroke="#ffb547" stroke-opacity=".6"/>
-      <text x="80" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Papel (9 palavras)</text>
+      <text x="80" y="42" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Papel (palavras)</text>
       <text x="80" y="57" text-anchor="middle" fill="#ffb547" font-size="9.5" font-family="monospace">Semente secreta</text>
       <path d="M152 44h44" stroke="#ffb547" stroke-width="1.6"/>
       <rect x="200" y="20" width="136" height="48" rx="10" fill="#0d111a" stroke="#7ef0ff" stroke-opacity=".6"/>

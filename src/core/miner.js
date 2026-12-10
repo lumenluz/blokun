@@ -5,6 +5,7 @@
 // O código do worker é serializado num Blob: funciona servido por HTTP ou dentro do HTML único offline.
 
 import { encodeBlock, targetBytes } from './block.js';
+import { NET, launchWait } from './params.js';
 
 function workerMain() {
   let running = false;
@@ -69,6 +70,7 @@ export class Miner {
 
   async start({ threads = 1 } = {}) {
     if (this.running) return;
+    if (launchWait(this.chain?.net || NET) > 0) throw new Error('A rede ainda não abriu');
     this.running = true; this.threads = threads; const generation = ++this.epoch;
     await this._round();
     if (!this.running || generation !== this.epoch) return;
