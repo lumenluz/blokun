@@ -1307,3 +1307,5 @@ body.single-return .top .net{font-size:10px}
 .tp-io-row b{font-weight:500;color:#ece9e2;white-space:nowrap}
 @media(max-width:560px){.tp-flow{grid-template-columns:1fr}.tp-arrow{transform:rotate(90deg);justify-self:center}}
 .tp-empty{margin:0;color:#9c9e9b;font:400 13px var(--sans)}
+
+.genesis .net-reset-note{max-width:300px;margin:14px auto 0;text-align:center;font-size:12.5px;line-height:1.5;color:rgba(232,200,120,.82)}
