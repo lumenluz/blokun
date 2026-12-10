@@ -2,7 +2,6 @@
 // do bloco aberto e a rede de blocos ao fundo. Dois modelos:
 //  · backup: as 9 palavras + endereço e QR (guardar em segredo)
 //  · endereço: só o endereço e o QR (pode compartilhar para receber)
-import { NET } from '../core/params.js';
 import { drawQR } from '../transport/optical.js';
 import { logoSVG } from './brand.js';
 import { BlockNetwork } from './block-network.js';
@@ -54,8 +53,8 @@ async function base(kind) {
   g.fillStyle = '#d9b06a'; g.font = `600 26px ${MONO}`;
   g.fillText(kind, 284, 222);
   g.textAlign = 'right'; g.fillStyle = 'rgba(220,224,230,0.55)'; g.font = `500 24px ${MONO}`;
-  g.fillText(NET.id.toUpperCase(), W - 84, 112);
-  g.fillText('PÓS-QUÂNTICO · W-OTS+', W - 84, 148);
+  g.fillText('PÓS-QUÂNTICO', W - 84, 112);
+  g.fillText('W-OTS+ · SHA-256', W - 84, 148);
   g.textAlign = 'left';
   return { c, g };
 }
@@ -116,7 +115,5 @@ export async function buildAddressCardBlob(address) {
   g.fillText('Leia o QR ou copie o endereço no app Blokun para enviar BLUN.', 96, 440 + n * 56 + 40);
   qrPanel(g, address, W - 84 - 460, 300, 460);
   g.fillStyle = 'rgba(220,224,230,0.7)'; g.font = `600 26px ${MONO}`; g.fillText('blokun.org', 96, H - 88);
-  g.textAlign = 'right'; g.fillStyle = 'rgba(220,224,230,0.45)'; g.font = `500 22px ${MONO}`;
-  g.fillText('rede de testes · moedas sem valor', W - 84, H - 88); g.textAlign = 'left';
   return finish(c, g);
 }

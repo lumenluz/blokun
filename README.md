@@ -5,7 +5,7 @@
 > **Rede pública de testes** (`blokun-teste-1`). As moedas daqui não têm valor e não passam para a rede oficial.
 
 - App e explorador: **https://blokun.org**
-- Moeda: **Blokun (BLUN)** · 1 BLUN = 100.000.000 **kostab** (homenagem ao criador, como o satoshi no Bitcoin)
+- Moeda: **Blokun (BLUN)** · 1 BLUN = 100.000.000 **kostab**
 - Endereços: `tblk1…` na rede de testes · `blk1…` na rede oficial
 
 ## Como funciona

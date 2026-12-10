@@ -1,7 +1,7 @@
 // Blokun — parâmetros de consenso da cadeia Blokun.
 // Mudar qualquer valor aqui cria OUTRA rede: aparelhos com valores diferentes não se entendem.
 
-export const COIN = 100_000_000; // 1 BLUN = 100.000.000 kostab (homenagem ao criador, como o satoshi)
+export const COIN = 100_000_000; // 1 BLUN = 100.000.000 kostab
 
 export const NETWORKS = {
   // Rede de teste da Fase 1: blocos de 1 minuto para testar rápido. As moedas daqui NÃO valem nada

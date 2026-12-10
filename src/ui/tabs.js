@@ -219,7 +219,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
     phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
     shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;doneRow.hidden=false;
   }},materialIcon('shield',26),revealLabel);
-  const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),'Baixar cartão (PNG)');
+  const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),'Baixar cartão de backup (9 palavras)');
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent='Frase secreta';hide();toast('Frase guardada','ok');}},'Anotei no papel');
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
   const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':'Opções de segurança',title:'Opções de segurança'},materialIcon('menu',22)),
@@ -262,7 +262,7 @@ export function welcomeScreen(start, restoreWallet = null) {
     h('div', { class: 'brand-big', html: logoSVG(64) }),
     h('h1', { class: 'wordmark' }, 'Blokun'),
     h('p', { class: 'tagline' }, 'protocolo monetário pós-quântico'),
-    ignite, h('p', { class: 'promise' }, 'rede de teste · assinaturas W-OTS+ e mineração justa'));
+    ignite);
   if (restoreWallet) {
     const confirm = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restaurar carteira', onclick: () => action(confirm, () => restoreWallet(input.value)) }, svgIcon('check', 18));
     const restore = h('div', { class: 'restore hidden' }, input, confirm);

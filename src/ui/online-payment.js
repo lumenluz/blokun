@@ -65,9 +65,9 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   const cardBtn = h('button', { type: 'button', class: 'link', disabled: true, onclick: async () => {
     if (!text) return;
     try { downloadBlob(await buildAddressCardBlob(text), 'blokun-endereco.png'); } catch { /* sem canvas: nada a baixar */ }
-  } }, 'Baixar cartão');
+  } }, 'Cartão do endereço');
   const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, 'Novo endereço');
-  const status = h('small', { class: 'address-use', role: 'status' }, 'Para um recebimento · rede de teste');
+  const status = h('small', { class: 'address-use', role: 'status' }, 'Endereço para um recebimento');
   const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
     if (txid && value) openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
   } }, 'Ver transação');
@@ -104,7 +104,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     copy.disabled = showQR.disabled = true;
     setQR(false);
     receipt.hidden = next.hidden = true;
-    status.textContent = 'Para um recebimento · rede de teste';
+    status.textContent = 'Endereço para um recebimento';
     try {
       const [bytes] = await wallet.receiveAddresses(chain, 1, { exclude: excluded });
       const formatted = await addressToText(bytes);

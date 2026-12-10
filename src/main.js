@@ -15,6 +15,7 @@ import {networkOptIn} from './transport/net-preference.js';
 import { clearDiagnostic } from './transport/diagnostics.js';
 import { publicIssuance } from './ui/issuance.js';
 import { guideTab, guideView } from './ui/guide.js';
+import { transparencyView } from './ui/transparency.js';
 
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
@@ -26,9 +27,8 @@ const TABS=[
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
-    const scan=chainTab(ctx,refresh,cleanup);
-    const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
-    scan.insertBefore(history,scan.children[2]||null);return scan;
+    const hex=ctx.scanBlock;ctx.scanBlock=null;
+    return transparencyView(ctx,cleanup,{start:hex?{kind:'block',hex}:null});
   }}
 ];
 const cleanup = new Set();
@@ -69,7 +69,7 @@ function updateHeader() {
   menuBtn.classList.add('hidden');
   const ns = ctx.netStatus;
   const on = ns?.running;
-  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
+  heightEl.replaceChildren(h('i'), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no Blokun — sem internet não há pagamentos nem blocos novos. Ligue para sincronizar.';
@@ -286,7 +286,9 @@ async function boot() {
   if (pageLeaving) return;
   if (publicScan) {
     document.body.classList.add('product-shell');
-    main.replaceChildren(publicIssuance(chain));
+    const pub = { chain };
+    main.replaceChildren(transparencyView(pub, new Set()));
+    try { pub.net = new NostrSync(chain, { store: { get: () => '1', set: () => {} } }); pub.net.start(); } catch { /* só os blocos guardados */ }
     return;
   }
   if (request.create) await wallet.createNew();

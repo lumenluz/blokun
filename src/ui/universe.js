@@ -25,7 +25,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML=logoSVG(64,{id:'uvl'}).replace(/^<svg[^>]*>|<\/svg>$/g,'');
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
-  const network=h('div',{class:'universe-network'},'Rede de teste · BLUN pós-quântico');
+  const network=h('div',{class:'universe-network',hidden:true});
   const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
     onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
   const verification = h('span', { class: 'universe-verification', role: 'status' });
@@ -147,7 +147,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
-  root.append(canvas,top,details,mineState,rewardState,dock,walletPanel);
+  const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},'protocolo monetário pós-quântico'));
+  root.append(canvas,heroBrand,top,details,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;

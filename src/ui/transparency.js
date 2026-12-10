@@ -1,0 +1,196 @@
+// Blokun — Transparência: a cadeia inteira, aberta e conferida neste aparelho.
+// Minimalista: busca, quatro números, últimos blocos. Um toque abre bloco, transação ou endereço.
+import { h, svgIcon, toast, copyText } from './dom.js';
+import { fmtLMN, NET, blockReward } from '../core/params.js';
+import { addressToText, addressFromText } from '../core/address.js';
+import { toHex } from '../core/bytes.js';
+import { compactToTarget, targetZeroBits } from '../core/block.js';
+import { confirmationLabel } from './payment-record.js';
+
+const UNIT = 'BLUN';
+const n = (x) => Number(x).toLocaleString('pt-BR');
+const short = (hex, k = 8) => (hex.length <= k * 2 ? hex : `${hex.slice(0, k)}…${hex.slice(-k)}`);
+const ago = (t) => {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  if (s < 60) return `há ${s} s`;
+  if (s < 3600) return `há ${Math.round(s / 60)} min`;
+  if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+  return new Date(t * 1000).toLocaleDateString('pt-BR');
+};
+const sumOut = (tx) => tx.outputs.reduce((s, o) => s + o.value, 0);
+const rate = (v) => v >= 1e9 ? `${(v / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GH/s`
+  : v >= 1e6 ? `${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MH/s`
+    : v >= 1e3 ? `${(v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kH/s` : `${Math.round(v)} H/s`;
+
+function cubeIcon(gold = false) {
+  const t = gold ? '#e6b25f' : '#c9cdd3', l = gold ? '#a8772e' : '#80868e', r = gold ? '#7a5420' : '#50555c';
+  return h('span', { class: 'tp-cube', 'aria-hidden': 'true', html:
+    `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3 21 8 12 13 3 8Z" fill="${t}"/><path d="M3 8 12 13 12 22 3 17Z" fill="${l}"/><path d="M12 13 21 8 21 17 12 22Z" fill="${r}"/></svg>` });
+}
+
+function issued(height) {
+  let total = 0;
+  for (let i = 1; i <= height; i++) total += blockReward(i);
+  return total;
+}
+
+function stats(chain) {
+  const tip = chain.tip, span = Math.min(30, chain.height - 1);
+  let avg = null, power = null;
+  if (span >= 2) {
+    const old = chain.entryAt(chain.height - span);
+    avg = (tip.header.time - old.header.time) / span;
+    const work = Number(tip.work - old.work);
+    power = avg > 0 ? work / (avg * span) : null;
+  }
+  const minted = issued(chain.height), cap = 21_000_000 * 100_000_000;
+  const pct = Math.min(100, (minted / cap) * 100);
+  const cell = (value, label, extra = null) => h('div', { class: 'tp-stat' }, h('b', {}, value), h('span', {}, label), extra);
+  return h('div', { class: 'tp-stats' },
+    cell(`#${n(chain.height)}`, chain.tip ? `último bloco ${ago(tip.header.time)}` : 'blocos'),
+    cell(`${n(Math.round(minted / 1e8))}`, `${UNIT} emitidos de 21 mi`,
+      h('i', { class: 'tp-bar' }, h('i', { style: `width:${Math.max(0.6, pct).toFixed(3)}%` }))),
+    cell(avg ? `${Math.round(avg)} s` : '—', `por bloco · alvo ${chain.net.blockTime} s`),
+    cell(power ? rate(power) : '—', `mineração · ${targetZeroBits(compactToTarget(chain.nextBits(tip)))} bits`));
+}
+
+export function transparencyView(ctx, cleanup, { start = null } = {}) {
+  const { chain } = ctx;
+  const root = h('section', { class: 'screen transparency', 'aria-label': 'Transparência da rede Blokun' });
+  const stack = [];
+  let current = null;
+
+  const back = h('button', { type: 'button', class: 'tp-back', 'aria-label': 'Voltar', hidden: true, onclick: () => { stack.pop(); current = stack.pop() || null; render(current); } }, '‹');
+  const body = h('div', { class: 'tp-body' });
+  root.append(h('header', { class: 'tp-head' }, back,
+    h('div', {}, h('h1', {}, 'Transparência'), h('p', {}, 'Cada bloco da rede Blokun, aberto e conferido neste aparelho.'))), body);
+
+  const open = (view) => { current = view; render(view); };
+  function render(view) {
+    if (view) stack.push(view);
+    back.hidden = !view;
+    const v = view || { kind: 'home' };
+    body.replaceChildren(v.kind === 'block' ? blockView(v.hex) : v.kind === 'tx' ? txView(v.txid)
+      : v.kind === 'addr' ? addrView(v.text) : home());
+    root.scrollIntoView?.({ block: 'start' });
+  }
+
+  function home() {
+    const q = h('input', { class: 'tp-search-input', placeholder: `Altura, hash, transação ou endereço ${NET.hrp}…`, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'none', enterkeyhint: 'search' });
+    const go = async () => {
+      const v = q.value.trim().toLowerCase();
+      if (!v) return;
+      if (/^#?\d+$/.test(v)) { const e = chain.entryAt(Number(v.replace('#', ''))); return e ? open({ kind: 'block', hex: e.hex }) : toast('Esse bloco ainda não existe', 'err'); }
+      if (/^[0-9a-f]{64}$/.test(v)) {
+        if (chain.entries.has(v)) return open({ kind: 'block', hex: v });
+        if (chain.txLoc.has(v) || chain.mempool.has(v)) return open({ kind: 'tx', txid: v });
+        return toast('Não encontrado nesta cadeia', 'err');
+      }
+      if (v.startsWith(NET.hrp)) { try { await addressFromText(v); return open({ kind: 'addr', text: v }); } catch (e) { return toast(e.message, 'err'); } }
+      toast('Digite uma altura, um hash ou um endereço', 'err');
+    };
+    q.onkeydown = (e) => { if (e.key === 'Enter') void go(); };
+    const statsHost = h('div', {}), list = h('div', { class: 'tp-list' }), queue = h('p', { class: 'tp-queue' });
+    const paint = () => {
+      statsHost.replaceChildren(stats(chain));
+      const rows = [];
+      for (let i = chain.height; i >= Math.max(0, chain.height - 19); i--) {
+        const e = chain.entryAt(i); if (!e) continue;
+        const txs = e.txs.length - 1;
+        rows.push(h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'block', hex: e.hex }) },
+          cubeIcon(i === chain.height), h('b', {}, `#${n(i)}`),
+          h('span', {}, i === 0 ? 'gênese' : txs ? `${txs} ${txs === 1 ? 'pagamento' : 'pagamentos'}` : 'recompensa'),
+          h('code', {}, short(e.hex, 5)), h('small', {}, ago(e.header.time))));
+      }
+      list.replaceChildren(...rows);
+      const m = chain.mempool.size;
+      queue.textContent = m ? `${n(m)} ${m === 1 ? 'pagamento esperando' : 'pagamentos esperando'} o próximo bloco` : 'Nenhum pagamento esperando bloco';
+    };
+    const off = chain.onChange(() => { if (!current) paint(); });
+    cleanup.add(off);
+    paint();
+    return h('div', { class: 'tp-home' },
+      h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
+      statsHost, h('div', { class: 'tp-section' }, h('h2', {}, 'Últimos blocos'), queue), list);
+  }
+
+  const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const codeCopy = (text) => h('button', { type: 'button', class: 'tp-code', title: 'Copiar', onclick: () => copyText(text) }, text);
+  const link = (label, view) => h('button', { type: 'button', class: 'tp-link', onclick: () => open(view) }, label);
+
+  function blockView(hex) {
+    const e = chain.entries.get(hex);
+    if (!e) return h('p', { class: 'tp-empty' }, 'Bloco não encontrado nesta cadeia.');
+    const inBest = chain.best[e.height] === hex, conf = inBest ? chain.height - e.height + 1 : 0;
+    const reward = sumOut(e.txs[0].tx);
+    const rows = e.txs.map((t, i) => h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'tx', txid: t.txidHex }) },
+      cubeIcon(i === 0), h('b', {}, i === 0 ? 'Recompensa' : `Pagamento ${i}`), h('span', {}, `${fmtLMN(sumOut(t.tx), 4)} ${UNIT}`),
+      h('code', {}, short(t.txidHex, 5)), h('small', {}, `${t.tx.inputs?.length || 0} → ${t.tx.outputs.length}`)));
+    return h('div', { class: 'tp-detail' },
+      h('div', { class: 'tp-title' }, cubeIcon(true), h('h2', {}, `Bloco #${n(e.height)}`),
+        h('span', { class: 'tp-badge' }, inBest ? `${n(conf)} ${conf === 1 ? 'confirmação' : 'confirmações'}` : 'fora da cadeia principal')),
+      kv(['Hash', codeCopy(e.hex)], ['Horário', new Date(e.header.time * 1000).toLocaleString('pt-BR')],
+        ['Recompensa + taxas', `${fmtLMN(reward, 8)} ${UNIT}`], ['Dificuldade', `${targetZeroBits(e.target)} bits zero`],
+        ['Anterior', e.height > 0 ? link(`#${n(e.height - 1)} · ${short(e.prevHex, 5)}`, { kind: 'block', hex: e.prevHex }) : '—'],
+        ['Raiz das transações', codeCopy(toHex(e.header.merkle))], ['Nonce', codeCopy(toHex(e.header.nonce))], ['Tamanho', `${n(e.bytes.length)} bytes`]),
+      h('div', { class: 'tp-section' }, h('h2', {}, `Transações · ${e.txs.length}`)), h('div', { class: 'tp-list' }, ...rows));
+  }
+
+  function txView(txid) {
+    let tx = null, height = chain.txLoc.get(txid);
+    if (height !== undefined) tx = chain.entryAt(height)?.txs.find((t) => t.txidHex === txid)?.tx;
+    else if (chain.mempool.has(txid)) tx = chain.mempool.get(txid).tx;
+    if (!tx) return h('p', { class: 'tp-empty' }, 'Transação ainda não está nesta cadeia nem na fila.');
+    const ins = h('div', { class: 'tp-io' }), outs = h('div', { class: 'tp-io' });
+    (async () => {
+      outs.replaceChildren(...await Promise.all(tx.outputs.map(async (o) => {
+        const text = await addressToText(o.addr);
+        return h('div', { class: 'tp-io-row' }, link(short(text, 9), { kind: 'addr', text }), h('b', {}, `${fmtLMN(o.value, 8)} ${UNIT}`));
+      })));
+      if (tx.coinbase) { ins.replaceChildren(h('div', { class: 'tp-io-row' }, h('span', {}, `Moeda nova do bloco #${n(tx.coinbase.height)}`))); return; }
+      ins.replaceChildren(...tx.inputs.map((inp) => {
+        const prev = toHex(inp.prevTxid), o = chain.allOutputs.get(prev)?.[inp.prevIndex];
+        return h('div', { class: 'tp-io-row' }, link(`${short(prev, 6)}:${inp.prevIndex}`, { kind: 'tx', txid: prev }), h('b', {}, o ? `${fmtLMN(o.value, 8)} ${UNIT}` : '—'));
+      }));
+    })();
+    const inSum = tx.coinbase ? null : tx.inputs.reduce((s, inp) => s + (chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex]?.value || 0), 0);
+    const out = sumOut(tx);
+    return h('div', { class: 'tp-detail' },
+      h('div', { class: 'tp-title' }, cubeIcon(!tx.coinbase), h('h2', {}, tx.coinbase ? 'Recompensa de bloco' : 'Pagamento'),
+        h('span', { class: 'tp-badge' }, height !== undefined ? confirmationLabel(chain, txid) : 'esperando bloco')),
+      kv(['Transação', codeCopy(txid)], height !== undefined && ['Bloco', link(`#${n(height)}`, { kind: 'block', hex: chain.best[height] })],
+        ['Valor', `${fmtLMN(out, 8)} ${UNIT}`], inSum !== null && ['Taxa', `${fmtLMN(inSum - out, 8)} ${UNIT}`],
+        ['Assinaturas', tx.coinbase ? '—' : `${tx.inputs.length} pós-quântica${tx.inputs.length === 1 ? '' : 's'} (W-OTS+), conferida${tx.inputs.length === 1 ? '' : 's'} aqui`]),
+      h('div', { class: 'tp-flow' }, h('div', {}, h('h3', {}, 'De'), ins), h('span', { class: 'tp-arrow', 'aria-hidden': 'true' }, '→'), h('div', {}, h('h3', {}, 'Para'), outs)));
+  }
+
+  function addrView(text) {
+    const host = h('div', { class: 'tp-detail' }, h('p', { class: 'tp-empty' }, 'Conferindo…'));
+    (async () => {
+      let a;
+      try { a = toHex(await addressFromText(text)); } catch (e) { host.replaceChildren(h('p', { class: 'tp-empty' }, e.message)); return; }
+      let balance = 0, coins = 0;
+      for (const [, u] of chain.utxo) if (u.addrHex === a) { balance += u.value; coins++; }
+      const moves = [];
+      for (let i = chain.height; i >= 0 && moves.length < 30; i--) {
+        for (const t of chain.entryAt(i).txs) {
+          const got = t.tx.outputs.filter((o) => toHex(o.addr) === a).reduce((s, o) => s + o.value, 0);
+          const spent = (t.tx.inputs || []).some((inp) => { const o = chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex]; return o && toHex(o.addr) === a; });
+          if (got || spent) moves.push({ t, i, got, spent });
+        }
+      }
+      host.replaceChildren(
+        h('div', { class: 'tp-title' }, cubeIcon(), h('h2', {}, 'Endereço')),
+        kv(['Endereço', codeCopy(text)], ['Saldo confirmado', `${fmtLMN(balance, 8)} ${UNIT}`], ['Moedas', n(coins)]),
+        h('div', { class: 'tp-section' }, h('h2', {}, 'Movimentos')),
+        moves.length ? h('div', { class: 'tp-list' }, ...moves.map((m) => h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'tx', txid: m.t.txidHex }) },
+          cubeIcon(!m.spent), h('b', {}, `#${n(m.i)}`), h('span', {}, m.spent ? 'saída' : `+${fmtLMN(m.got, 4)} ${UNIT}`),
+          h('code', {}, short(m.t.txidHex, 5)), h('small', {}, ago(chain.entryAt(m.i).header.time)))))
+          : h('p', { class: 'tp-empty' }, 'Sem movimentos.'));
+    })();
+    return host;
+  }
+
+  current = start; render(start);
+  return root;
+}
