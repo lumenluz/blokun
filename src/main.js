@@ -238,6 +238,8 @@ async function boot() {
   let chain;
   const publicScan = fromHash === 'scan';
   const wallet = publicScan ? null : new KeyWallet(localKeyStore());
+  // Pede ao navegador para não apagar os dados do site (carteira) por falta de espaço ou inatividade.
+  try { navigator.storage?.persist?.(); } catch { /* sem suporte */ }
   bootWallet = wallet;
   let request;
   if (wallet) {
