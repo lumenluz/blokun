@@ -18,7 +18,7 @@ export const NETWORKS = {
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
     genesisTime: 1796860800,     // 10/12/2026 00:00 UTC (precisa estar no passado)
-    genesisText: 'Blokun · rede pública de testes · 11/12/2026 · W-OTS+ nível 5',
+    genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
   },
   // Rede principal: só depois da rede de testes e de revisão externa. Data definida no lançamento.
   principal: {

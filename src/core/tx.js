@@ -2,7 +2,9 @@
 //
 // TX (big-endian):
 //   versão u8 (=1) | nEntradas u8 | entradas | nSaídas u8 | saídas
-//   entrada  = txid anterior(32) | índice u8 | assinatura W-OTS+(1.120)
+//   entrada  = txid anterior(32) | índice u8 | nAssinaturas u8 (1 ou 2) | assinaturas W-OTS+ (1.120 cada)
+//              1 assinatura: o endereço recuperado da assinatura tem de ser o dono da saída gasta.
+//              2 assinaturas (2FA, dois aparelhos): H("blokun/addr2fa" ‖ endereço A ‖ endereço B) tem de ser o dono.
 //   saída    = valor u64 (kostab) | tipo u8 | endereço(32)
 //   tipo 1 = W-OTS+ simples. Tipos novos (2FA multisig, outra assinatura) entram sem quebrar o formato.
 //   coinbase = nEntradas 0, seguido de altura u32 | tamanho u8 | texto livre (≤ 64 bytes)
@@ -16,8 +18,15 @@ import { ADDR_BYTES, SIG_BYTES, wotsAddressFromSig } from './wots.js';
 
 export const TX_VERSION = 1;
 export const ADDR_TYPE_WOTS = 1;
-export const KNOWN_ADDR_TYPES = new Set([ADDR_TYPE_WOTS]);
-const IN_BYTES = 32 + 1 + SIG_BYTES;
+export const ADDR_TYPE_2FA = 2;
+export const KNOWN_ADDR_TYPES = new Set([ADDR_TYPE_WOTS, ADDR_TYPE_2FA]);
+export const MAX_SIGS_PER_INPUT = 2;
+
+/** Endereço 2FA: só gasta com a assinatura dos dois aparelhos (cada um com sua chave de uso único). */
+export async function twoFactorAddress(addrA, addrB) {
+  return (await taggedHash('blokun/addr2fa', addrA, addrB)).slice(0, ADDR_BYTES);
+}
+const sigsOf = (input) => input.sigs ?? [input.sig];
 const OUT_BYTES = 8 + 1 + ADDR_BYTES;
 
 function encodeOutputsV1(outputs) {
@@ -35,7 +44,11 @@ export function encodeTx(tx, withSigs = true) {
   } else {
     if (!tx.inputs.length || tx.inputs.length > 255) throw new Error('Transação precisa de 1 a 255 entradas');
     parts.push(Uint8Array.of(tx.inputs.length));
-    for (const i of tx.inputs) parts.push(i.prevTxid, Uint8Array.of(i.prevIndex), withSigs ? i.sig : new Uint8Array(0));
+    for (const i of tx.inputs) {
+      const sigs = sigsOf(i);
+      if (sigs.length < 1 || sigs.length > MAX_SIGS_PER_INPUT) throw new Error('Entrada com número de assinaturas inválido');
+      parts.push(i.prevTxid, Uint8Array.of(i.prevIndex, sigs.length), ...(withSigs ? sigs : []));
+    }
   }
   parts.push(encodeOutputsV1(tx.outputs));
   return concatBytes(...parts);
@@ -58,9 +71,14 @@ export function decodeTx(u8, off = 0) {
     tx.coinbase = { height, extra: u8.slice(off, off + len) }; off += len;
   } else {
     for (let i = 0; i < nIn; i++) {
-      need(IN_BYTES);
-      tx.inputs.push({ prevTxid: u8.slice(off, off + 32), prevIndex: u8[off + 32], sig: u8.slice(off + 33, off + IN_BYTES) });
-      off += IN_BYTES;
+      need(34);
+      const prevTxid = u8.slice(off, off + 32), prevIndex = u8[off + 32], nSigs = u8[off + 33];
+      if (nSigs < 1 || nSigs > MAX_SIGS_PER_INPUT) throw new Error('Entrada com número de assinaturas inválido');
+      off += 34;
+      need(nSigs * SIG_BYTES);
+      const sigs = [];
+      for (let k = 0; k < nSigs; k++) { sigs.push(u8.slice(off, off + SIG_BYTES)); off += SIG_BYTES; }
+      tx.inputs.push({ prevTxid, prevIndex, sigs, sig: sigs[0] });
     }
   }
   need(1);
@@ -90,16 +108,28 @@ export function outKey(txidHex, index) { return `${txidHex}:${index}`; }
  * Confere as assinaturas de uma transação dado o endereço de cada saída gasta.
  * prevAddrs[i] = endereço (32 bytes) dono da saída que a entrada i gasta.
  */
+/** Endereço que as assinaturas de uma entrada provam controlar. */
+async function inputOwner(input, digest) {
+  const sigs = sigsOf(input);
+  if (sigs.length === 1) return wotsAddressFromSig(sigs[0], digest);
+  const [a, b] = await Promise.all(sigs.map((sig) => wotsAddressFromSig(sig, digest)));
+  return twoFactorAddress(a, b);
+}
+
+/**
+ * Confere as assinaturas de uma transação dado o endereço de cada saída gasta.
+ * prevAddrs[i] = endereço (32 bytes) dono da saída que a entrada i gasta.
+ */
 export async function verifyTxSigs(tx, txid, prevAddrs) {
   if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) {
     // Vários núcleos: todas as entradas ao mesmo tempo.
-    const addrs = await Promise.all(tx.inputs.map(async (inp, i) => wotsAddressFromSig(inp.sig, await sighash(txid, i))));
+    const addrs = await Promise.all(tx.inputs.map(async (inp, i) => inputOwner(inp, await sighash(txid, i))));
     const bad = addrs.findIndex((a, i) => !bytesEqual(a, prevAddrs[i]));
     return bad >= 0 ? `assinatura inválida na entrada ${bad + 1}` : null;
   }
   let lastYield = performance.now();
   for (let i = 0; i < tx.inputs.length; i++) {
-    const addr = await wotsAddressFromSig(tx.inputs[i].sig, await sighash(txid, i));
+    const addr = await inputOwner(tx.inputs[i], await sighash(txid, i));
     if (!bytesEqual(addr, prevAddrs[i])) return `assinatura inválida na entrada ${i + 1}`;
     if (i + 1 < tx.inputs.length && performance.now() - lastYield >= 32) {
       await new Promise(resolve => setTimeout(resolve, 0));
