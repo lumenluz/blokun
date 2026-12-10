@@ -127,7 +127,7 @@ function render(animate = false) {
   if(!authorized)document.body.classList.add('product-shell','auth-shell');
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
   if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); renderPin(w); return; }
-  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); ctx.resumeInternet(); }))); return; }
+  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { ctx.resumeInternet(); if (!w.state.backedUp) { ctx.revealPhraseOnce = true; homeIntent = 'cofre'; } current = 'universo'; render(true); }))); return; }
   if(!w.ready)current='luz';else if(current!=='confirmacoes'&&!HOME_ALIASES.has(current)&&!TABS.some(t=>t.id===current))current='universo';
   if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
   const tab = TABS.find((t) => t.id === (current==='confirmacoes'?'cadeia':current));
