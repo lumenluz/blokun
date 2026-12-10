@@ -320,7 +320,11 @@ export function welcomeScreen(start, restoreWallet = null) {
     } }, 'Corrigir');
     if (f.kind === 'letra') {
       boxes[f.index].parentElement.classList.add('suspect');
-      msg.replaceChildren(`A palavra ${n} parece ter uma letra trocada. No seu cartão está "${f.to}" em vez de "${f.from}"? `, apply);
+      // Mostra a letra que muda em destaque, para a pessoa enxergar a diferença.
+      const k = [...f.from].findIndex((c, j) => c !== f.to[j]);
+      const mark = (w) => h('b', { class: 'mono' }, w.slice(0, k), h('u', { style: 'color:#f0d28f' }, w[k].toUpperCase()), w.slice(k + 1));
+      msg.replaceChildren(`A palavra ${n} tem uma letra trocada: você digitou `, mark(f.from), ', e a palavra que fecha a carteira é ', mark(f.to),
+        ` (letra ${k + 1}: ${f.from[k].toUpperCase()} → ${f.to[k].toUpperCase()}). Confira no cartão. `, apply);
     } else {
       boxes[f.index].parentElement.classList.add('suspect'); boxes[f.index + 1].parentElement.classList.add('suspect');
       msg.replaceChildren(`As palavras ${n} e ${n + 1} parecem estar invertidas. Confira no cartão. `, apply);
