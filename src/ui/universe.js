@@ -42,7 +42,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
-  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,internet,commands,mine);
+  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
@@ -312,7 +312,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22,now,active);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0,drawnBlocks=0;positions=(active?blocks.slice(0,10):[]).map(b=>{
+    let n=0,drawnBlocks=0;positions=([]).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
       const orbit=extent*.79*local/(1+z*.65);
       let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
@@ -334,13 +334,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();drawnBlocks++;
     }
     // O trabalho em andamento aparece como pontos de luz. Cubos representam blocos validados.
-    if(active&&!reduced()){
-      for(let j=0;j<8;j++){
-        const path=accretionPath(now,j,extent,6900+j%3*700,.92);
-        const x=ox+path.x,y=oy+path.y,size=1+2*path.scale;
-        g.save();g.globalAlpha=path.alpha;g.fillStyle='#d9bb82';g.beginPath();g.arc(x,y,size,0,TAU);g.fill();g.restore();
-      }
-    }
     // The resting universe contains no decorative or historical block geometry.
     canvas.dataset.visualBlocks=String(drawnBlocks);
     canvas.dataset.chainHeight=String(chain.height);

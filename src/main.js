@@ -209,7 +209,7 @@ function show(id) {
 addEventListener('online', updateHeader);
 addEventListener('offline', updateHeader);
 addEventListener('storage', event => {
-  if (ctx?.net.running && (event.key === 'blokun.net.on' || event.key === null) && event.newValue !== '1') ctx.net.stop();
+  // Internet sempre ligada: o Blokun só funciona pela rede pública.
 });
 addEventListener('blokun:go', (e) => show(e.detail));
 addEventListener('pagehide', () => {
@@ -321,8 +321,9 @@ async function boot() {
     else ctx.net.stop();
   };
   ctx.resumeInternet = () => {
-    // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
-    if (networkOptIn(kv) && wallet.ready && wallet.protected && !wallet.locked) ctx.net.start();
+    // A internet é o único meio do Blokun: sempre ligada (o próprio aparelho cuida do sinal).
+    kv.set('blokun.net.on', '1');
+    if (wallet.ready && wallet.protected && !wallet.locked) ctx.net.start();
   };
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
   const seenRecv = new Set();

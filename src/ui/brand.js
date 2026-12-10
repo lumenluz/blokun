@@ -1,40 +1,23 @@
+import { LOGO_OPEN, LOGO_CLOSED, LOGO_CORE } from './logo-paths.js';
 // Blokun — identidade visual: a marca (bloco isométrico de 3 camadas) e o fundo vivo
 // (os blocos reais da cadeia enfileirados em perspectiva).
 
 /**
- * Marca: o bloco 3×3×3 do Universo, em aço, com o cubo dourado de dentro aparecendo
- * no centro do topo — o bloco guarda um cubo; minerar é revelá-lo.
- * core: 'raised' (marca) · 'hidden' (bloco fechado, cubo escondido) · glow: halo suave.
+ * Marca: o bloco 3×3×3 do Universo aberto num canto, com o cubo dourado de dentro à mostra —
+ * o mesmo bloco que pulsa e revela o cubo quando minera.
+ * core: 'open' (marca) · 'closed' (bloco fechado, cubo escondido) · glow: halo dourado.
  */
-export function logoSVG(size = 40, { id = 'bk' + Math.random().toString(36).slice(2, 7), core = 'raised', glow = false } = {}) {
-  const gold = core === 'raised' ? `
-  <path d="M32.00 16.00 L39.00 20.00 L32.00 24.00 L25.00 20.00 Z" fill="#07080b"/>
-  <path d="M25.00 15.80 L32.00 19.80 L32.00 24.00 L25.00 20.00 Z" fill="url(#${id}gl)"/>
-  <path d="M32.00 19.80 L39.00 15.80 L39.00 20.00 L32.00 24.00 Z" fill="url(#${id}gr)"/>
-  <path d="M32.00 11.80 L39.00 15.80 L32.00 19.80 L25.00 15.80 Z" fill="url(#${id}gt)"/>` : '';
-  return `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Blokun" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="${id}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e4e7eb"/><stop offset="1" stop-color="#99a0a8"/></linearGradient>
-    <linearGradient id="${id}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#868d95"/><stop offset="1" stop-color="#474c52"/></linearGradient>
-    <linearGradient id="${id}r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f656c"/><stop offset="1" stop-color="#2b2f34"/></linearGradient>
-    <linearGradient id="${id}gt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe6ad"/><stop offset="1" stop-color="#e2a446"/></linearGradient>
-    <linearGradient id="${id}gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c98d34"/><stop offset="1" stop-color="#8a5a1a"/></linearGradient>
-    <linearGradient id="${id}gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a5702a"/><stop offset="1" stop-color="#6b4413"/></linearGradient>
-    <radialGradient id="${id}h"><stop offset="0" stop-color="#e8cf9a" stop-opacity=".22"/><stop offset="1" stop-color="#e8cf9a" stop-opacity="0"/></radialGradient>
-  </defs>
-  ${glow ? `<circle cx="32" cy="32" r="31" fill="url(#${id}h)"/>` : ''}
-  <path d="M32 8 L53 20 L32 32 L11 20 Z" fill="url(#${id}t)"/>
-  <path d="M11 20 L32 32 L32 56 L11 44 Z" fill="url(#${id}l)"/>
-  <path d="M32 32 L53 20 L53 44 L32 56 Z" fill="url(#${id}r)"/>
-  <path d="M39.00 12.00 L18.00 24.00 M25.00 12.00 L46.00 24.00 M18.00 24.00 L18.00 48.00 M11.00 28.00 L32.00 40.00 M39.00 28.00 L39.00 52.00 M32.00 40.00 L53.00 28.00 M46.00 16.00 L25.00 28.00 M18.00 16.00 L39.00 28.00 M25.00 28.00 L25.00 52.00 M11.00 36.00 L32.00 48.00 M46.00 24.00 L46.00 48.00 M32.00 48.00 L53.00 36.00" stroke="#0a0c0f" stroke-width=".9" stroke-opacity=".75" fill="none"/>
-  <path d="M32 32 L32 56 M11 20 L32 32 L53 20" stroke="#0a0c0f" stroke-width="1" stroke-opacity=".8" fill="none"/>
-  <path d="M32 8 L53 20 L32 32 L11 20 Z" fill="none" stroke="#ffffff" stroke-width=".6" stroke-opacity=".35"/>${gold}
-</svg>`;
+export function logoSVG(size = 40, { id = 'bk' + Math.random().toString(36).slice(2, 7), core = 'open', glow = false } = {}) {
+  const open = core !== 'closed';
+  const halo = glow || open
+    ? `<radialGradient id="${id}h"><stop offset="0" stop-color="#ffcf7a" stop-opacity="${open ? '.38' : '.16'}"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>` : '';
+  const ring = halo ? `<circle cx="${LOGO_CORE[0]}" cy="${LOGO_CORE[1]}" r="${open ? 15 : 31}" fill="url(#${id}h)"/>` : '';
+  return `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Blokun" xmlns="http://www.w3.org/2000/svg"><defs>${halo}</defs>${open ? '' : ring}${open ? LOGO_OPEN : LOGO_CLOSED}${open ? ring : ''}</svg>`;
 }
 
 /** Imagem do bloco fechado (cubo escondido) como data URL, para fundos em CSS. */
 export function blockHeroURL() {
-  return 'data:image/svg+xml,' + encodeURIComponent(logoSVG(512, { id: 'hero', core: 'hidden', glow: true }));
+  return 'data:image/svg+xml,' + encodeURIComponent(logoSVG(512, { id: 'hero', core: 'closed', glow: true }));
 }
 
 /** Bloco grande do minerador: as 3 camadas acendem em sequência enquanto procura o próximo bloco. */

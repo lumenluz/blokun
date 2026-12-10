@@ -3,7 +3,8 @@ import { toHex } from '../core/bytes.js';
 import { fmtLMN, NET, parseLMN } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
 import { CameraReceiver, drawQR } from '../transport/optical.js';
-import { copyText, h, svgIcon } from './dom.js';
+import { copyText, downloadBlob, h, svgIcon } from './dom.js';
+import { buildAddressCardBlob } from './card.js';
 import { materialIcon } from './material-icon.js';
 import { confirmationLabel } from './payment-record.js';
 
@@ -19,15 +20,13 @@ function watchInternet(cleanup, update) {
 }
 
 function internetControl(ctx, cleanup) {
+  // Só o estado da conexão: a internet do Blokun fica sempre ligada; o sinal é do próprio aparelho.
   const status = h('span', { role: 'status' });
-  const toggle = h('button', { type: 'button', class: 'link', onclick: () => ctx.setInternet(!ctx.net.running) });
-  const bar = h('div', { class: 'payment-network', hidden: true }, materialIcon('internet', 22), status, toggle);
+  const bar = h('div', { class: 'payment-network', hidden: true }, materialIcon('internet', 22), status);
   watchInternet(cleanup, () => {
     const connected = internetReady(ctx);
     bar.dataset.connected = String(connected);
-    status.textContent = connected ? 'Internet conectada' : ctx.net.running && navigator.onLine ? 'Conectando à internet' : 'Internet desligada';
-    toggle.textContent = ctx.net.running ? 'Desligar' : 'Ligar internet';
-    toggle.setAttribute('aria-label', ctx.net.running ? 'Desligar internet' : 'Ligar internet');
+    status.textContent = connected ? 'Internet conectada' : navigator.onLine ? 'Conectando à rede Blokun…' : 'Sem internet no aparelho';
   });
   return bar;
 }
@@ -48,7 +47,7 @@ function receivingTx(chain, address) {
 
 export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   const { chain, wallet } = ctx;
-  let closed = false, address = '', text = '', txid = null, value = 0, excluded = null;
+  let closed = false, address = '', text = '', txid = null, value = 0, excluded = null, celebrated = null;
   const code = h('code', { class: 'payment-address' }, 'Gerando endereço…');
   const copy = h('button', { type: 'button', class: 'material-command payment-copy', 'aria-label': 'Copiar endereço', title: 'Copiar endereço', disabled: true,
     onclick: () => { if (text && !txid) void copyText(text); } }, svgIcon('copy', 19));
@@ -63,6 +62,10 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     qr.hidden = !visible;
     showQR.setAttribute('aria-expanded', String(visible));
   }
+  const cardBtn = h('button', { type: 'button', class: 'link', disabled: true, onclick: async () => {
+    if (!text) return;
+    try { downloadBlob(await buildAddressCardBlob(text), 'blokun-endereco.png'); } catch { /* sem canvas: nada a baixar */ }
+  } }, 'Baixar cartão');
   const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, 'Novo endereço');
   const status = h('small', { class: 'address-use', role: 'status' }, 'Para um recebimento · rede de teste');
   const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
@@ -86,6 +89,11 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     setQR(false);
     next.hidden = false;
     receipt.hidden = !(openRecord && value);
+    // Quem recebe vê a mesma tela de sucesso de quem envia, assim que o pagamento é validado.
+    if (openRecord && value && celebrated !== txid && (height !== undefined || chain.mempool.has(txid))) {
+      celebrated = txid;
+      openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
+    }
   };
   async function load() {
     if (address) excluded = address;
@@ -103,7 +111,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
       if (closed || wallet.locked) return;
       address = toHex(bytes);
       text = code.textContent = formatted;
-      copy.disabled = showQR.disabled = false;
+      copy.disabled = showQR.disabled = cardBtn.disabled = false;
       update();
     } catch {
       if (closed) return;
@@ -115,7 +123,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   cleanup.add(() => { closed = true; unsubscribe(); });
   void load();
   return h('section', { class: 'wallet-address-card', 'aria-label': 'Endereço da carteira' }, h('h3', {}, 'Endereço da carteira'),
-    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, next, receipt));
+    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, cardBtn, next, receipt));
 }
 
 export function internetReceive(ctx, cleanup, openRecord) {

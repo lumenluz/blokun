@@ -17,6 +17,7 @@ import { toHex, fromBase64, textDecoder, bytesEqual, randomBytes } from '../core
 import { COIN, NET, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { issuancePanel } from './issuance.js';
 import { internetReceive, internetSend } from './online-payment.js';
+import { buildBackupCardBlob } from './card.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
 import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
@@ -200,89 +201,6 @@ export function walletTab(ctx,refresh){return onboarding(ctx,refresh);}
 
 // ================================================================= COFRE (frase e backup)
 
-async function buildBackupCardBlob(phraseText, addressText) {
-  const W = 1050, H = 660;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  // Fundo espaço profundo + brilho âmbar/ciano discreto
-  g.fillStyle = '#080a0d';
-  g.fillRect(0, 0, W, H);
-  const glow = g.createRadialGradient(W * 0.22, H * 0.18, 20, W * 0.22, H * 0.18, 520);
-  glow.addColorStop(0, 'rgba(255, 181, 71, 0.16)');
-  glow.addColorStop(0.55, 'rgba(126, 240, 255, 0.05)');
-  glow.addColorStop(1, 'rgba(8, 10, 13, 0)');
-  g.fillStyle = glow;
-  g.fillRect(0, 0, W, H);
-  // Moldura do cartão
-  g.strokeStyle = 'rgba(215, 199, 168, 0.35)';
-  g.lineWidth = 3;
-  g.strokeRect(24, 24, W - 48, H - 48);
-  // Cabeçalho
-  g.fillStyle = '#eef0f6';
-  g.font = '600 32px system-ui, -apple-system, sans-serif';
-  g.fillText('L U M E N', 56, 86);
-  g.fillStyle = '#ffb547';
-  g.font = '500 15px ui-monospace, Menlo, Consolas, monospace';
-  g.fillText(`CARTÃO DE BACKUP · ${NET.id.toUpperCase()}`, 56, 114);
-  g.fillStyle = '#7ef0ff';
-  g.font = '500 14px ui-monospace, Menlo, Consolas, monospace';
-  g.fillText('PÓS-QUÂNTICO · W-OTS+ · SHA-256', W - 360, 86);
-  // Linha divisória
-  g.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-  g.lineWidth = 1.5;
-  g.beginPath(); g.moveTo(56, 136); g.lineTo(W - 56, 136); g.stroke();
-  // Coluna esquerda: 9 palavras secretas (3x3)
-  g.fillStyle = '#b5b7b6';
-  g.font = '600 15px system-ui, -apple-system, sans-serif';
-  g.fillText('FRASE SECRETA (9 PALAVRAS)', 56, 178);
-  const words = (phraseText || '').trim().split(/\s+/).filter(Boolean);
-  const cellW = 190, cellH = 88, gapX = 14, gapY = 14, startX = 56, startY = 198;
-  for (let i = 0; i < Math.min(9, words.length); i++) {
-    const col = i % 3, row = Math.floor(i / 3);
-    const x = startX + col * (cellW + gapX);
-    const y = startY + row * (cellH + gapY);
-    g.fillStyle = 'rgba(255, 181, 71, 0.06)';
-    g.fillRect(x, y, cellW, cellH);
-    g.strokeStyle = 'rgba(255, 181, 71, 0.28)';
-    g.lineWidth = 1.5;
-    g.strokeRect(x, y, cellW, cellH);
-    g.fillStyle = '#ffb547';
-    g.font = '600 14px ui-monospace, Menlo, Consolas, monospace';
-    g.fillText(String(i + 1).padStart(2, '0'), x + 14, y + 26);
-    g.fillStyle = '#eef0f6';
-    g.font = '600 22px ui-monospace, Menlo, Consolas, monospace';
-    g.fillText(words[i], x + 14, y + 60);
-  }
-  // Aviso inferior esquerdo
-  g.fillStyle = '#ff9ba5';
-  g.font = '600 14px system-ui, -apple-system, sans-serif';
-  g.fillText('GUARDE EM LOCAL SEGURO · NUNCA COMPARTILHE ESTAS PALAVRAS', 56, 548);
-  g.fillStyle = '#7d8191';
-  g.font = '400 13px system-ui, -apple-system, sans-serif';
-  g.fillText('Quem possui as 9 palavras controla o saldo. Imprima ou grave em material resistente.', 56, 574);
-  // Coluna direita: QR Code + Endereço de recebimento
-  const qrBoxX = 710, qrBoxY = 172, qrBoxSize = 280;
-  g.fillStyle = '#ffffff';
-  g.fillRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize);
-  const qrCanvas = document.createElement('canvas');
-  drawQR(qrCanvas, addressText, 256);
-  g.drawImage(qrCanvas, qrBoxX + 12, qrBoxY + 12, 256, 256);
-  g.fillStyle = '#b5b7b6';
-  g.font = '600 13px system-ui, -apple-system, sans-serif';
-  g.fillText('ENDEREÇO DA CARTEIRA', qrBoxX, 480);
-  g.fillStyle = '#ffd99a';
-  g.font = '500 14px ui-monospace, Menlo, Consolas, monospace';
-  const line1 = addressText.slice(0, 26);
-  const line2 = addressText.slice(26);
-  g.fillText(line1, qrBoxX, 504);
-  if (line2) g.fillText(line2, qrBoxX, 526);
-  g.fillStyle = '#7d8191';
-  g.font = '400 12px ui-monospace, Menlo, Consolas, monospace';
-  g.fillText('blokun.org', qrBoxX, 608);
-  return new Promise((resolve, reject) => c.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Falha ao gerar imagem')), 'image/png'));
-}
-
 export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const {chain,wallet}=ctx;if(!wallet.ready)return needWallet();
   let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true});
@@ -312,7 +230,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
       h('button',{class:'icon-btn',title:'Importar chaves',onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,'senha para importar chaves',cleanup))||closed)return;wallet.importBackup(await f.text());toast('Chaves restauradas','ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
     h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,'senha para sair da carteira',cleanup))||closed)return;if(!confirm('Sair apaga as chaves DESTE aparelho. Sem as 9 palavras, você pode perder acesso às moedas. Continuar?'))return;wallet.wipe();go('luz');}},'Remover carteira deste aparelho'));
   cleanup.add(()=>{closed=true;hide();});
-  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},'Guarde suas 9 palavras em papel. Nunca compartilhe nem use a mesma carteira offline em 2 aparelhos ao mesmo tempo (regra W-OTS+).'),phrase,doneRow,more);
+  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},'Guarde suas 9 palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).'),phrase,doneRow,more);
 }
 
 function onboarding(ctx, refresh) {
@@ -1052,7 +970,7 @@ export function chainTab(ctx, refresh, cleanup) {
   const netBox = h('div', { class: 'panel net-panel' });
   const renderNet = () => {
     const st = ctx.netStatus || { running: false, relays: [], received: 0, published: 0, connected: 0 };
-    const sw = h('button', { class: `switch ${st.running ? 'on' : ''}`, role: 'switch', 'aria-label': 'Internet do Blokun',
+    const sw = h('button', { hidden: true, class: `switch ${st.running ? 'on' : ''}`, role: 'switch', 'aria-label': 'Internet do Blokun',
       'aria-checked': String(st.running), onclick: () => ctx.setInternet(!ctx.net.running) }, h('i'));
     const relayInput = h('input', { type: 'url', placeholder: 'wss://seu-relay.com', autocomplete: 'off', spellcheck: 'false' });
     const addBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Adicionar relay', 'aria-label': 'Adicionar relay', onclick: () => {

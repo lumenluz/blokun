@@ -27,10 +27,11 @@ export function describePaymentRecord(record, chain, published = false) {
   if (record.receipt === 'internet' || record.channel === 'internet') {
     const amount = `${outgoing ? '−' : validated ? '+' : ''}${fmtLMN(record.value)} BLUN`;
     const conf = confirmationLabel(chain, record.txid);
+    if (included && !outgoing) return { status: 'included', title: 'Recebido', icon: 'check', amount, evidence: 'Validado neste aparelho', ledger, confirmation: conf };
     if (included) return { status: 'included', title: conf, icon: 'check', amount, evidence: 'Validado neste aparelho', ledger };
     if (outgoing && published && validated) return { status: 'published', title: 'Publicado', icon: 'send', amount, evidence: 'Recebido por um relay', ledger: conf, confirmation: conf };
     if (outgoing && validated) return { status: 'queued', title: 'Aguardando publicação', icon: 'clock', amount, evidence: 'Pagamento assinado', ledger: conf };
-    if (validated) return { status: 'received', title: conf, icon: 'clock', amount, evidence: 'Pagamento recebido', ledger };
+    if (validated) return { status: 'received', title: 'Recebido', icon: 'check', amount, evidence: 'Assinatura validada neste aparelho', ledger, confirmation: 'Aguardando o próximo bloco' };
     return { status: 'review', title: pending ? 'Aguardando validação' : 'Fora da cadeia atual', icon: 'clock', amount,
       evidence: outgoing ? 'Registro de envio' : 'Registro de recebimento', ledger };
   }
