@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><script src="../../src/vendor/noble-schnorr.js"></script>
+<script type="module">
+import { benchBlock } from './bench.js';
+import { installVerifyPool } from '../../src/core/verify-pool.js';
+const sem = await benchBlock();
+installVerifyPool();
+const com = await benchBlock();
+window.result = { semWorkers: sem, comWorkers: com, nucleos: navigator.hardwareConcurrency };
+document.body.textContent = JSON.stringify(window.result);
+</script>

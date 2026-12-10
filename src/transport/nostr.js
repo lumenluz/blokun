@@ -21,6 +21,8 @@ import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 export const RELAYS = ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
+// Orçamento de conferência de pagamentos alheios: entradas por segundo e rajada máxima.
+export const TX_BUDGET = { perSecond: 20, burst: 120 };
 const PARENT_BATCH_SIZE = 32;
 const PARENT_BATCH_INTERVAL = 25;
 const PARENT_REPLY_TIMEOUT = 3_000;
@@ -46,6 +48,8 @@ export class NostrSync {
   constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
     this.chain = chain;
     this.relays = [...relays];
+    this.badAuthors = new Map();
+    this.budget = { tokens: TX_BUDGET.burst, at: Date.now() };
     if (relays === RELAYS && store) {
       try {
         const savedRelays = JSON.parse(store.get('blokun.nostr.relays') ?? 'null');
@@ -131,6 +135,13 @@ export class NostrSync {
   }
 
   // ------------------------------------------------------------ conexão
+
+  _takeBudget(inputs, priority = false) {
+    const now = Date.now(), b = this.budget;
+    b.tokens = Math.min(TX_BUDGET.burst, b.tokens + ((now - b.at) / 1000) * TX_BUDGET.perSecond); b.at = now;
+    if (b.tokens >= inputs || (priority && b.tokens > -TX_BUDGET.burst)) { b.tokens -= inputs; return true; }
+    return false;
+  }
 
   start() {
     if (this.running) return;
@@ -319,7 +330,7 @@ export class NostrSync {
       if (ev.kind === KIND_BLOCK && x === this.chain.tipHex) await this._verifyTip(c, ev);
       return;
     }
-    let bytes;
+    let bytes, txInputs = 0;
     let remember = false;
     try {
       if (typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
@@ -328,6 +339,7 @@ export class NostrSync {
         const { tx, off } = decodeTx(bytes);
         if (off !== bytes.length || tx.coinbase || toHex(await txidOf(tx)) !== x || !this._isCurrent(c)) return;
         remember = !!this.retainFor && tx.outputs.some(o => this.retainFor(toHex(o.addr)));
+        txInputs = tx.inputs.length;
       }
     } catch { return; }
     if (this.known.has(x)) return;
@@ -340,7 +352,17 @@ export class NostrSync {
       if (!this.applyingBlocks) void this._applyIncomingBlocks();
       return;
     }
+    // Antispam: conferir assinatura custa caro. Autor que mandou assinatura falsa fica de fora
+    // por 30 min, e pagamentos de terceiros têm um orçamento de entradas por segundo (eles chegam
+    // de novo dentro do próximo bloco). Pagamento para esta carteira tem prioridade.
+    if ((this.badAuthors.get(ev.pubkey) || 0) > Date.now() || !this._takeBudget(txInputs, remember)) {
+      this.known.delete(x); this.stats.skipped = (this.stats.skipped || 0) + 1; return;
+    }
     const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
+    if (r?.status === 'inválida' && /assinatura/.test(r.reason || '')) {
+      this.badAuthors.set(ev.pubkey, Date.now() + 30 * 60_000);
+      if (this.badAuthors.size > 5000) this.badAuthors.clear();
+    }
     if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
     if (!this._isCurrent(c)) return;
     if (r?.status === 'aceita') this.stats.accepted++;

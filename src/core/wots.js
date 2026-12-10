@@ -16,6 +16,7 @@
 // Layout da assinatura (1.120 bytes): pubSeed(32) || sig_0 .. sig_33 (32 bytes cada)
 // Endereço (32 bytes) = SHA-256("blokun/addr" || pubSeed || pk_0..pk_33)
 
+import { chainWorkerCore } from './verify-pool.js';
 import { concatBytes, u32be } from './bytes.js';
 import { sha256, taggedHash } from './hash.js';
 
@@ -104,12 +105,25 @@ export async function wotsSign(master, index, digest) {
 }
 
 /** Recupera o endereço a partir da assinatura — se bater com o dono, a assinatura é válida. */
+let fastCore = null;
 export async function wotsAddressFromSig(sig, digest) {
   if (sig.length !== SIG_BYTES) throw new Error('Assinatura com tamanho inválido');
   const pubSeed = sig.slice(0, WOTS_N);
   const digits = baseW(digest);
   // Checking public signatures needs thousands of tiny hashes. The browser build can
   // use its bundled SHA-256 here without dispatching each step to Web Crypto.
+  const pool = globalThis.__blokunVerifyPool;
+  if (pool && !pool.broken) {
+    try {
+      const flat = await pool.publicKey(sig, Uint8Array.from(digits));
+      return addressFromPk(pubSeed, Array.from({ length: WOTS_LEN }, (_, i) => flat.subarray(i * WOTS_N, (i + 1) * WOTS_N)));
+    } catch { /* worker caiu: confere aqui mesmo */ }
+  }
+  // Sem workers: o mesmo SHA-256 especializado, aqui mesmo (síncrono, ~4× mais rápido que o genérico).
+  if (typeof globalThis.crypto !== 'undefined') {
+    const flat = (fastCore ||= chainWorkerCore()).publicKey(sig, Uint8Array.from(digits));
+    return addressFromPk(pubSeed, Array.from({ length: WOTS_LEN }, (_, i) => flat.subarray(i * WOTS_N, (i + 1) * WOTS_N)));
+  }
   const bundledHash = globalThis.nobleSchnorr?.sha256;
   const pk = await Promise.all(
     digits.map((dg, i) => {

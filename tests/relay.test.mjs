@@ -10,6 +10,7 @@ import { NET } from '../src/core/params.js';
 import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { makeEvent } from '../src/transport/nostr.js';
 import { toBase64, toHex } from '../src/core/bytes.js';
+import { encodeTx, txidOf } from '../src/core/tx.js';
 
 const lib = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
 globalThis.nobleSchnorr = new Function(`${lib}; return nobleSchnorr;`)();
@@ -60,4 +61,17 @@ for (const f of [{ kinds: [4747], '#t': [NET.id] }, { kinds: [4747], '#h': ['1']
   assert.equal(c.out.filter((m) => m[0] === 'EVENT').length, 1, JSON.stringify(f));
   assert.equal(c.out.at(-1)[0], 'EOSE');
 }
-console.log('✓ relay: guarda bloco válido, recusa adulterado/sem PoW/outro tipo, responde por #t, #h e #x e repassa ao vivo');
+// pagamento: formato e id conferidos; limite por IP
+const tx = { coinbase: null, inputs: [{ prevTxid: crypto.getRandomValues(new Uint8Array(32)), prevIndex: 0, sig: crypto.getRandomValues(new Uint8Array(1120)) }], outputs: [{ value: 5, addr: new Uint8Array(32) }] };
+const txid = toHex(await txidOf(tx));
+const goodTx = await makeEvent(sk, 4748, [['t', NET.id], ['x', txid]], toBase64(encodeTx(tx)));
+await relay.webSocketMessage(a, JSON.stringify(['EVENT', goodTx]));
+assert.deepEqual(a.out.at(-1).slice(0, 3), ['OK', goodTx.id, true], JSON.stringify(a.out.at(-1)));
+const wrongId = await makeEvent(sk, 4748, [['t', NET.id], ['x', '1'.repeat(64)]], toBase64(encodeTx(tx)));
+await relay.webSocketMessage(a, JSON.stringify(['EVENT', wrongId]));
+assert.equal(a.out.at(-1)[2], false);
+const spam = ws(); spam.serializeAttachment({ subs: {}, ip: '9.9.9.9' });
+let limited = 0;
+for (let i = 0; i < 70; i++) { await relay.webSocketMessage(spam, JSON.stringify(['EVENT', { ...wrongId, kind: 4748 }])); if (String(spam.out.at(-1)[3]).startsWith('rate-limited')) limited++; }
+assert.ok(limited >= 9, `limite por IP: ${limited}`);
+console.log('✓ relay: guarda bloco válido, recusa adulterado/sem PoW/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');

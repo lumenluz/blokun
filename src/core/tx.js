@@ -86,6 +86,12 @@ export function outKey(txidHex, index) { return `${txidHex}:${index}`; }
  * prevAddrs[i] = endereço (32 bytes) dono da saída que a entrada i gasta.
  */
 export async function verifyTxSigs(tx, txid, prevAddrs) {
+  if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) {
+    // Vários núcleos: todas as entradas ao mesmo tempo.
+    const addrs = await Promise.all(tx.inputs.map(async (inp, i) => wotsAddressFromSig(inp.sig, await sighash(txid, i))));
+    const bad = addrs.findIndex((a, i) => !bytesEqual(a, prevAddrs[i]));
+    return bad >= 0 ? `assinatura inválida na entrada ${bad + 1}` : null;
+  }
   let lastYield = performance.now();
   for (let i = 0; i < tx.inputs.length; i++) {
     const addr = await wotsAddressFromSig(tx.inputs[i].sig, await sighash(txid, i));

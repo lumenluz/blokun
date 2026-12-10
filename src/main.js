@@ -16,6 +16,10 @@ import { clearDiagnostic } from './transport/diagnostics.js';
 import { publicIssuance } from './ui/issuance.js';
 import { guideTab, guideView } from './ui/guide.js';
 import { transparencyView } from './ui/transparency.js';
+import { installVerifyPool } from './core/verify-pool.js';
+
+// Conferência de assinaturas em vários núcleos (blocos cheios no celular).
+installVerifyPool();
 
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);

@@ -2104,6 +2104,8 @@ const KINDS = new Set([4747, 4748]);
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
 const MAX_TX_KEEP = 5000;
 const MIN_POW_BITS = 16;
+const SIG = 1120, IN = 32 + 1 + SIG, OUT = 8 + 32;
+const RATE = { 4747: 60, 4748: 60 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -2136,6 +2138,19 @@ async function check(ev) {
     if (zeroBits(hh) < MIN_POW_BITS) return 'invalid: prova de trabalho';
     const h = tag(ev, 'h');
     if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
+  } else {
+    // pagamento: formato exato e id (txid = SHA-256 da transação sem as assinaturas)
+    if (bytes.length < 3 || bytes[0] !== 1 || bytes[1] === 0) return 'invalid: pagamento';
+    const nIn = bytes[1], outAt = 2 + nIn * IN;
+    if (outAt >= bytes.length) return 'invalid: pagamento';
+    const nOut = bytes[outAt];
+    if (!nOut || bytes.length !== outAt + 1 + nOut * OUT) return 'invalid: tamanho do pagamento';
+    const parts = [bytes.subarray(0, 2)];
+    for (let i = 0; i < nIn; i++) parts.push(bytes.subarray(2 + i * IN, 2 + i * IN + 33));
+    parts.push(bytes.subarray(outAt));
+    const unsigned = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+    let o = 0; for (const p of parts) { unsigned.set(p, o); o += p.length; }
+    if (hex(await sha256(unsigned)) !== x) return 'invalid: id do pagamento';
   }
   return null;
 }
@@ -2154,6 +2169,7 @@ export class Relay {
   async fetch(request) {
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment({ subs: {}, ip: request.headers.get('CF-Connecting-IP') || '?' });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -2169,7 +2185,19 @@ export class Relay {
     if (type === 'CLOSE') return this.onClose(ws, msg[1]);
   }
 
+  limited(ws, kind) {
+    const ip = (ws.deserializeAttachment() || {}).ip || '?';
+    this.rate ??= new Map();
+    const now = Date.now(), r = this.rate.get(ip) || { t: now, n: {} };
+    if (now - r.t > 60_000) { r.t = now; r.n = {}; }
+    r.n[kind] = (r.n[kind] || 0) + 1;
+    this.rate.set(ip, r);
+    if (this.rate.size > 10_000) this.rate.clear();
+    return r.n[kind] > (RATE[kind] || 30);
+  }
+
   async onEvent(ws, ev) {
+    if (KINDS.has(ev?.kind) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
     const err = await check(ev);
     if (err) return this.send(ws, ['OK', ev?.id ?? '', false, err]);
     const exists = this.sql.exec('SELECT 1 FROM events WHERE id = ?', ev.id).toArray().length;
@@ -2186,7 +2214,8 @@ export class Relay {
     this.send(ws, ['OK', ev.id, true, exists ? 'duplicate: já guardado' : '']);
   }
 
-  subs(ws) { return ws.deserializeAttachment() || {}; }
+  subs(ws) { return (ws.deserializeAttachment() || {}).subs || {}; }
+  saveSubs(ws, subs) { const a = ws.deserializeAttachment() || {}; a.subs = subs; ws.serializeAttachment(a); }
 
   matches(f, ev) {
     if (f.kinds && !f.kinds.includes(ev.kind)) return false;
@@ -2213,7 +2242,7 @@ export class Relay {
     const subs = this.subs(ws);
     if (Object.keys(subs).length >= 20 && !subs[id]) return this.send(ws, ['CLOSED', id, 'error: assinaturas demais']);
     subs[id] = filters;
-    ws.serializeAttachment(subs);
+    this.saveSubs(ws, subs);
     const seen = new Set();
     for (const f of filters) {
       const where = [], args = [];
@@ -2245,7 +2274,7 @@ export class Relay {
   onClose(ws, id) {
     const subs = this.subs(ws);
     delete subs[id];
-    ws.serializeAttachment(subs);
+    this.saveSubs(ws, subs);
   }
 
   async webSocketClose(ws, code) { try { ws.close(code, 'tchau'); } catch { /* já fechada */ } }

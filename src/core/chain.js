@@ -270,7 +270,7 @@ export class Chain {
   }
 
   async _checkSigs(txs) {
-    const local = new Map();
+    const local = new Map(), jobs = [];
     for (const t of txs) {
       if (!t.tx.coinbase) {
         const addrs = [];
@@ -280,10 +280,18 @@ export class Chain {
           if (!outs || !outs[inp.prevIndex]) return `entrada desconhecida (${ph.slice(0, 12)}…)`;
           addrs.push(outs[inp.prevIndex].addr);
         }
-        const err = await verifyTxSigs(t.tx, t.txid, addrs);
-        if (err) return err;
+        jobs.push([t, addrs]);
       }
       local.set(t.txidHex, t.tx.outputs);
+    }
+    // Com vários núcleos, todas as transações do bloco são conferidas ao mesmo tempo.
+    if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) {
+      const errs = await Promise.all(jobs.map(([t, addrs]) => verifyTxSigs(t.tx, t.txid, addrs)));
+      return errs.find(Boolean) || null;
+    }
+    for (const [t, addrs] of jobs) {
+      const err = await verifyTxSigs(t.tx, t.txid, addrs);
+      if (err) return err;
     }
     return null;
   }
