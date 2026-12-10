@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs 5173",
     "build": "node scripts/build-standalone.mjs",
-    "test": "node tests/chain.test.mjs && node tests/limits.test.mjs && node --no-warnings tests/relay.test.mjs && node tests/verify-pool.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/net-preference.test.mjs && node tests/payment-record.test.mjs && node tests/session-lock.mjs",
+    "test": "node tests/addr-type.test.mjs && node tests/chain.test.mjs && node tests/limits.test.mjs && node --no-warnings tests/relay.test.mjs && node tests/verify-pool.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/net-preference.test.mjs && node tests/payment-record.test.mjs && node tests/session-lock.mjs",
     "sim": "npm run build && node --no-warnings sim/simular.mjs"
   },
   "engines": {

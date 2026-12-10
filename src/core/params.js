@@ -6,7 +6,7 @@ export const COIN = 100_000_000; // 1 BLUN = 100.000.000 kostab
 export const NETWORKS = {
   // Rede de testes: blocos de 1 minuto. As moedas daqui não valem nada e somem no lançamento oficial.
   teste: {
-    id: 'blokun-teste-2',
+    id: 'blokun-teste-3',
     hrp: 'tblk1',                // prefixo dos endereços da rede de testes (rede oficial: blk1)
     blockTime: 60,               // segundos (rede principal: 600)
     lwmaN: 60,                   // janela do ajuste de dificuldade

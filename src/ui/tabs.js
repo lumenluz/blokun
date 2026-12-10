@@ -246,6 +246,14 @@ function onboarding(ctx, refresh) {
   });
 }
 
+function oldNetworkWallet() {
+  try {
+    const mine = 'blokun.keys.' + NET.id;
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('blokun.keys.') && k !== mine) return true; }
+  } catch {}
+  return false;
+}
+
 export function welcomeScreen(start, restoreWallet = null) {
   const root = h('div', { class: 'screen genesis' });
   const input = h('input', { class: 'mono', placeholder: 'suas 9 palavras', autocomplete: 'off', spellcheck: 'false' });
@@ -263,6 +271,8 @@ export function welcomeScreen(start, restoreWallet = null) {
     h('h1', { class: 'wordmark' }, 'Blokun'),
     h('p', { class: 'tagline' }, 'protocolo monetário pós-quântico'),
     ignite);
+  if (oldNetworkWallet()) root.append(h('p', { class: 'net-reset-note' },
+    'A rede foi reiniciada. Ao acender, você recebe uma carteira nova com 9 palavras novas — guarde o cartão de backup outra vez.'));
   if (restoreWallet) {
     const confirm = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restaurar carteira', onclick: () => action(confirm, () => restoreWallet(input.value)) }, svgIcon('check', 18));
     const restore = h('div', { class: 'restore hidden' }, input, confirm);

@@ -3,7 +3,8 @@
 // TX (big-endian):
 //   versão u8 (=1) | nEntradas u8 | entradas | nSaídas u8 | saídas
 //   entrada  = txid anterior(32) | índice u8 | assinatura W-OTS+(1.120)
-//   saída    = valor u64 (kostab) | endereço(32)
+//   saída    = valor u64 (kostab) | tipo u8 | endereço(32)
+//   tipo 1 = W-OTS+ simples. Tipos novos (2FA multisig, outra assinatura) entram sem quebrar o formato.
 //   coinbase = nEntradas 0, seguido de altura u32 | tamanho u8 | texto livre (≤ 64 bytes)
 //
 // txid = SHA-256 da transação SEM as assinaturas: assinar não muda o id (sem maleabilidade).
@@ -14,12 +15,14 @@ import { sha256, taggedHash } from './hash.js';
 import { ADDR_BYTES, SIG_BYTES, wotsAddressFromSig } from './wots.js';
 
 export const TX_VERSION = 1;
+export const ADDR_TYPE_WOTS = 1;
+export const KNOWN_ADDR_TYPES = new Set([ADDR_TYPE_WOTS]);
 const IN_BYTES = 32 + 1 + SIG_BYTES;
-const OUT_BYTES = 8 + ADDR_BYTES;
+const OUT_BYTES = 8 + 1 + ADDR_BYTES;
 
 function encodeOutputsV1(outputs) {
   if (!outputs.length || outputs.length > 255) throw new Error('Transação precisa de 1 a 255 saídas');
-  return concatBytes(Uint8Array.of(outputs.length), ...outputs.map((o) => concatBytes(u64be(o.value), o.addr)));
+  return concatBytes(Uint8Array.of(outputs.length), ...outputs.map((o) => concatBytes(u64be(o.value), Uint8Array.of(o.type ?? ADDR_TYPE_WOTS), o.addr)));
 }
 
 /** Codifica. withSigs=false gera a forma usada no txid. */
@@ -65,7 +68,9 @@ export function decodeTx(u8, off = 0) {
   if (!nOut) throw new Error('Transação sem saídas');
   for (let i = 0; i < nOut; i++) {
     need(OUT_BYTES);
-    tx.outputs.push({ value: readU64be(u8, off), addr: u8.slice(off + 8, off + OUT_BYTES) });
+    const type = u8[off + 8];
+    if (!KNOWN_ADDR_TYPES.has(type)) throw new Error('Tipo de endereço desconhecido');
+    tx.outputs.push({ value: readU64be(u8, off), type, addr: u8.slice(off + 9, off + OUT_BYTES) });
     off += OUT_BYTES;
   }
   return { tx, off, bytes: u8.slice(start, off) };

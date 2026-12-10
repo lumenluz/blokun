@@ -2104,7 +2104,7 @@ const KINDS = new Set([4747, 4748]);
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
 const MAX_TX_KEEP = 5000;
 const MIN_POW_BITS = 16;
-const SIG = 1120, IN = 32 + 1 + SIG, OUT = 8 + 32;
+const SIG = 1120, IN = 32 + 1 + SIG, OUT = 8 + 1 + 32;
 const RATE = { 4747: 60, 4748: 60 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
