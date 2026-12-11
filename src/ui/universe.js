@@ -15,6 +15,13 @@ const number=v=>Number(v).toLocaleString('pt-BR');
 function surface(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 const layers=new Map();function artLayer(i){if(layers.has(i))return layers.get(i);const r=rng((Math.imul(i|0,2654435761)^0x85ebca6b)>>>0);const v={angle:r()*TAU,offsetX:(r()-.5)*.28,offsetY:(r()-.5)*.2,stars:Array.from({length:310},()=>({x:r(),y:r(),z:r(),r:.22+r()*.95,a:.09+r()*.55})),sat:Array.from({length:3},()=>({x:r(),y:r(),a:r()*TAU,s:.12+r()*.22}))};layers.set(i,v);while(layers.size>6)layers.delete(layers.keys().next().value);return v}
+/** Quantos núcleos minerar: no computador, todos menos um (até 8); no celular, até 3 para não esquentar. */
+function miningThreads() {
+  const cores = navigator.hardwareConcurrency || 2;
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return Math.max(1, Math.min(mobile ? 3 : 8, cores - 1));
+}
+
 export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const {chain,wallet}=ctx;
   // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
@@ -99,7 +106,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
       }
       if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
-      await miner.start();
+      await miner.start({ threads: miningThreads() });
     }catch(e){miningError=e.message;miner.stop();}
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
