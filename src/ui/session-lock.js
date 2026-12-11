@@ -1,6 +1,6 @@
 // Testnet policy. Production must isolate the key vault from long-running public transport.
 // No incoming packet, acoustic signal, mining event or remote peer may renew this deadline.
-export const IDLE_LIMIT=5*60_000;
+export const IDLE_LIMIT=Number(globalThis.BLOKUN_TEST_IDLE)||5*60_000;
 export const HIDDEN_LIMIT=60_000;
 export const TRANSFER_LIMIT=15*60_000;
 const isTransfer = route => ['enviar', 'receber', 'radio'].includes(route);

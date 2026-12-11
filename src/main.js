@@ -168,7 +168,9 @@ async function lockNow() {
   deadline = 0;
   const mining = getMiner(ctx).running;
   clearSessionView();
-  ctx.net.stop();
+  // Minerando: tranca as chaves, mas mantém a rede ligada. Sem ela o aparelho minera em cima de
+  // um bloco velho e o bloco que achar não chega a ninguém. A carteira trancada não guarda segredo aberto.
+  if (!mining) ctx.net.stop();
   if (mining) await ctx.wallet.lock();
   else ctx.wallet.closeSession();
   locking = false;
