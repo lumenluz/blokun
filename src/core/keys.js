@@ -103,7 +103,7 @@ export class KeyWallet {
     if (!this.protected || !this.master) return;
     try {
       this.state.minerPool = this.state.minerPool || [];
-      while (this.master && this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
+      while (this.master && this.state.minerPool.length < 100) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
       this.save();
     } finally { this.closeSession(); }
   }

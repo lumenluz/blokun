@@ -398,6 +398,16 @@ async function boot() {
   render();
   ctx.resumeInternet();
 
+  // Minerando: pede ao aparelho para não apagar a tela (senão o celular/notebook dorme e a mineração para).
+  let wakeLock = null;
+  setInterval(async () => {
+    const running = getMiner(ctx).running && !document.hidden;
+    try {
+      if (running && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+      else if (!getMiner(ctx).running && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch { /* sem suporte ou bateria fraca: segue sem */ }
+  }, 3000);
+
   // Confirmação automática: com um pagamento seu (enviado ou recebido) esperando bloco, o app
   // minera sozinho com 1 núcleo até ele entrar na cadeia. Ninguém precisa ficar minerando 24 h.
   let autoMining = false, autoPaused = false;
