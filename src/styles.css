@@ -1341,3 +1341,5 @@ body.single-return .top .net{font-size:10px}
 .device-facts{list-style:none;padding:0;margin:18px auto 0;max-width:360px;display:grid;gap:8px;font-size:13px;line-height:1.45;text-align:left}
 .device-facts li.ok{color:#9fd8a8}.device-facts li.bad{color:#f09486}
 .genesis .device-link{font-size:12px;color:#8d8576;margin-top:6px}
+.tp-more{display:block;width:100%;margin-top:10px;padding:13px 14px;border:1px solid #e6b25f33;border-radius:14px;background:#e6b25f0d;color:#e6b25f;font:500 13px var(--sans);letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s}
+.tp-more:hover{background:#e6b25f1a;border-color:#e6b25f66}

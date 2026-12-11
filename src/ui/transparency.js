@@ -91,10 +91,13 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     };
     q.onkeydown = (e) => { if (e.key === 'Enter') void go(); };
     const statsHost = h('div', {}), list = h('div', { class: 'tp-list' }), queue = h('p', { class: 'tp-queue' });
+    let shown = 20;
+    const more = h('button', { type: 'button', class: 'tp-more', onclick: () => { shown += 50; paint(); } });
     const paint = () => {
       statsHost.replaceChildren(stats(chain));
       const rows = [];
-      for (let i = chain.height; i >= Math.max(0, chain.height - 19); i--) {
+      const last = Math.max(0, chain.height - shown + 1);
+      for (let i = chain.height; i >= last; i--) {
         const e = chain.entryAt(i); if (!e) continue;
         const txs = e.txs.length - 1;
         rows.push(h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'block', hex: e.hex }) },
@@ -103,6 +106,8 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
           h('code', {}, short(e.hex, 5)), h('small', {}, ago(e.header.time))));
       }
       list.replaceChildren(...rows);
+      more.hidden = last === 0;
+      more.textContent = `Ver blocos anteriores · faltam ${n(last)} até a gênese`;
       const m = chain.mempool.size;
       queue.textContent = m ? `${n(m)} ${m === 1 ? 'pagamento esperando' : 'pagamentos esperando'} o próximo bloco` : 'Nenhum pagamento esperando bloco';
     };
@@ -111,7 +116,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     paint();
     return h('div', { class: 'tp-home' },
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
-      statsHost, h('div', { class: 'tp-section' }, h('h2', {}, 'Últimos blocos'), queue), list);
+      statsHost, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue), list, more);
   }
 
   const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
