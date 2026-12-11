@@ -1343,3 +1343,6 @@ body.single-return .top .net{font-size:10px}
 .genesis .device-link{font-size:12px;color:#8d8576;margin-top:6px}
 .tp-more{display:block;width:100%;margin-top:10px;padding:13px 14px;border:1px solid #e6b25f33;border-radius:14px;background:#e6b25f0d;color:#e6b25f;font:500 13px var(--sans);letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s}
 .tp-more:hover{background:#e6b25f1a;border-color:#e6b25f66}
+.wallet-miner-note{margin:8px 0 12px;font:400 12.5px/1.5 var(--sans);color:#a9aaa6}
+.wallet-miner-btn{width:100%;padding:12px 14px;border:1px solid #e6b25f40;border-radius:14px;background:#e6b25f12;color:#e6b25f;font:500 13px var(--sans);cursor:pointer}
+.wallet-miner-btn:disabled{opacity:.6;cursor:wait}

@@ -1,5 +1,6 @@
 import {blockTexture as texture} from './block-material.js';
-import { h, svgIcon } from './dom.js';
+import { h, svgIcon, toast, downloadBlob } from './dom.js';
+import { addressToText } from '../core/address.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { BlockNetwork } from './block-network.js';
@@ -92,7 +93,26 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?'Nenhuma transferência ainda':'Nenhum bloco minerado ainda'));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity),pcMinerOn()?pcMinerPanel():'');paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+  }
+  // Minerador nativo do computador: a carteira gera endereços novos (um por bloco) e o programa só recebe a lista.
+  // As palavras nunca saem do app; os endereços ficam registrados aqui, então o saldo minerado aparece nesta carteira.
+  // Enquanto o programa não é publicado, o painel só aparece em quem abriu blokun.org/?minerador uma vez.
+  function pcMinerOn(){try{if(/[?&]minerador\b/.test(location.search))localStorage.setItem('blokun.pcMiner','1');return localStorage.getItem('blokun.pcMiner')==='1';}catch{return false;}}
+  function pcMinerPanel(){
+    const btn=h('button',{type:'button',class:'wallet-miner-btn',onclick:async()=>{
+      if(wallet.locked){toast('Destrave a carteira primeiro','err');return;}
+      btn.disabled=true;btn.textContent='Gerando endereços…';
+      try{
+        const lines=['# Blokun · endereços de mineração para o minerador do computador','# Gerados em '+new Date().toLocaleString('pt-BR')+' · um endereço por bloco achado','# Não contém as palavras da carteira. Salve como enderecos.txt na pasta do minerador.'];
+        for(let i=0;i<100;i++)lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
+        downloadBlob(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/plain'}),'enderecos.txt');
+        toast('100 endereços prontos · salve na pasta do minerador','ok');
+      }catch(e){toast(e.message,'err');}
+      finally{btn.disabled=false;btn.textContent='Baixar endereços (enderecos.txt)';}
+    }},'Baixar endereços (enderecos.txt)');
+    return h('details',{class:'wallet-history wallet-miner'},h('summary',{},'Minerador do computador'),
+      h('p',{class:'wallet-miner-note'},'Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.'),btn);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
