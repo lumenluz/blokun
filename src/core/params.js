@@ -36,7 +36,9 @@ export const NETWORKS = {
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 100,
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
-    genesisText: 'Blokun · rede oficial · 11/12/2026',
+    // Bloco 979.621 do Bitcoin (hash 00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3),
+    // minerado às 22:1x de 10/12/2026 (Brasília): prova de que ninguém minerou o Blokun antes disso.
+    genesisText: 'Blokun 11/12/2026 BTC#979621 1c47fda8af7f5c265f0f69e371d86d81',
   },
 };
 
