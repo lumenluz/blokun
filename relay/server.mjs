@@ -5,7 +5,7 @@
 // Uso: node server.mjs   (variáveis opcionais: PORT=7777, DB=/var/lib/blokun-relay/relay.db,
 //                         UPSTREAM=wss://relay.blokun.org,wss://relay.primal.net, NET_TAG=blokun-blokun-1)
 import http from 'node:http';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -17,7 +17,8 @@ const UPSTREAM = (process.env.UPSTREAM || 'wss://relay.blokun.org,wss://relay.pr
 const PUBLIC_URL = process.env.PUBLIC_URL || 'wss://relay2.blokun.org';
 
 // biblioteca Schnorr (a mesma que o app usa) como global, como no Worker
-const lib = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
+const libUrl = [new URL('./noble-schnorr.js', import.meta.url), new URL('../src/vendor/noble-schnorr.js', import.meta.url)].find((u) => existsSync(u));
+const lib = readFileSync(libUrl, 'utf8');
 globalThis.nobleSchnorr = new Function(`${lib}; return nobleSchnorr;`)();
 const { Relay, INFO } = await import('./relay.js');
 
