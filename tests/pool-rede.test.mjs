@@ -140,15 +140,27 @@ await t('Minerador não pode receber num endereço da lista da taxa', async () =
   assert.equal(r.status, 'inválida'); assert.match(r.motivo, /lista da taxa/);
 });
 
-await t('Parte montada sobre bloco velho da rede (3 atrás) é recusada', async () => {
+await t('Parte com horário em que o bloco dela já estava 3 atrás é recusada', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 2);
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('lento') }, tempo: dev.now + 1 });
+  // minerador que não atualizou o bloco da rede: o horário da parte é depois de mais 3 blocos
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('lento') }, tempo: dev.now + 400 });
   await minerarSolo(dev, 3);
   const hb = c.cabecalho.slice();
   for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
   const r = await dev.cadeia.adicionar(c.finalizar(hb.slice(73, 81)).parte);
   assert.match(r.motivo, /velho/);
+});
+
+await t('Histórico: parte feita quando o bloco dela era a ponta continua valendo depois que a rede andou', async () => {
+  const dev = await ambiente();
+  await minerarSolo(dev, 2);
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('antiga') }, tempo: dev.now + 1 });
+  await minerarSolo(dev, 6);
+  const hb = c.cabecalho.slice();
+  for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
+  const r = await dev.cadeia.adicionar(c.finalizar(hb.slice(73, 81)).parte);
+  assert.equal(r.status, 'aceita', r.motivo);
 });
 
 await t('Parte sobre bloco 1 ou 2 atrás ainda vale (internet lenta)', async () => {

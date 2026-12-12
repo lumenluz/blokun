@@ -2101,10 +2101,12 @@ var nobleSchnorr = (() => {
 // (o arquivo final é gerado por relay/build.mjs: biblioteca noble-schnorr + este código)
 
 const KINDS = new Set([4747, 4748]);
-const MAX_CONTENT = { 4747: 360_000, 4748: 90_000 };
+const KIND_POOL = 4749;                // partes da pool: só no relay próprio (POOL=1), nunca no da Cloudflare
+const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000 };
+const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
 const SIG = 1120, OUT = 8 + 1 + 32;
-const RATE = { 4747: 60, 4748: 60 };   // eventos por minuto por IP
+const RATE = { 4747: 60, 4748: 60, 4749: 40 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -2112,9 +2114,9 @@ const tag = (ev, k) => ev.tags.find((t) => Array.isArray(t) && t[0] === k)?.[1];
 
 async function sha256(u8) { return new Uint8Array(await crypto.subtle.digest('SHA-256', u8)); }
 
-async function check(ev) {
+async function check(ev, pool = false) {
   if (!ev || typeof ev !== 'object') return 'invalid: evento';
-  if (!KINDS.has(ev.kind)) return 'blocked: só blocos e pagamentos Blokun';
+  if (!KINDS.has(ev.kind) && !(pool && ev.kind === KIND_POOL)) return 'blocked: só blocos e pagamentos Blokun';
   if (!/^[a-f0-9]{64}$/.test(ev.id) || !/^[a-f0-9]{64}$/.test(ev.pubkey) || !/^[a-f0-9]{128}$/.test(ev.sig)) return 'invalid: campos';
   if (!Number.isSafeInteger(ev.created_at) || !Array.isArray(ev.tags) || typeof ev.content !== 'string') return 'invalid: campos';
   if (ev.created_at > Date.now() / 1000 + 600) return 'invalid: data no futuro';
@@ -2129,7 +2131,13 @@ async function check(ev) {
   catch { return 'invalid: assinatura'; }
   let bytes;
   try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
-  if (ev.kind === 4747) {
+  if (ev.kind === KIND_POOL) {
+    // parte da pool: versão 1 + cabeçalho; x = SHA-256 do cabeçalho. A validade completa quem confere é cada minerador.
+    if (bytes.length < 82 || bytes[0] !== 1) return 'invalid: parte';
+    if (hex(await sha256(bytes.subarray(1, 82))) !== x) return 'invalid: hash da parte';
+    const h = tag(ev, 'h');
+    if (h === undefined || !/^\d{1,9}$/.test(h)) return 'invalid: altura';
+  } else if (ev.kind === 4747) {
     if (bytes.length < 81) return 'invalid: bloco curto';
     const hh = await sha256(bytes.subarray(0, 81));
     if (hex(hh) !== x) return 'invalid: hash do bloco';
@@ -2163,6 +2171,7 @@ async function check(ev) {
 export class Relay {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.pool = env?.POOL === '1' || env?.POOL === true;
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (
       id TEXT PRIMARY KEY, kind INTEGER, created_at INTEGER, t TEXT, x TEXT, h INTEGER, json TEXT)`);
@@ -2211,8 +2220,8 @@ export class Relay {
   }
 
   async onEvent(ws, ev) {
-    if (KINDS.has(ev?.kind) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
-    const err = await check(ev);
+    if ((KINDS.has(ev?.kind) || ev?.kind === KIND_POOL) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
+    const err = await check(ev, this.pool);
     if (err) return this.send(ws, ['OK', ev?.id ?? '', false, err]);
     // Já guardado? Pelo id do evento ou, para blocos e pagamentos, pelo hash (x): a mesma coisa
     // republicada por outro aparelho não ocupa outra linha nem é repassada de novo.
@@ -2227,6 +2236,10 @@ export class Relay {
         this.sql.exec(`DELETE FROM events WHERE kind = 4748 AND id NOT IN
           (SELECT id FROM events WHERE kind = 4748 ORDER BY created_at DESC LIMIT ${MAX_TX_KEEP})`);
       }
+      if (ev.kind === KIND_POOL && Math.random() < 0.01) {
+        this.sql.exec(`DELETE FROM events WHERE kind = ${KIND_POOL} AND id NOT IN
+          (SELECT id FROM events WHERE kind = ${KIND_POOL} ORDER BY created_at DESC LIMIT ${MAX_POOL_KEEP})`);
+      }
       this.broadcast(ws, ev);
     }
     this.send(ws, ['OK', ev.id, true, exists ? 'duplicate: já guardado' : '']);
@@ -2234,7 +2247,7 @@ export class Relay {
 
   /** Guarda um evento vindo de outro relay (espelho do servidor próprio): mesmas conferências, sem limite por IP. */
   async ingest(ev) {
-    if (await check(ev)) return false;
+    if (await check(ev, this.pool)) return false;
     const x = tag(ev, 'x');
     if (this.sql.exec('SELECT 1 FROM events WHERE id = ? LIMIT 1', ev.id).toArray().length) return false;
     if (x !== undefined && this.sql.exec('SELECT 1 FROM events WHERE kind = ? AND x = ? LIMIT 1', ev.kind, x).toArray().length) return false;

@@ -79,6 +79,12 @@ export class IndicePagos {
 export function criarContexto({ chain, listaTaxa, net = chain.net }) {
   const indice = new IndicePagos(chain);
   const chavesTaxa = new Set(listaTaxa.map((e) => chaveEnd(e.tipo, e.addr)));
+  /** Altura da cadeia principal no horário t: o bloco mais alto com horário ≤ t (os horários dos blocos não são exatos). */
+  const alturaNoHorario = (t) => {
+    let h = chain.height;
+    while (h > 0 && chain.entries.get(chain.best[h]).header.time > t) h--;
+    return h;
+  };
   const blocoAnterior = (header) => {
     const e = chain.entries.get(toHex(header.prev));
     return e && e.status === 'valid' ? e : null;
@@ -94,7 +100,8 @@ export function criarContexto({ chain, listaTaxa, net = chain.net }) {
       const e = blocoAnterior(header);
       if (!e) return 'bloco anterior da rede desconhecido';
       if (chain.best[e.height] !== e.hex) return 'bloco anterior fora da cadeia principal';
-      if (chain.height - e.height > MAX_ATRASO_REDE) return 'bloco da rede velho demais';
+      // "recente" no horário da própria parte (não no de agora): quem baixa o histórico decide igual a quem viu ao vivo
+      if (alturaNoHorario(header.time) - e.height > MAX_ATRASO_REDE) return 'bloco da rede velho demais';
       if (header.version !== BLOCK_VERSION) return 'versão de bloco desconhecida';
       if (header.bits !== chain.nextBits(e)) return 'dificuldade da rede diferente da exigida';
       if (header.time <= chain.medianTimePast(e)) return 'horário anterior à mediana da rede';

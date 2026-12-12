@@ -33,7 +33,7 @@ const sql = {
   },
 };
 const sockets = new Set();
-const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, {});
+const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, { POOL: process.env.POOL ?? '1' }); // relay próprio: aceita as partes da pool
 
 const server = http.createServer((req, res) => {
   if ((req.headers.accept || '').includes('application/nostr+json')) {

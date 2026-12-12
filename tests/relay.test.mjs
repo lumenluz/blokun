@@ -82,3 +82,24 @@ let limited = 0;
 for (let i = 0; i < 70; i++) { await relay.webSocketMessage(spam, JSON.stringify(['EVENT', { ...wrongId, kind: 4748 }])); if (String(spam.out.at(-1)[3]).startsWith('rate-limited')) limited++; }
 assert.ok(limited >= 9, `limite por IP: ${limited}`);
 console.log('✓ relay: guarda bloco válido (uma cópia por bloco), recusa adulterado/id falso/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');
+
+// partes da pool (kind 4749): recusadas no relay da Cloudflare, aceitas só no relay próprio (POOL=1)
+{
+  const parteBytes = new Uint8Array(200); parteBytes[0] = 1; parteBytes.set(crypto.getRandomValues(new Uint8Array(81)), 1);
+  const xParte = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', parteBytes.subarray(1, 82))));
+  const evParte = await makeEvent(sk, 4749, [['t', NET.id], ['x', xParte], ['h', '7']], toBase64(parteBytes));
+  const c1 = ws(); c1.serializeAttachment({ subs: {}, ip: '1.1.1.1' });
+  await relay.webSocketMessage(c1, JSON.stringify(['EVENT', evParte]));
+  assert.equal(c1.out.at(-1)[2], false, 'relay comum recusa parte da pool');
+  const relayPool = new Relay(ctx, { POOL: '1' });
+  const c2 = ws(); c2.serializeAttachment({ subs: {}, ip: '2.2.2.2' });
+  const sub = ws(); sub.serializeAttachment({ subs: {}, ip: '3.3.3.3' });
+  await relayPool.webSocketMessage(sub, JSON.stringify(['REQ', 'pool', { kinds: [4749], '#t': [NET.id] }]));
+  await relayPool.webSocketMessage(c2, JSON.stringify(['EVENT', evParte]));
+  assert.deepEqual(c2.out.at(-1).slice(0, 3), ['OK', evParte.id, true]);
+  assert.ok(sub.out.some((m) => m[0] === 'EVENT' && m[2].id === evParte.id), 'parte repassada ao vivo');
+  const falsa = await makeEvent(sk, 4749, [['t', NET.id], ['x', '2'.repeat(64)], ['h', '7']], toBase64(parteBytes));
+  await relayPool.webSocketMessage(c2, JSON.stringify(['EVENT', falsa]));
+  assert.equal(c2.out.at(-1)[2], false, 'hash da parte conferido');
+  console.log('✓ relay: partes da pool só no relay próprio, com hash conferido e repasse ao vivo');
+}
