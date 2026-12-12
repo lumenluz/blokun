@@ -79,6 +79,9 @@ try {
     assert.equal(BigInt(outs[0].value), (BigInt(outs.reduce((s, o) => s + o.value, 0)) * 2n) / 100n);
     for (const o of outs.slice(1)) { const k = chaveEnd(o.type, o.addr); assert.ok(!pagos.has(k), 'endereço repetido'); pagos.add(k); }
   }
+  for (let i = 0; i < 50 && A.relay.confirmadas < partes; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(A.relay.confirmadas, partes, 'todas as partes confirmadas pelo relay');
+  assert.equal(A.relay.pendentes.size, 0);
   const r = A.resumo();
   assert.ok(r.fracao > 0.99, 'A é o único minerador');
   console.log(`✓ pool ponta a ponta: ${partes} partes, ${blocos} blocos; B acompanhou pelo relay e concorda; nenhum endereço repetido`);

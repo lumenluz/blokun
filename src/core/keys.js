@@ -131,8 +131,13 @@ export class KeyWallet {
     this.save();
   }
 
-  /** Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda. */
-  async rescan(chain, limit = 2000, gap = 30) {
+  /**
+   * Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda.
+   * A carteira gera listas de 100 endereços de uma vez (minerador do PC, taxa e pool) e cada lista é usada
+   * em ordem, então pode haver até ~200 chaves seguidas sem moeda entre um uso e outro. Com 250 a busca
+   * atravessa uma lista inteira sem uso e ainda acha a próxima (achado da auditoria de 12/12).
+   */
+  async rescan(chain, limit = 4000, gap = 250) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     const owners = new Set([...chain.utxo.values()].map((u) => u.addrHex));

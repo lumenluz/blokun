@@ -83,6 +83,9 @@ export class PoolSessao {
 
   /** Monta o bloco candidato da pool para minerar agora. */
   async candidato() {
+    // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
+    if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
+    if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
     if (this.livres() < TROCAR_COM) await this._garantirLista();
     return montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
   }

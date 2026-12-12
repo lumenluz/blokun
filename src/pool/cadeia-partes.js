@@ -149,8 +149,14 @@ export class CadeiaDePartes {
 
   // ---------- receber partes ----------
 
-  /** Retorna { status: 'aceita'|'duplicada'|'órfã'|'inválida', motivo?, hex, novaPonta? } */
-  async adicionar(bytes) {
+  /** Profundidade da "zona de âncora": partes abaixo disso não entram na janela de quem está na ponta. */
+  get zona() { return this.p.janela + this.p.lwmaN + this.p.profTios + 20; }
+
+  /**
+   * Retorna { status: 'aceita'|'duplicada'|'órfã'|'inválida', motivo?, hex, novaPonta? }
+   * opts.ancora: aceita esta parte como ponto de partida, sem a anterior (ver ancorar()).
+   */
+  async adicionar(bytes, opts = {}) {
     let p, est;
     try {
       p = decodeParte(bytes);
@@ -163,9 +169,16 @@ export class CadeiaDePartes {
     const genesis = bytesEqual(meta.anterior, ZERO32);
     const antHex = genesis ? null : toHex(meta.anterior);
     const ant = antHex ? this.partes.get(antHex) : null;
-    // falta a parte anterior ou um tio citado: espera ele chegar (não é inválida, só incompleta)
-    const falta = !genesis && !ant ? antHex
-      : meta.tios.map(toHex).find((h) => !this.partes.has(h))
+    // Zona de âncora: quem chega depois que a pool já tem muitas horas não baixa a cadeia desde a primeira parte.
+    // As partes fundas (abaixo da janela de quem está na ponta) entram só com prova de trabalho, estrutura e
+    // encadeamento conferidos; as regras que dependem do passado (alvo, divisão, tios) valem acima da zona.
+    const base = opts.ancora ? meta.altura
+      : ant && ant.base !== undefined && meta.altura - ant.base < this.zona ? ant.base : undefined;
+    const ancorada = base !== undefined;
+    // falta a parte anterior, um tio citado ou a lista: espera chegar (não é inválida, só incompleta)
+    const falta = !genesis && !ant && !opts.ancora ? antHex
+      // tio que falta: espera, exceto logo acima do ponto de partida (lá o tio pode ser anterior à âncora)
+      : ((!ancorada || meta.altura - base > this.p.profTios) && meta.tios.map(toHex).find((h) => !this.partes.has(h)))
       || (this.listas.has(toHex(meta.raiz)) ? null : toHex(meta.raiz));
     if (falta) {
       const fila = this.orfas.get(falta) || [];
@@ -175,14 +188,14 @@ export class CadeiaDePartes {
       return { status: 'órfã', hex };
     }
 
-    const motivo = await this._conferir({ p, est, meta, header, ant, genesis });
+    const motivo = ancorada ? await this._conferirAncorada({ p, est, meta, header, ant }) : await this._conferir({ p, est, meta, header, ant, genesis });
     if (motivo) return { status: 'inválida', motivo, hex };
 
     const alvo = compactToTarget(meta.bits);
     const peso = workOf(alvo);
-    const tiosEntradas = meta.tios.map((h) => this.partes.get(toHex(h)));
+    const tiosEntradas = meta.tios.map((h) => this.partes.get(toHex(h))).filter(Boolean);
     const entrada = {
-      hex, header, meta, alvo, peso, tiosEntradas,
+      hex, header, meta, alvo, peso, tiosEntradas, base,
       anteriorHex: antHex,
       altura: meta.altura,
       trabalho: (ant ? ant.trabalho : 0n) + peso + tiosEntradas.reduce((s, x) => s + x.peso, 0n),
@@ -201,6 +214,48 @@ export class CadeiaDePartes {
     const espera = this.orfas.get(hex);
     if (espera) { this.orfas.delete(hex); this.nOrfas -= espera.length; for (const b of espera) await this.adicionar(b); }
     return { status: 'aceita', hex, novaPonta };
+  }
+
+  /** Parte na zona de âncora: prova de trabalho, alvo plausível, encadeamento e coerência com a rede. */
+  async _conferirAncorada({ p, est, meta, header, ant }) {
+    if (ant && meta.altura !== ant.altura + 1) return 'altura errada na cadeia de partes';
+    const alvo = compactToTarget(meta.bits);
+    if (alvo > this.limite || alvo > compactToTarget(header.bits) * this.p.facilidadeMax) return 'alvo da parte fácil demais';
+    const h = await this.ctx.powHash(p.cabecalho);
+    if (!hashMeetsTarget(h, alvo)) return 'prova de trabalho insuficiente';
+    if (header.time > this.ctx.agora() + this.p.maxFuturo) return 'horário no futuro';
+    const r = await this.ctx.redeConfere(header, est.tx);
+    return r || null;
+  }
+
+  /**
+   * Depois de baixar o histórico: se sobraram partes esperando uma anterior que o relay não tem mais,
+   * escolhe a falta com a maior sequência de partes em cima dela e, se essa sequência for mais funda que a
+   * zona de âncora, aceita a primeira parte como ponto de partida. Retorna a profundidade encontrada.
+   */
+  async ancorar() {
+    const hexDe = new Map();
+    const hexOf = async (b) => { if (!hexDe.has(b)) hexDe.set(b, toHex(await sha256(b.subarray(1, 82)))); return hexDe.get(b); };
+    const memo = new Map();
+    const fundo = async (k, guarda = 0) => {
+      if (memo.has(k)) return memo.get(k);
+      if (guarda > 5000) return 0;
+      let m = 0;
+      for (const b of this.orfas.get(k) || []) m = Math.max(m, 1 + await fundo(await hexOf(b), guarda + 1));
+      memo.set(k, m);
+      return m;
+    };
+    let melhor = null, prof = 0;
+    for (const k of this.orfas.keys()) {
+      if (this.partes.has(k) || this.listas.has(k)) continue;
+      const d = await fundo(k);
+      if (d > prof) { prof = d; melhor = k; }
+    }
+    if (!melhor || prof < this.zona) return prof;
+    const filhos = this.orfas.get(melhor);
+    this.orfas.delete(melhor); this.nOrfas -= filhos.length;
+    for (const b of filhos) await this.adicionar(b, { ancora: true });
+    return prof;
   }
 
   async _conferir({ p, est, meta, header, ant, genesis }) {

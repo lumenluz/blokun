@@ -15,6 +15,6 @@ export function listaDe(enderecos) {
 /** Faz a cadeia receber todas as listas publicadas antes de cada parte (como quem acompanha o relay). */
 export function comListas(c) {
   const orig = c.adicionar.bind(c);
-  c.adicionar = async (b) => { for (const lb of LISTAS.values()) await c.adicionarLista(lb); return orig(b); };
+  c.adicionar = async (b, opts) => { for (const lb of LISTAS.values()) await c.adicionarLista(lb); return orig(b, opts); };
   return c;
 }

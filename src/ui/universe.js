@@ -107,7 +107,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.fatia.textContent=(r.fracao*100).toLocaleString('pt-BR',{maximumFractionDigits:r.fracao<0.01?3:1})+'%';
     poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'ainda sem bloco · estimativa, não é saldo';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
-    poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.minhas)} partes suas nesta sessão`:'Pronta.';
+    poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.relay.confirmadas)} de ${number(s.minhas)} partes suas confirmadas pelo relay${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
   const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);

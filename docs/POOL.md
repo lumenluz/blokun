@@ -146,3 +146,15 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 5. **Integração** no minerador nativo e no site, testada contra a cadeia real em modo de leitura (sem publicar partes).
 6. **Lançamento público como beta** (decisão de 12/12/2026): sem pool de teste separada. A pool abre já com a taxa de 2% e o aviso "beta" escritos às claras. Os aparelhos do criador são os primeiros participantes, e cada bloco pago nos primeiros dias é conferido kostab por kostab.
 7. **Correções:** qualquer bug é corrigido numa nova versão (o formato da parte tem número de versão). Pagamentos já gravados na cadeia não podem ser desfeitos; o risco fica restrito a quem minera na pool. A rede e quem minera sozinho não são afetados.
+
+## Auditoria externa de 12/12/2026 (versão `39bbaf5`) e o que foi feito
+
+| Achado | Situação |
+| --- | --- |
+| **Crítico:** aparelho novo baixava só 8 h de partes e podia minerar sem a cadeia completa (cadeia paralela) | **Corrigido.** O aparelho baixa as últimas ~1.600 partes; se o relay não tiver mais as antigas, parte de um **ponto de partida verificável** (zona de âncora: partes mais fundas que a janela + ajuste + folga entram só com prova de trabalho, estrutura e encadeamento; acima dela valem todas as regras). A mineração só libera depois disso. Testado: com só as últimas partes, em ordem ou embaralhadas, chega à mesma ponta e à mesma coinbase. |
+| **Crítico:** recuperação pelas 17 palavras parava após 30 endereços sem moeda; as listas de 100 (minerador, taxa, pool) podiam ficar de fora | **Corrigido.** A busca atravessa 250 endereços seguidos sem moeda. Testado com moeda no endereço 180. A restauração ficou mais lenta (cerca de 50 s num computador). |
+| Contador de partes subia antes da confirmação do relay; sem reenvio | **Corrigido.** A parte só conta como confirmada quando o relay responde; sem resposta, o aparelho reenvia. O card mostra "confirmadas pelo relay". |
+| Lista da taxa esgota depois de 100 blocos da pool | Planejado: listas versionadas por altura, com as antigas preservadas. Prazo: antes do 80º bloco da pool. |
+| Reorganização da rede pode fazer aparelhos discordarem sobre uma parte | Planejado: revalidar as partes afetadas quando a cadeia principal troca de ramo. |
+| Viés possível no sorteio da poeira (quem escolhe os tios pode mexer no conjunto sorteado) | Planejado: tornar a escolha de tios obrigatória e determinística. O efeito máximo é sobre valores abaixo de 0,1 BLUN por bloco. |
+| Relay único | Planejado: segundo relay próprio independente. |
