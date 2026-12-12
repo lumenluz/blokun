@@ -4,7 +4,8 @@
 // O que depende da rede principal entra por um "contexto" (ligado à Chain na integração):
 //   powHash(bytes)            → hash de prova de trabalho do cabeçalho (Argon2id na rede real)
 //   redeConfere(header, tx)   → null ou motivo (regra 4: prev recente, bits da rede, horário, altura da coinbase)
-//   jaPago(chaveHex)          → true se o endereço já recebeu saída na cadeia principal (regra 7)
+//   jaPago(chaveHex, header)  → true se o endereço já recebeu saída na cadeia principal até header.prev (regra 7)
+//   ehEnderecoTaxa(chaveHex)  → true se o endereço está na lista da taxa (ninguém minera para ele)
 //   enderecoTaxa(header)      → { tipo, addr } da taxa da vez (lista publicada)
 //   agora()                   → relógio em segundos
 
@@ -169,7 +170,9 @@ export class CadeiaDePartes {
     const r = await this.ctx.redeConfere(header, est.tx);
     if (r) return r;
     // regra 7: endereço nunca pago
-    if (this.ctx.jaPago(chaveEnd(meta.pagamento.tipo, meta.pagamento.addr))) return 'endereço de pagamento já recebeu antes';
+    const kPag = chaveEnd(meta.pagamento.tipo, meta.pagamento.addr);
+    if (this.ctx.ehEnderecoTaxa?.(kPag)) return 'endereço de pagamento pertence à lista da taxa';
+    if (this.ctx.jaPago(kPag, header)) return 'endereço de pagamento já recebeu antes';
     // regra 8: tios
     const r8 = this._conferirTios(meta, ant);
     if (r8) return r8;
