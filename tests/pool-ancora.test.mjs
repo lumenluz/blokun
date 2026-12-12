@@ -13,7 +13,7 @@ import { listaDe, comListas } from './pool-listas.mjs';
 const BLUN = 100_000_000n;
 const PARAMS = { janela: 50, lwmaN: 10 }; // zona de âncora = 50 + 10 + 3 + 20 = 83 partes
 const LIMITE = 1n << 251n;
-const BITS_REDE = targetToCompact(1n << 247n); // 20× → limite: ~32 tentativas por parte
+const BITS_REDE = targetToCompact(1n << 234n); // partes verdadeiras ~2^247 (≈400 tentativas): mais difíceis que o limite // 20× → limite: ~32 tentativas por parte
 const PREV = new Uint8Array(createHash('sha256').update('rede').digest());
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
 const end = (s) => ({ tipo: 1, addr: h32('end' + s) });
@@ -138,6 +138,32 @@ await t('Depois de ancorar, partes novas seguem com todas as regras (divisão, a
   const p = decodeParte(nova1);
   const roubo = encodeParte({ ...p, meta: { ...p.meta, raiz: listaDe([end('ladrão2')]).raiz } });
   assert.notEqual((await b.adicionar(roubo)).status, 'aceita');
+});
+
+await t('Cadeia falsa mais funda, de partes facílimas, perde para a verdadeira: âncora pelo trabalho (auditoria C2)', async () => {
+  const b = nova();
+  for (const x of todas.slice(-250)) await b.adicionar(x);
+  // 400 partes falsas no alvo mais fácil permitido (~16× mais fáceis que as verdadeiras), num pai que não existe
+  const bitsFacil = targetToCompact(LIMITE);
+  let anterior = h32('pai inexistente'), tempo = 1_900_000_000;
+  const lista = listaDe([end('atacante')]);
+  for (let i = 0; i < 400; i++) {
+    const meta = { anterior, altura: 5000 + i, raiz: lista.raiz, bits: bitsFacil, tios: [] };
+    const coinbase = encodeTx({ coinbase: { height: 9, extra: await extraDaParte(meta) }, outputs: [{ value: 50n * BLUN, type: 1, addr: end('atacante').addr }] });
+    const merkle = await sha256(coinbase);
+    let cab;
+    for (let n = 0; ; n++) {
+      const nonce = new Uint8Array(8); new DataView(nonce.buffer).setUint32(4, n);
+      cab = encodeHeader({ prev: PREV, merkle, time: tempo + i, bits: BITS_REDE, nonce });
+      if (hashMeetsTarget(await sha256(cab), LIMITE)) break;
+    }
+    await b.adicionar(encodeParte({ cabecalho: cab, coinbase, ramo: [], meta }));
+    anterior = await sha256(cab);
+  }
+  await b.ancorar();
+  // (o teste anterior acrescentou uma parte à original; a ponta verdadeira que b conhece é a anterior a ela)
+  assert.equal(b.ponta.hex, original.ponta.anteriorHex, 'ficou com a cadeia verdadeira');
+  assert.ok(![...b.partes.values()].some((e) => e.altura >= 5000), 'nenhuma parte falsa entrou');
 });
 
 console.log(`\nPool · aparelho que chega tarde: ${ok} testes passaram.`);

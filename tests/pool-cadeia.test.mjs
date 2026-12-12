@@ -146,7 +146,7 @@ await t('Horário velho ou no futuro é recusado', async () => {
   const g = await linha(c, 15);
   const velho = await c.adicionar(await minerar(c, { ant: g, t: g.header.time - 300 }));
   assert.match(velho.motivo, /mediana/);
-  const futuro = await c.adicionar(await minerar(c, { ant: g, t: 2_000_000_000 + 3 * 3600 }));
+  const futuro = await c.adicionar(await minerar(c, { ant: g, t: 2_000_000_000 + 5 * 3600 }));
   assert.match(futuro.motivo, /futuro/);
 });
 
@@ -238,6 +238,15 @@ await t('Lixo e partes malformadas são recusados sem travar', async () => {
   const c = nova();
   for (let i = 0; i < 300; i++) assert.equal((await c.adicionar(new Uint8Array(createHash('sha512').update('l' + i).digest()))).status, 'inválida');
   assert.ok(workOf(LIMITE) > 0n);
+});
+
+await t('Parte que declara recompensa menor que a do bloco é recusada (zeraria a taxa: auditoria A2)', async () => {
+  const c = nova({ recompensa: () => 50 * 100_000_000 });
+  const g = await linha(c, 5);
+  const r = await c.adicionar(await minerar(c, { ant: g, t: g.header.time + 30, total: 20_000_000n }));
+  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /recompensa menor/);
+  const ok = await c.adicionar(await minerar(c, { ant: g, t: g.header.time + 30, total: 50n * BLUN }));
+  assert.equal(ok.status, 'aceita', ok.motivo);
 });
 
 console.log(`\nPool · cadeia de partes: ${ok} testes passaram.`);

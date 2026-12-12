@@ -32,8 +32,40 @@ const sql = {
     return { toArray: () => rows };
   },
 };
+// ---------- conferência da prova de trabalho das partes da pool (auditoria C3) ----------
+// Argon2id nativo (o mesmo do minerador). Sem ele, o relay avisa e guarda sem conferir.
+let argon2 = null;
+if (process.env.POW_VERIFY !== '0') { try { argon2 = (await import('argon2')).default; } catch { /* sem a biblioteca */ } }
+const SALT = Buffer.from('blokun/pow/v1');
+const u32 = (u, o) => ((u[o] << 24) | (u[o + 1] << 16) | (u[o + 2] << 8) | u[o + 3]) >>> 0;
+const alvoDe = (bits) => { const e = bits >>> 24, m = BigInt(bits & 0x7fffff); return e <= 3 ? m >> BigInt(8 * (3 - e)) : m << BigInt(8 * (e - 3)); };
+const trabalhoRecente = [];
+async function verificarParte(b) {
+  try {
+    if (b.length < 90 || b[0] !== 1) return 'parte';
+    const cab = b.subarray(1, 82);
+    let o = 82; const lc = (b[o] << 8) | b[o + 1]; o += 2 + lc; const nr = b[o]; o += 1 + 32 * nr; const lm = (b[o] << 8) | b[o + 1]; o += 2;
+    const meta = b.subarray(o, o + lm);
+    if (meta.length < 74 || meta[0] !== 2) return 'meta da parte';
+    const alvo = alvoDe(u32(meta, 69)), alvoRede = alvoDe(u32(cab, 69));
+    if (alvo <= 0n || alvo > alvoRede * 1_000_000n) return 'alvo da parte fácil demais';
+    const trabalho = (1n << 256n) / (alvo + 1n);
+    // parte muito mais fácil que as recentes: lixo barato para empurrar o histórico (as verdadeiras seguem o ajuste)
+    if (trabalhoRecente.length >= 20) {
+      const ord = [...trabalhoRecente].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      if (trabalho * 50n < ord[ord.length >> 1]) return 'parte fácil demais para a pool';
+    }
+    if (argon2) {
+      const h = await argon2.hash(Buffer.from(cab), { raw: true, salt: SALT, type: argon2.argon2id, memoryCost: 4096, timeCost: 1, parallelism: 1, hashLength: 32 });
+      if (BigInt('0x' + h.toString('hex')) > alvo) return 'prova de trabalho insuficiente';
+    }
+    trabalhoRecente.push(trabalho); if (trabalhoRecente.length > 200) trabalhoRecente.shift();
+    return null;
+  } catch { return 'parte'; }
+}
+
 const sockets = new Set();
-const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, { POOL: process.env.POOL ?? '1' }); // relay próprio: aceita as partes da pool
+const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, { POOL: process.env.POOL ?? '1', verificarParte }); // relay próprio: aceita as partes da pool, conferindo a prova de trabalho
 
 const server = http.createServer((req, res) => {
   if ((req.headers.accept || '').includes('application/nostr+json')) {
@@ -98,4 +130,4 @@ function mirror(url) {
 }
 for (const u of UPSTREAM) mirror(u.trim());
 
-server.listen(PORT, () => console.log(`Blokun relay em :${PORT} · banco ${DB} · espelhando ${UPSTREAM.join(', ')}`));
+server.listen(PORT, () => console.log(`Blokun relay em :${PORT} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));

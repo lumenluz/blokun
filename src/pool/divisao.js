@@ -5,6 +5,9 @@
 export const TAXA_POOL_PCT = 2n;               // 2% de cada bloco achado pela pool
 export const PAGAMENTO_MINIMO = 10_000_000n;   // 0,1 BLUN
 export const MAX_SAIDAS = 255;                 // limite da coinbase do Blokun
+// Valor sem dono vai para o endereço zero (ninguém tem a chave dele; é o mesmo da gênese): fica visível na cadeia
+// e a soma das saídas continua igual ao total, então quem confere a parte calcula a mesma divisão.
+export const ENDERECO_SEM_DONO = { tipo: 1, addr: new Uint8Array(32) };
 
 const chave = (tipo, addr) => {
   let s = tipo.toString(16).padStart(2, '0');
@@ -28,7 +31,7 @@ function conferirEndereco(e, nome) {
  * @param {Uint8Array} p.semente  hash do bloco achado (32 bytes) — semente do sorteio da poeira
  * @returns {{saidas:{value:bigint, type:number, addr:Uint8Array}[], taxa:bigint, sorteio:null|{valor:bigint, vencedor:string, participantes:number}}}
  */
-export function dividir({ total, partes, autor, taxa, semente }) {
+export function dividir({ total, partes, autor, taxa, semente, semDono = 0n }) {
   if (typeof total !== 'bigint' || total <= 0n) throw new Error('Valor total inválido');
   if (!Array.isArray(partes) || partes.length === 0) throw new Error('Janela sem partes');
   if (!(semente instanceof Uint8Array) || semente.length !== 32) throw new Error('Semente precisa ter 32 bytes');
@@ -38,6 +41,8 @@ export function dividir({ total, partes, autor, taxa, semente }) {
   // 1. Taxa da pool
   const valorTaxa = (total * TAXA_POOL_PCT) / 100n;
   const resto = total - valorTaxa;
+  // semDono: peso de listas sem endereço livre (fica sem dono, não vai para os outros: auditoria C1)
+  if (typeof semDono !== 'bigint' || semDono < 0n) throw new Error('Peso sem dono inválido');
   const kTaxa = chave(taxa.tipo, taxa.addr);
 
   // 2. Peso somado por endereço
@@ -58,16 +63,19 @@ export function dividir({ total, partes, autor, taxa, semente }) {
 
   // 3. Valor proporcional, arredondado para baixo; a sobra do arredondamento vai para o autor
   const lista = [...porEnd.values()].sort(porBytes);
+  const pesoGeral = pesoTotal + semDono;
   let somado = 0n;
-  for (const e of lista) { e.valor = (resto * e.peso) / pesoTotal; somado += e.valor; }
-  porEnd.get(kAutor).valor += resto - somado;
+  for (const e of lista) { e.valor = (resto * e.peso) / pesoGeral; somado += e.valor; }
+  const parteSemDono = (resto * semDono) / pesoGeral;
+  porEnd.get(kAutor).valor += resto - somado - parteSemDono;
+  let queimado = parteSemDono;
 
   // 4. Acima do mínimo recebe saída própria; o resto vai para o sorteio
   let grandes = lista.filter((e) => e.valor >= PAGAMENTO_MINIMO);
   let poeira = lista.filter((e) => e.valor < PAGAMENTO_MINIMO && e.valor > 0n);
 
-  // 5. Limite de saídas: 1 da taxa + até 253 grandes + 1 vencedor do sorteio
-  const vagas = MAX_SAIDAS - (valorTaxa > 0n ? 1 : 0) - 1;
+  // 5. Limite de saídas: 1 da taxa + grandes + 1 vencedor do sorteio + 1 sem dono
+  const vagas = MAX_SAIDAS - (valorTaxa > 0n ? 1 : 0) - 2;
   if (grandes.length > vagas) {
     // menores primeiro (empate: ordem de bytes) vão para o sorteio
     const ord = [...grandes].sort((a, b) => (a.valor < b.valor ? -1 : a.valor > b.valor ? 1 : porBytes(a, b)));
@@ -80,8 +88,12 @@ export function dividir({ total, partes, autor, taxa, semente }) {
   // 6. Sorteio da poeira: um vencedor leva tudo, chance proporcional ao valor de cada um
   let sorteio = null;
   const saidasMin = grandes.map((e) => ({ k: e.k, value: e.valor, type: e.tipo, addr: e.addr }));
-  if (poeira.length) {
-    const soma = poeira.reduce((s, e) => s + e.valor, 0n);
+  const somaPoeira = poeira.reduce((s, e) => s + e.valor, 0n);
+  if (poeira.length && somaPoeira < PAGAMENTO_MINIMO) {
+    // poeira total abaixo de 0,1 BLUN: não há sorteio, fica sem dono (todo pagamento da pool vale ≥ 0,1 BLUN)
+    queimado += somaPoeira;
+  } else if (poeira.length) {
+    const soma = somaPoeira;
     let x = 0n;
     for (let i = 0; i < 16; i++) x = (x << 8n) | BigInt(semente[i]); // 128 bits: viés desprezível
     x %= soma;
@@ -96,10 +108,11 @@ export function dividir({ total, partes, autor, taxa, semente }) {
   const saidas = [];
   if (valorTaxa > 0n) saidas.push({ value: valorTaxa, type: taxa.tipo, addr: taxa.addr });
   for (const s of saidasMin) saidas.push({ value: s.value, type: s.type, addr: s.addr });
+  if (queimado > 0n) saidas.push({ value: queimado, type: ENDERECO_SEM_DONO.tipo, addr: ENDERECO_SEM_DONO.addr });
 
-  // Conferência final: nada criado, nada perdido
+  // Conferência final: nada criado; o que não foi pago ficou sem dono, às claras
   const soma = saidas.reduce((s, o) => s + o.value, 0n);
   if (soma !== total) throw new Error('Erro interno: soma das saídas diferente do total');
   if (saidas.length > MAX_SAIDAS) throw new Error('Erro interno: saídas demais');
-  return { saidas, taxa: valorTaxa, sorteio };
+  return { saidas, taxa: valorTaxa, sorteio, semDono: queimado };
 }

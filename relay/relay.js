@@ -83,6 +83,8 @@ export class Relay {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.pool = env?.POOL === '1' || env?.POOL === true;
+    // relay próprio: confere a prova de trabalho (Argon2id) das partes antes de guardar (auditoria C3)
+    this.verificarParte = typeof env?.verificarParte === 'function' ? env.verificarParte : null;
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (
       id TEXT PRIMARY KEY, kind INTEGER, created_at INTEGER, t TEXT, x TEXT, h INTEGER, json TEXT)`);
@@ -139,6 +141,10 @@ export class Relay {
     const x = tag(ev, 'x');
     const exists = this.sql.exec('SELECT 1 FROM events WHERE id = ? LIMIT 1', ev.id).toArray().length
       || (x !== undefined && this.sql.exec('SELECT 1 FROM events WHERE kind = ? AND x = ? LIMIT 1', ev.kind, x).toArray().length);
+    if (!exists && ev.kind === KIND_POOL && this.verificarParte) {
+      const motivo = await this.verificarParte(b64(ev.content));
+      if (motivo) return this.send(ws, ['OK', ev.id, false, 'invalid: ' + motivo]);
+    }
     if (!exists) {
       const h = tag(ev, 'h');
       this.sql.exec('INSERT OR IGNORE INTO events (id, kind, created_at, t, x, h, json) VALUES (?, ?, ?, ?, ?, ?, ?)',

@@ -79,7 +79,7 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
   const donoDe = new Map();                                    // chave do endereço → minerador
   const chegada = new Map();                                   // hex da parte → quando todos a recebem
   const recusas = {};
-  let listasPublicadas = 0;
+  let listasPublicadas = 0, semDonoTotal = 0n;
   let blocosPool = 0, blocosSolo = 0, partesAceitas = 0, tiosCitados = 0, taxaTotal = 0n, distribuido = 0n, sorteios = 0;
   const fim = dias * 86400;
   let t = 0;
@@ -164,6 +164,7 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
       blocosPool++; alturaRede++;
       taxaTotal += saidas[0].value;
       for (const o of saidas.slice(1)) {
+        if (o.addr.every((x) => x === 0)) { semDonoTotal += o.value; continue; } // endereço zero: ficou sem dono, às claras
         distribuido += o.value;
         const k = chave(o.type, o.addr);
         if (pagoEm.has(k)) throw new Error('ENDEREÇO PAGO DUAS VEZES: ' + k);
@@ -199,7 +200,8 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
     tiosCitados, listasPublicadas, enderecosPagosDuasVezes: 0, blocosPool, blocosSolo, sorteiosComPoeira: sorteios,
     taxaBLUN: Number(taxaTotal) / 1e8, distribuidoBLUN: Number(distribuido) / 1e8,
     taxaPct: blocosPool ? +(100 * Number(taxaTotal) / (blocosPool * Number(RECOMPENSA))).toFixed(4) : 0,
-    conservacao: taxaTotal + distribuido === BigInt(blocosPool) * RECOMPENSA && somaRecebido === distribuido,
+    semDonoBLUN: Number(semDonoTotal) / 1e8,
+    conservacao: taxaTotal + distribuido + semDonoTotal === BigInt(blocosPool) * RECOMPENSA && somaRecebido === distribuido,
     // justiça entre quem tem bastante partes (estatística significativa)
     piorRazaoComMais100Partes: Math.min(...linhas.filter((l) => l.partes >= 100).map((l) => l.razao)),
     melhorRazaoComMais100Partes: Math.max(...linhas.filter((l) => l.partes >= 100).map((l) => l.razao)),

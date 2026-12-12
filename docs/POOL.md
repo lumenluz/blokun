@@ -114,7 +114,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 ## Transporte
 
 - Partes viajam como eventos Nostr **kind 4749**, com tags `t` (rede), `x` (hash da parte) e `h` (altura na cadeia de partes).
-- O relay da pool confere formato, assinatura do evento, limite por IP e, no lado do servidor, **a prova de trabalho da parte**, antes de guardar.
+- O relay da pool confere formato, assinatura do evento, limite por IP e, no relay próprio (relay2), **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
 - **Relay da pool:** com 1 parte a cada 30 segundos, são ~2.880 eventos por dia só de partes, mais as leituras. Isso não cabe na cota gratuita da Cloudflare junto com o resto, então as partes vão para o relay próprio **wss://relay2.blokun.org** (sem cota). Antes da abertura ao público, o ideal é ter um segundo relay próprio em outro lugar, para a pool não depender de uma única máquina.
 
 ## Ataques considerados e defesas
@@ -158,3 +158,17 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 | Reorganização da rede pode fazer aparelhos discordarem sobre uma parte | Planejado: revalidar as partes afetadas quando a cadeia principal troca de ramo. |
 | Viés possível no sorteio da poeira (quem escolhe os tios pode mexer no conjunto sorteado) | Planejado: tornar a escolha de tios obrigatória e determinística. O efeito máximo é sobre valores abaixo de 0,1 BLUN por bloco. |
 | Relay único | Planejado: segundo relay próprio independente. |
+
+## Auditoria externa (Gemini) de 12/12/2026 e o que foi feito
+
+| Achado | Situação |
+| --- | --- |
+| **C1** Queimar endereços da taxa ou de um minerador com 1 kostab | **Corrigido.** Só conta como "já pago" uma saída de recompensa de bloco com pelo menos 0,1 BLUN; poeira abaixo de 0,1 BLUN não é sorteada; o peso de lista sem endereço livre fica sem dono (não vai para os outros, então esgotar a lista alheia não dá lucro). Testado. |
+| **C2** Ponto de partida escolhido por quantidade de partes | **Corrigido.** Escolhido pelo trabalho acumulado. Testado com 400 partes falsas mais fundas. |
+| **C3** Relay sem prova de trabalho; histórico empurrado por lixo; teto de 1.000 listas; paginação travando | **Corrigido.** Relay próprio confere Argon2id e recusa alvo 50× mais fácil que as partes recentes; listas e partes paginadas sem teto fixo; paginação não trava com horários repetidos. Testado. |
+| **C4** Parte com horário adiantado aceita ao vivo e recusada depois | **Corrigido.** A regra 4 usa só dados fixos da parte (até 2 h depois do bloco que ela aponta; bloco não mais velho que o da parte anterior). Testado: ao vivo e depois decidem igual. |
+| **A1** Listas depois das partes; limite de 50 por fila | **Corrigido.** Listas primeiro, depois partes, mensagens em ordem; só o limite geral. Testado com aparelho que entra depois. |
+| **A2** Parte com recompensa de 1 kostab (zera a taxa e queima o bloco) | **Corrigido.** Recompensa declarada ≥ recompensa do bloco. Testado. |
+| **A3** Bloco real descartado se a parte fosse recusada | **Corrigido.** O bloco vai para a rede antes de tudo. |
+| **A4** Incentivo de tios (sem bônus para quem cita) | Planejado para a v0.4: penalidade e bônus como na P2Pool do Monero, escolha de tios determinística. |
+| Recuperação pelas palavras (teto de 4.000, listas vazias seguidas) | Planejado para a v0.4: faixa de derivação própria para a pool e busca sem teto fixo. |

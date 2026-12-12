@@ -144,16 +144,29 @@ await t('Lista de minerador com endereço da taxa é recusada', async () => {
   await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: l.raiz, tempo: dev.now + 5 }), /sem endereço livre/);
 });
 
-await t('Parte com horário em que o bloco dela já estava 3 atrás é recusada', async () => {
+await t('Parte feita mais de 2 h depois do bloco da rede que ela aponta é recusada', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 2);
-  // minerador que não atualizou o bloco da rede: o horário da parte é depois de mais 3 blocos
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('lento')), tempo: dev.now + 400 });
-  await minerarSolo(dev, 3);
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('lento')), tempo: dev.chain.tip.header.time + 7300 });
   const hb = c.cabecalho.slice();
   for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
   const r = await dev.cadeia.adicionar(c.finalizar(hb.slice(73, 81)).parte);
-  assert.match(r.motivo, /velho/);
+  assert.match(r.motivo, /velho demais/);
+});
+
+await t('Horário adiantado: quem confere ao vivo e quem confere depois que a rede andou decidem igual (auditoria C4)', async () => {
+  const dev = await ambiente();
+  await minerarSolo(dev, 2);
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('adiantado')), tempo: dev.now + 7000 });
+  const hb = c.cabecalho.slice();
+  for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; const h = await powHash(hb, NET); if (hashMeetsTarget(h, c.alvoParte) && !hashMeetsTarget(h, c.alvoRede)) break; }
+  const parte = c.finalizar(hb.slice(73, 81)).parte;
+  const aoVivo = await dev.cadeia.adicionar(parte);
+  await minerarSolo(dev, 4); // a rede anda 4 blocos, todos com horário antes do da parte
+  const depois = new CadeiaDePartes({ limite: 1n << 254n, contexto: dev.ctx });
+  await depois.adicionarLista(listaDe([{ tipo: 1, addr: h32('adiantado') }]).bytes);
+  const tarde = await depois.adicionar(parte);
+  assert.equal(aoVivo.status, tarde.status, `ao vivo: ${aoVivo.status} ${aoVivo.motivo || ''} · depois: ${tarde.status} ${tarde.motivo || ''}`);
 });
 
 await t('Histórico: parte feita quando o bloco dela era a ponta continua valendo depois que a rede andou', async () => {
@@ -193,7 +206,7 @@ await t('Dificuldade da rede falsa no cabeçalho é recusada', async () => {
 
 await t('Índice de pagos acompanha reorganização da rede', async () => {
   const fake = { best: ['g', 'a1', 'a2'], entries: new Map() };
-  const bloco = (hex, addrHex) => fake.entries.set(hex, { txs: [{ tx: { outputs: [{ type: 1, addr: h32(addrHex) }] } }] });
+  const bloco = (hex, addrHex) => fake.entries.set(hex, { txs: [{ tx: { coinbase: { height: 1 }, outputs: [{ type: 1, value: 100_000_000, addr: h32(addrHex) }] } }] });
   bloco('g', 'gen'); bloco('a1', 'X'); bloco('a2', 'Y'); bloco('b1', 'Z'); bloco('b2', 'W'); bloco('b3', 'Y');
   const idx = new IndicePagos(fake);
   const k = (s) => chaveEnd(1, h32(s));
@@ -204,6 +217,21 @@ await t('Índice de pagos acompanha reorganização da rede', async () => {
   assert.equal(idx.pagoAte(k('Y'), 2), false);
   assert.equal(idx.pagoAte(k('Y'), 3), true);
   assert.equal(idx.pagoAte(k('Z'), 1), true);
+});
+
+await t('Queima com 1 kostab não funciona: só conta recompensa de bloco com pelo menos 0,1 BLUN (auditoria C1)', async () => {
+  const fake = { best: ['g', 'a1'], entries: new Map() };
+  fake.entries.set('g', { txs: [{ tx: { coinbase: { height: 0 }, outputs: [{ type: 1, value: 0, addr: h32('gen') }] } }] });
+  fake.entries.set('a1', { txs: [
+    { tx: { coinbase: { height: 1 }, outputs: [{ type: 1, value: 50_00000000, addr: h32('minerador') }, { type: 1, value: 1, addr: h32('vítima-cb') }] } },
+    { tx: { coinbase: null, inputs: [{}], outputs: [{ type: 1, value: 1, addr: h32('taxa-0') }, { type: 1, value: 20_000_000, addr: h32('vítima-tx') }] } },
+  ] });
+  const idx = new IndicePagos(fake);
+  const k = (s) => chaveEnd(1, h32(s));
+  assert.equal(idx.pagoAte(k('minerador'), 1), true);
+  assert.equal(idx.pagoAte(k('vítima-cb'), 1), false, '1 kostab numa recompensa não queima');
+  assert.equal(idx.pagoAte(k('taxa-0'), 1), false, '1 kostab numa transferência não queima a lista da taxa');
+  assert.equal(idx.pagoAte(k('vítima-tx'), 1), false, 'transferência comum não conta, nem com valor alto');
 });
 
 await t('Lista da taxa: impressão digital confere, repetido e adulterado são recusados', async () => {

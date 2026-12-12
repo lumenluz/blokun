@@ -21,13 +21,17 @@ t('Taxa é exatamente 2% e vem como primeira saída', () => {
   assert.equal(r.saidas[1].value, 49n * BLUN);
 });
 
-t('Nada se cria, nada se perde (soma = total) com valores quebrados', () => {
+t('Nada se cria; o que não é pago fica sem dono, às claras (soma + sem dono = total)', () => {
   for (let i = 0; i < 300; i++) {
     const n = 1 + (i % 40);
     const partes = Array.from({ length: n * 3 }, (_, j) => ({ ...end(j % n), peso: BigInt(1 + ((i * 7 + j * 13) % 97)) }));
     const total = 50n * BLUN + BigInt(i * 12345 + 7);
     const r = dividir({ total, partes, autor: end(0), taxa, semente: sem(i) });
     assert.equal(soma(r.saidas), total);
+    assert.ok(r.semDono < 10_000_000n, 'só fica sem dono poeira abaixo de 0,1 BLUN');
+    const pagamentos = r.semDono ? r.saidas.slice(0, -1) : r.saidas;
+    assert.ok(pagamentos.every((o) => o.value >= 10_000_000n), 'todo pagamento da pool vale pelo menos 0,1 BLUN');
+    if (r.semDono) { const z = r.saidas.at(-1); assert.ok(z.addr.every((x) => x === 0) && z.value === r.semDono, 'sem dono vai para o endereço zero, às claras'); }
     assert.equal(r.taxa, (total * 2n) / 100n);
     assert.ok(r.saidas.length <= MAX_SAIDAS);
   }
@@ -82,8 +86,8 @@ t('Abaixo de 0,1 BLUN: um sorteio leva toda a poeira', () => {
 t('Sorteio é justo: na média cada pequeno recebe o que lhe cabe', () => {
   const grande = end('G');
   const pequenos = [end('x'), end('y'), end('z')];
-  const pesos = [1n, 2n, 7n]; // 10%, 20%, 70% da poeira
-  const partes = [{ ...grande, peso: 100_000n }, ...pequenos.map((p, i) => ({ ...p, peso: pesos[i] * 10n }))];
+  const pesos = [2n, 3n, 5n]; // 20%, 30%, 50% da poeira (soma ≈ 0,16 BLUN: há sorteio; cada um < 0,1 BLUN)
+  const partes = [{ ...grande, peso: 30_000n }, ...pequenos.map((p, i) => ({ ...p, peso: pesos[i] * 10n }))];
   const ganhou = new Map();
   const N = 20000;
   for (let i = 0; i < N; i++) {
@@ -100,14 +104,32 @@ t('Sorteio é justo: na média cada pequeno recebe o que lhe cabe', () => {
 t('Limite de 255 saídas com 400 mineradores', () => {
   const partes = Array.from({ length: 400 }, (_, j) => ({ ...end(j), peso: BigInt(1000 + j) }));
   const r = dividir({ total: 5000n * BLUN, partes, autor: end(399), taxa, semente: sem(7) });
-  assert.equal(r.saidas.length, MAX_SAIDAS);
+  assert.ok(r.saidas.length >= MAX_SAIDAS - 1 && r.saidas.length <= MAX_SAIDAS, `saídas: ${r.saidas.length}`); // 1 vaga fica reservada para o 'sem dono'
+  assert.ok(r.sorteio && r.sorteio.participantes === 400 - 252);
   assert.equal(soma(r.saidas), 5000n * BLUN);
-  assert.ok(r.sorteio && r.sorteio.participantes === 400 - 253);
   // quem ficou com saída própria é sempre mais pesado que quem foi para o sorteio
-  const comSaida = new Set(r.saidas.slice(1).map((o) => hex(o.addr)));
+  const comSaida = new Set(r.saidas.slice(1).filter((o) => !o.addr.every((x) => x === 0)).map((o) => hex(o.addr)));
   const pesosCom = partes.filter((p) => comSaida.has(hex(p.addr)) && r.sorteio.vencedor !== '01' + hex(p.addr)).map((p) => p.peso);
   const pesosSem = partes.filter((p) => !comSaida.has(hex(p.addr))).map((p) => p.peso);
   assert.ok(pesosSem.every((s) => pesosCom.every((c) => c >= s)));
+});
+
+t('Poeira que soma menos de 0,1 BLUN não é sorteada: fica sem dono (pagamento sempre reconhecível)', () => {
+  const grande = end('G');
+  const r = dividir({ total: 50n * BLUN, partes: [{ ...grande, peso: 10_000_000n }, { ...end('mini'), peso: 1n }], autor: grande, taxa, semente: sem(11) });
+  assert.equal(r.saidas.length, 3); // taxa + grande + sem dono
+  assert.ok(r.semDono > 0n && r.semDono < 10_000_000n);
+  assert.equal(soma(r.saidas), 50n * BLUN);
+});
+
+t('Peso de lista sem endereço livre fica sem dono, não vai para os outros (auditoria C1)', () => {
+  const a = end('A'), b = end('B');
+  const normal = dividir({ total: 100n * BLUN, partes: [{ ...a, peso: 1n }, { ...b, peso: 1n }], autor: a, taxa, semente: sem(12) });
+  const comVitima = dividir({ total: 100n * BLUN, partes: [{ ...a, peso: 1n }, { ...b, peso: 1n }], autor: a, taxa, semente: sem(12), semDono: 2n });
+  const va = (r) => r.saidas.find((o) => Buffer.from(o.addr).equals(Buffer.from(a.addr))).value;
+  assert.equal(va(normal), 49n * BLUN);
+  assert.equal(va(comVitima), 2450000000n); // continua recebendo só a sua parte (1/4), não a da vítima
+  assert.equal(comVitima.semDono, 49n * BLUN);
 });
 
 t('Endereço do minerador igual ao da taxa é recusado', () => {

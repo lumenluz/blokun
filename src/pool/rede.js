@@ -8,8 +8,9 @@ import { encodeTx, txidOf } from '../core/tx.js';
 import { blockReward } from '../core/params.js';
 import { addressFromText } from '../core/address.js';
 import { extraDaParte, ramoDaCoinbase, encodeParte } from './parte.js';
+import { PAGAMENTO_MINIMO } from './divisao.js';
 
-export const MAX_ATRASO_REDE = 2; // regra 4: a parte aponta para a ponta ou até 2 blocos antes
+export const MAX_ATRASO_S = 2 * 3600; // regra 4: a parte é feita no máximo 2 h depois do bloco que ela aponta
 
 const chaveEnd = (tipo, addr) => (tipo ?? 1).toString(16).padStart(2, '0') + toHex(addr);
 
@@ -40,7 +41,11 @@ export async function carregarListaTaxa(texto, impressaoEsperada) {
 
 // ---------- índice de endereços pagos na cadeia principal ----------
 
-/** Para cada endereço: a primeira altura da cadeia principal em que recebeu uma saída. Acompanha reorganizações. */
+/**
+ * Para cada endereço: a primeira altura da cadeia principal em que recebeu um PAGAMENTO DE POOL possível:
+ * saída de recompensa de bloco (coinbase) com pelo menos 0,1 BLUN. Transferências comuns e valores pequenos não
+ * contam, senão qualquer um "queimaria" endereços alheios com 1 kostab (auditoria C1). Acompanha reorganizações.
+ */
 export class IndicePagos {
   constructor(chain) {
     this.chain = chain;
@@ -58,7 +63,8 @@ export class IndicePagos {
     }
     for (; h < best.length; h++) {
       const e = this.chain.entries.get(best[h]);
-      for (const t of e.txs) for (const o of t.tx.outputs) {
+      for (const t of e.txs) for (const o of t.tx.coinbase ? t.tx.outputs : []) {
+        if (BigInt(o.value) < PAGAMENTO_MINIMO) continue;
         const k = chaveEnd(o.type, o.addr);
         if (!this.primeira.has(k)) this.primeira.set(k, h);
       }
@@ -79,12 +85,6 @@ export class IndicePagos {
 export function criarContexto({ chain, listaTaxa, net = chain.net }) {
   const indice = new IndicePagos(chain);
   const chavesTaxa = new Set(listaTaxa.map((e) => chaveEnd(e.tipo, e.addr)));
-  /** Altura da cadeia principal no horário t: o bloco mais alto com horário ≤ t (os horários dos blocos não são exatos). */
-  const alturaNoHorario = (t) => {
-    let h = chain.height;
-    while (h > 0 && chain.entries.get(chain.best[h]).header.time > t) h--;
-    return h;
-  };
   const blocoAnterior = (header) => {
     const e = chain.entries.get(toHex(header.prev));
     return e && e.status === 'valid' ? e : null;
@@ -93,15 +93,25 @@ export function criarContexto({ chain, listaTaxa, net = chain.net }) {
   return {
     indice,
     powHash: (bytes) => powHash(bytes, net),
+    recompensa: (altura) => blockReward(altura, net),
     agora: () => chain.clock(),
     ehEnderecoTaxa: (k) => chavesTaxa.has(k),
 
-    async redeConfere(header, tx) {
+    /**
+     * Regra 4, só com dados fixos (auditoria C4): a decisão não pode mudar com a hora de agora nem com blocos
+     * que chegam depois, senão quem confere ao vivo e quem baixa o histórico discordam e a pool racha.
+     *  - o bloco anterior da rede é conhecido e válido;
+     *  - a parte foi feita no máximo 2 h depois do horário desse bloco;
+     *  - o bloco não é mais velho que o da parte anterior (tolerância de 1, para reorganização).
+     */
+    async redeConfere(header, tx, cabecalhoAnterior = null) {
       const e = blocoAnterior(header);
       if (!e) return 'bloco anterior da rede desconhecido';
-      if (chain.best[e.height] !== e.hex) return 'bloco anterior fora da cadeia principal';
-      // "recente" no horário da própria parte (não no de agora): quem baixa o histórico decide igual a quem viu ao vivo
-      if (alturaNoHorario(header.time) - e.height > MAX_ATRASO_REDE) return 'bloco da rede velho demais';
+      if (header.time > e.header.time + MAX_ATRASO_S) return 'bloco da rede velho demais para o horário da parte';
+      if (cabecalhoAnterior) {
+        const ea = blocoAnterior(cabecalhoAnterior);
+        if (ea && e.height < ea.height - 1) return 'bloco da rede mais velho que o da parte anterior';
+      }
       if (header.version !== BLOCK_VERSION) return 'versão de bloco desconhecida';
       if (header.bits !== chain.nextBits(e)) return 'dificuldade da rede diferente da exigida';
       if (header.time <= chain.medianTimePast(e)) return 'horário anterior à mediana da rede';

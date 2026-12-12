@@ -99,16 +99,17 @@ export class PoolSessao {
     const nonce = cabecalho.slice(73, 81);
     const ehBloco = hashMeetsTarget(hashPow, cand.alvoRede);
     const { parte, bloco } = cand.finalizar(nonce, ehBloco);
-    const r = await this.cadeia.adicionar(parte);
-    if (r.status !== 'aceita') return { parte: false, bloco: false, motivo: r.motivo || r.status };
-    this.minhas++;
-    await this.relay.publicarParte(parte, r.hex, cand.meta.altura);
+    // Bloco da rede primeiro, sempre: ele vale para a rede mesmo que a parte seja recusada pela pool
+    // (achado A3 da auditoria). A cadeia publica o bloco sozinha pelos relays da rede.
     let blocoOk = false;
     if (bloco) {
-      const rb = await this.chain.addBlock(bloco);
-      blocoOk = String(rb.status).startsWith('aceito');
+      try { const rb = await this.chain.addBlock(bloco); blocoOk = String(rb.status).startsWith('aceito'); } catch { /* segue para a parte */ }
       if (blocoOk) this.blocosAchados++;
     }
+    const r = await this.cadeia.adicionar(parte);
+    if (r.status !== 'aceita') { this.aoMudar(); return { parte: false, bloco: blocoOk, motivo: r.motivo || r.status }; }
+    this.minhas++;
+    await this.relay.publicarParte(parte, r.hex, cand.meta.altura);
     this.aoMudar();
     return { parte: true, bloco: blocoOk };
   }

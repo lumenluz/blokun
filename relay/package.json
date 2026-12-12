@@ -1,1 +1,1 @@
-{ "name": "blokun-relay-server", "private": true, "type": "module", "dependencies": { "ws": "^8.18.0" } }
+{"name":"blokun-relay-server","private":true,"type":"module","dependencies":{"argon2":"^0.44.0","ws":"^8.18.0"}}

@@ -22,7 +22,7 @@ export const PARAMS_POOL = {
   facilidadeMax: 1_000_000n,// o alvo da parte nunca passa de 1.000.000 × o alvo da rede
   facilidadeInicial: 10_000n, // primeira parte: 10.000 × mais fácil que um bloco (pool pequena começa em minutos); o ajuste corrige em poucas partes
   profTios: 3,              // um tio pode ter até 3 de altura abaixo
-  maxFuturo: 2 * 3600,
+  maxFuturo: 4 * 3600 + 600, // folga maior que a regra fixa (bloco até 2 h no futuro + parte até 2 h depois): nunca decide sozinha
   maxOrfas: 3000,           // partes esperando a anterior ou um tio (mais que uma janela inteira)
 };
 
@@ -131,10 +131,12 @@ export class CadeiaDePartes {
     // cada lista recebe no seu próximo endereço livre; lista sem endereço livre fica de fora (o peso dela é dividido entre os demais)
     const destinos = new Map();
     const partes = [];
+    let semDono = 0n;
     for (const p of this.janelaPara(anterior, propria)) {
       if (!destinos.has(p.raiz)) destinos.set(p.raiz, this.destino(p.raiz, header));
       const d = destinos.get(p.raiz);
       if (d) partes.push({ tipo: d.tipo, addr: d.addr, peso: p.peso });
+      else semDono += p.peso;
     }
     const autor = destinos.get(toHex(meta.raiz));
     if (!autor) throw new Error('lista do autor sem endereço livre');
@@ -142,6 +144,7 @@ export class CadeiaDePartes {
       total,
       partes,
       autor,
+      semDono,
       taxa: this.ctx.enderecoTaxa(header),
       semente: await sementeSorteio(header.prev, meta.anterior),
     });
@@ -182,7 +185,8 @@ export class CadeiaDePartes {
       || (this.listas.has(toHex(meta.raiz)) ? null : toHex(meta.raiz));
     if (falta) {
       const fila = this.orfas.get(falta) || [];
-      if (this.nOrfas < this.p.maxOrfas && fila.length < 50 && !fila.some((x) => x.length === bytes.length && x.every((v, i) => v === bytes[i]))) {
+      // só o limite geral: um limite por fila descartava em silêncio as partes de um minerador forte (auditoria A1)
+      if (this.nOrfas < this.p.maxOrfas && !fila.some((x) => x.length === bytes.length && x.every((v, i) => v === bytes[i]))) {
         fila.push(bytes); this.orfas.set(falta, fila); this.nOrfas++;
       }
       return { status: 'órfã', hex };
@@ -224,7 +228,7 @@ export class CadeiaDePartes {
     const h = await this.ctx.powHash(p.cabecalho);
     if (!hashMeetsTarget(h, alvo)) return 'prova de trabalho insuficiente';
     if (header.time > this.ctx.agora() + this.p.maxFuturo) return 'horário no futuro';
-    const r = await this.ctx.redeConfere(header, est.tx);
+    const r = await this.ctx.redeConfere(header, est.tx, ant?.header);
     return r || null;
   }
 
@@ -234,28 +238,45 @@ export class CadeiaDePartes {
    * zona de âncora, aceita a primeira parte como ponto de partida. Retorna a profundidade encontrada.
    */
   async ancorar() {
-    const hexDe = new Map();
-    const hexOf = async (b) => { if (!hexDe.has(b)) hexDe.set(b, toHex(await sha256(b.subarray(1, 82)))); return hexDe.get(b); };
-    const memo = new Map();
-    const fundo = async (k, guarda = 0) => {
-      if (memo.has(k)) return memo.get(k);
-      if (guarda > 5000) return 0;
-      let m = 0;
-      for (const b of this.orfas.get(k) || []) m = Math.max(m, 1 + await fundo(await hexOf(b), guarda + 1));
-      memo.set(k, m);
-      return m;
+    // Escolhe pelo TRABALHO acumulado, não pela quantidade de partes (auditoria C2): uma cadeia falsa de partes
+    // facílimas pode ser mais longa, mas nunca tem mais trabalho que a verdadeira.
+    const info = new Map(); // bytes → { hex, peso }
+    const de = async (b) => {
+      if (!info.has(b)) {
+        let peso = 0n, hex = '';
+        try { const p = decodeParte(b); peso = workOf(compactToTarget(p.meta.bits)); hex = toHex(await sha256(p.cabecalho)); } catch { /* lixo */ }
+        info.set(b, { hex, peso });
+      }
+      return info.get(b);
     };
-    let melhor = null, prof = 0;
-    for (const k of this.orfas.keys()) {
+    const memo = new Map(); // chave que falta → { prof, trabalho } do melhor ramo em cima dela
+    const melhorRamo = async (k, nivel = 0) => {
+      if (memo.has(k)) return memo.get(k);
+      let r = { prof: 0, trabalho: 0n };
+      if (nivel < 5000) for (const b of this.orfas.get(k) || []) {
+        const { hex, peso } = await de(b);
+        if (!hex) continue;
+        const f = await melhorRamo(hex, nivel + 1);
+        const cand = { prof: f.prof + 1, trabalho: f.trabalho + peso };
+        if (cand.trabalho > r.trabalho) r = cand;
+      }
+      memo.set(k, r);
+      return r;
+    };
+    let melhor = null, melhorR = { prof: 0, trabalho: 0n };
+    for (const k of [...this.orfas.keys()]) {
       if (this.partes.has(k) || this.listas.has(k)) continue;
-      const d = await fundo(k);
-      if (d > prof) { prof = d; melhor = k; }
+      const r = await melhorRamo(k);
+      if (r.prof >= this.zona && r.trabalho > melhorR.trabalho) { melhor = k; melhorR = r; }
     }
-    if (!melhor || prof < this.zona) return prof;
+    if (!melhor) {
+      let maior = 0; for (const k of this.orfas.keys()) maior = Math.max(maior, (await melhorRamo(k)).prof);
+      return maior;
+    }
     const filhos = this.orfas.get(melhor);
     this.orfas.delete(melhor); this.nOrfas -= filhos.length;
     for (const b of filhos) await this.adicionar(b, { ancora: true });
-    return prof;
+    return melhorR.prof;
   }
 
   async _conferir({ p, est, meta, header, ant, genesis }) {
@@ -270,7 +291,7 @@ export class CadeiaDePartes {
     if (ant && header.time <= this.medianaTempo(ant)) return 'horário anterior à mediana das últimas partes';
     if (header.time > this.ctx.agora() + this.p.maxFuturo) return 'horário no futuro';
     // regra 4: coerência com a rede principal
-    const r = await this.ctx.redeConfere(header, est.tx);
+    const r = await this.ctx.redeConfere(header, est.tx, ant?.header);
     if (r) return r;
     // regra 7: endereço nunca pago
     // regra 7: a lista do autor precisa ter um endereço que nunca recebeu
@@ -281,6 +302,8 @@ export class CadeiaDePartes {
     // regra 6: coinbase determinística (inclui a taxa de 2%)
     const saidas = est.tx.outputs;
     const total = saidas.reduce((s, o) => s + BigInt(o.value), 0n);
+    // a recompensa declarada não pode ser menor que a do bloco (senão zera a taxa e queima o prêmio dos outros: achado A2)
+    if (this.ctx.recompensa && total < BigInt(this.ctx.recompensa(est.tx.coinbase.height))) return 'coinbase com recompensa menor que a do bloco';
     let esperado;
     try { esperado = (await this.coinbaseEsperada({ anterior: ant, meta, header, total })).saidas; }
     catch (e) { return 'coinbase impossível: ' + e.message; }

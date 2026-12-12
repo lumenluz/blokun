@@ -20,7 +20,7 @@ const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 };
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
 const PORT = 7790 + Math.floor(Math.random() * 100);
 const dir = mkdtempSync(join(tmpdir(), 'pool-e2e-'));
-const srv = spawn(process.execPath, ['--no-warnings', 'relay/server.mjs'], { env: { ...process.env, PORT: String(PORT), DB: join(dir, 'r.db'), UPSTREAM: '', NET_TAG: NET.id, POOL: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = spawn(process.execPath, ['--no-warnings', 'relay/server.mjs'], { env: { ...process.env, PORT: String(PORT), DB: join(dir, 'r.db'), UPSTREAM: '', NET_TAG: NET.id, POOL: '1', POW_VERIFY: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((ok, falha) => { srv.stdout.on('data', (d) => /ouvindo|escutando|listening|7\d\d\d/i.test(String(d)) && ok()); srv.stderr.on('data', (d) => process.stderr.write(d)); setTimeout(ok, 2500); });
 
 try {
@@ -82,6 +82,12 @@ try {
   for (let i = 0; i < 50 && A.relay.confirmadas < partes; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(A.relay.confirmadas, partes, 'todas as partes confirmadas pelo relay');
   assert.equal(A.relay.pendentes.size, 0);
+  // aparelho que entra depois (auditoria A1): baixa listas, depois partes, e chega à mesma ponta
+  const C = await sessao('C').iniciar();
+  for (let i = 0; i < 80 && !(C.pronta && C.cadeia.ponta?.hex === A.cadeia.ponta.hex); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(C.cadeia.ponta?.hex, A.cadeia.ponta.hex, 'quem entra depois chega à mesma ponta');
+  assert.equal(C.cadeia.nOrfas, 0, 'nada ficou esperando');
+  C.parar();
   const r = A.resumo();
   assert.ok(r.fracao > 0.99, 'A é o único minerador');
   console.log(`✓ pool ponta a ponta: ${partes} partes, ${blocos} blocos; B acompanhou pelo relay e concorda; nenhum endereço repetido`);
