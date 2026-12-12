@@ -210,10 +210,10 @@ await t('Coerência com a rede: o contexto pode recusar (regra 4)', async () => 
   assert.equal(r.status, 'inválida'); assert.match(r.motivo, /velho/);
 });
 
-await t('Primeira parte começa 20× mais fácil que um bloco (sem enxurrada no lançamento)', async () => {
+await t('Primeira parte começa 10.000× mais fácil que um bloco', async () => {
   const c = nova();
   const bitsRedeDificil = targetToCompact(1n << 200n);
-  assert.equal(compactToTarget(c.proxBits(null, bitsRedeDificil)), compactToTarget(targetToCompact((1n << 200n) * 20n)));
+  assert.equal(compactToTarget(c.proxBits(null, bitsRedeDificil)), compactToTarget(targetToCompact((1n << 200n) * 10_000n)));
 });
 
 await t('Alvo nunca fica mais fácil que 1.000.000 × o alvo da rede, mesmo com partes muito lentas', async () => {

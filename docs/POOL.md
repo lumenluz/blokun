@@ -108,7 +108,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 - Alvo: **1 parte a cada 30 segundos** para a pool inteira (aprovado). Um minerador acha partes na proporção da força dele dentro da pool. Exemplo: numa pool com 50 kH/s no total, um minerador de 300 H/s acha uma parte a cada ~83 minutos, em média. Se a pool crescer muito, as partes de quem é pequeno ficam mais espaçadas; nesse caso, uma segunda cadeia de partes mais fácil ("pool mini", como na P2Pool do Monero) pode ser criada depois.
 - Janela PPLNS: **N = 720 partes** (~6 horas, aprovado). Quem minera em pedaços do dia continua recebendo por algumas horas depois de parar.
 - Ajuste LWMA com janela de 60 partes, igual ao da rede.
-- **Primeira parte:** começa com alvo 20× mais fácil que o da rede (como se a pool fosse a rede inteira), e o ajuste alivia até chegar a 1 parte a cada 30 s. *(Correção da v0.2, achada no simulador: começar no alvo mais fácil permitido gerava milhares de partes por segundo no lançamento, todas brigando entre si, e favorecia quem estivesse online no primeiro segundo.)*
+- **Primeira parte:** começa com alvo 10.000× mais fácil que o da rede, e o ajuste corrige em poucas partes até chegar a 1 parte a cada 30 s. *(Ajuste no lançamento do beta, antes da primeira parte existir: com 20× a primeira parte levaria cerca de 19 horas num navegador.)* *(Correção da v0.2, achada no simulador: começar no alvo mais fácil permitido gerava milhares de partes por segundo no lançamento, todas brigando entre si, e favorecia quem estivesse online no primeiro segundo.)*
 - Alvo mínimo de parte: nunca mais fácil que 1/1.000.000 do alvo da rede. Isso limita o volume de partes falsas que um atacante consegue gerar.
 
 ## Transporte

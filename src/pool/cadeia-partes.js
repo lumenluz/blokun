@@ -20,7 +20,7 @@ export const PARAMS_POOL = {
   lwmaN: 60,                // janela do ajuste
   janela: 720,              // PPLNS: ~6 horas
   facilidadeMax: 1_000_000n,// o alvo da parte nunca passa de 1.000.000 × o alvo da rede
-  facilidadeInicial: 20n,   // primeira parte: 20 × o alvo da rede (como se a pool fosse a rede inteira); o ajuste alivia depois
+  facilidadeInicial: 10_000n, // primeira parte: 10.000 × mais fácil que um bloco (pool pequena começa em minutos); o ajuste corrige em poucas partes
   profTios: 3,              // um tio pode ter até 3 de altura abaixo
   maxFuturo: 2 * 3600,
   maxOrfas: 3000,           // partes esperando a anterior ou um tio (mais que uma janela inteira)
