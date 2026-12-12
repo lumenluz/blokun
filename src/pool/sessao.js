@@ -71,6 +71,16 @@ export class PoolSessao {
 
   get pronta() { return !!this.relay?.pronto; }
 
+  /** Blocos da cadeia principal achados pela pool (coinbase com o selo BKP1). */
+  get blocosPool() {
+    let n = 0;
+    for (let h = Math.max(1, this.chain.height - 5000); h <= this.chain.height; h++) {
+      const ex = this.chain.entryAt(h)?.txs?.[0]?.tx?.coinbase?.extra;
+      if (ex && ex.length === 36 && ex[0] === 66 && ex[1] === 75 && ex[2] === 80 && ex[3] === 49) n++;
+    }
+    return n;
+  }
+
   /** Monta o bloco candidato da pool para minerar agora. */
   async candidato() {
     if (this.livres() < TROCAR_COM) await this._garantirLista();

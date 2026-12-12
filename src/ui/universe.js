@@ -53,11 +53,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
   // ---------- Pool (beta) ----------
   const poolBtn=h('button',{class:'material-command main-pool','aria-label':'Pool de mineração','aria-expanded':'false',title:'Pool de mineração',onclick:()=>togglePool()},materialIcon('pool',27));
-  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—')};
+  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},'')};
   const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},'Minerar na pool');
   const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':'Pool de mineração'},
     h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':'Fechar pool',onclick:()=>togglePool(false)},'×')),
-    h('div',{class:'pool-estimate'},h('small',{},'sua parte no próximo bloco da pool'),h('div',{},poolEl.estim,h('small',{},'BLUN'))),
+    h('div',{class:'pool-estimate'},h('small',{},'se a pool achar o próximo bloco, você recebe ≈'),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
     h('div',{class:'pool-grid'},
       h('div',{},h('small',{},'sua força'),poolEl.eu),h('div',{},h('small',{},'força da pool'),poolEl.pool),
       h('div',{},h('small',{},'partes · 6 h'),poolEl.partes),h('div',{},h('small',{},'sua fatia'),poolEl.fatia)),
@@ -105,6 +105,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.pool.textContent=r.forcaPool?fmtRate(r.forcaPool):'—';
     poolEl.partes.textContent=number(r.minhasNaJanela);
     poolEl.fatia.textContent=(r.fracao*100).toLocaleString('pt-BR',{maximumFractionDigits:r.fracao<0.01?3:1})+'%';
+    poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'ainda sem bloco · estimativa, não é saldo';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
     poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.minhas)} partes suas nesta sessão`:'Pronta.';
   }
