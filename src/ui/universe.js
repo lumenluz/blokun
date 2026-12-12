@@ -10,6 +10,7 @@ import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
 import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
+import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -50,7 +51,64 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
-  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine);
+  // ---------- Pool (beta) ----------
+  const poolBtn=h('button',{class:'material-command main-pool','aria-label':'Pool de mineração','aria-expanded':'false',title:'Pool de mineração',onclick:()=>togglePool()},materialIcon('pool',27));
+  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—')};
+  const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},'Minerar na pool');
+  const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':'Pool de mineração'},
+    h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':'Fechar pool',onclick:()=>togglePool(false)},'×')),
+    h('div',{class:'pool-estimate'},h('small',{},'sua parte no próximo bloco da pool'),h('div',{},poolEl.estim,h('small',{},'BLUN'))),
+    h('div',{class:'pool-grid'},
+      h('div',{},h('small',{},'sua força'),poolEl.eu),h('div',{},h('small',{},'força da pool'),poolEl.pool),
+      h('div',{},h('small',{},'partes · 6 h'),poolEl.partes),h('div',{},h('small',{},'sua fatia'),poolEl.fatia)),
+    poolGo,poolEl.status,
+    h('p',{class:'pool-note'},'Sem custódia: cada bloco da pool paga direto na sua carteira, num endereço novo. Taxa de 2% para o criador do projeto. O recebido passa por 100 blocos de maturação.'));
+  let poolOpen=false,poolBusy=false,poolTimer=0;
+  function togglePool(open=!poolOpen){
+    poolOpen=open;poolCard.hidden=!open;poolBtn.setAttribute('aria-expanded',String(open));
+    if(open){closeWallet();refreshPool();if(!poolTimer)poolTimer=setInterval(refreshPool,2000);}
+    else if(poolTimer){clearInterval(poolTimer);poolTimer=0;}
+  }
+  cleanup.add(()=>{if(poolTimer)clearInterval(poolTimer);});
+  const fmtRate=v=>v>=1e6?(v/1e6).toLocaleString('pt-BR',{maximumFractionDigits:2})+' MH/s':v>=1e3?(v/1e3).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kH/s':Math.round(v).toLocaleString('pt-BR')+' H/s';
+  async function abrirSessao(){
+    if(ctx.pool)return ctx.pool;
+    const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
+    const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
+      novosEnderecos:async n=>{const out=[];for(let i=0;i<n;i++)out.push({tipo:1,addr:await wallet.newAddress('pool')});return out;}});
+    await s.iniciar();
+    ctx.pool=s;return s;
+  }
+  async function togglePoolMining(){
+    if(poolBusy)return;
+    if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return;}
+    if(wallet.locked){toast('Destrave a carteira primeiro','err');return;}
+    if(!POOL_LIGADA()){toast('A pool abre em instantes · atualize a página daqui a pouco','err');return;}
+    poolBusy=true;refreshPool();
+    try{
+      const s=await abrirSessao();
+      for(let i=0;i<60&&!s.pronta;i++){poolEl.status.textContent='Baixando as partes das últimas 6 h…';await new Promise(r=>setTimeout(r,1000));}
+      if(miner.running)miner.stop();
+      miner.usarPool(s);
+      await toggleMining(true);
+    }catch(e){toast(e.message,'err');miner.usarPool(null);}
+    finally{poolBusy=false;refreshPool();}
+  }
+  function refreshPool(){
+    if(!poolOpen)return;
+    const s=ctx.pool,ativo=!!(miner.pool&&miner.running);
+    poolGo.textContent=poolBusy?'Conectando…':ativo?'Parar':'Minerar na pool';poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
+    poolBtn.dataset.active=String(ativo);
+    if(!s){poolEl.status.textContent=POOL_LIGADA()?'Mineração em grupo, à prova de quem pula de pool (janela de 6 h).':'Abrindo em instantes.';return;}
+    const r=s.resumo();
+    poolEl.eu.textContent=ativo?fmtRate(miner.hashrate||0):'—';
+    poolEl.pool.textContent=r.forcaPool?fmtRate(r.forcaPool):'—';
+    poolEl.partes.textContent=number(r.minhasNaJanela);
+    poolEl.fatia.textContent=(r.fracao*100).toLocaleString('pt-BR',{maximumFractionDigits:r.fracao<0.01?3:1})+'%';
+    poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
+    poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.minhas)} partes suas nesta sessão`:'Pronta.';
+  }
+  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
@@ -65,7 +123,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function toggleWallet(force){
     if(force===false||(!walletPanel.hidden&&force!==true)){closeWallet();return;}
     if(!walletPanel.hidden)return;
-    commands.open=false;
+    commands.open=false;if(poolOpen)togglePool(false);
     walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
     const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
     let historyTab='transferencias', historyPage=25, previous='';
@@ -115,8 +173,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('p',{class:'wallet-miner-note'},'Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.'),btn);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
-  async function toggleMining(){
+  async function toggleMining(viaPool=false){
     if(disposed||wallet.locked||document.hidden)return;
+    // a picareta minera sozinho; a pool liga pelo card dela
+    if(!viaPool&&miner.pool&&!miner.running&&!miningBusy)miner.usarPool(null);
     if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
     if(miner.running){miner.stop();refresh();return;}
     miningBusy=true;miningError='';const token=++miningIntent;refresh();
@@ -160,7 +220,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(s&&s%300===0)void reloadIfNewBuild();};
   let launchTimer=launchWait(chain.net)?setInterval(tickLaunch,1000):0;tickLaunch();
   cleanup.add(()=>{if(launchTimer)clearInterval(launchTimer);});
-  root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,dock,walletPanel);
+  root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,dock,walletPanel,poolCard);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
@@ -383,7 +443,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
-  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();refreshPool();},
+    onShare:(res)=>{if(res.bloco){foundAt=performance.now();rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'A pool achou um bloco!'));toast('Bloco da pool! Seu pagamento entra em maturação','ok');}
+      else if(!res.parte&&res.motivo)console.warn('[Blokun/pool] parte recusada:',res.motivo);refreshPool();refresh();},
+    onError:(e)=>{toast(e.message,'err');refreshPool();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;

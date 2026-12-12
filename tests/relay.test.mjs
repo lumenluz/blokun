@@ -103,3 +103,16 @@ console.log('✓ relay: guarda bloco válido (uma cópia por bloco), recusa adul
   assert.equal(c2.out.at(-1)[2], false, 'hash da parte conferido');
   console.log('✓ relay: partes da pool só no relay próprio, com hash conferido e repasse ao vivo');
 }
+{
+  const lista = new Uint8Array(2 + 33 * 2); lista[0] = 1; lista[1] = 2; lista[2] = 1; lista[35] = 1; lista.set(crypto.getRandomValues(new Uint8Array(32)), 3); lista.set(crypto.getRandomValues(new Uint8Array(32)), 36);
+  const raiz = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', lista)));
+  const ev = await makeEvent(sk, 4750, [['t', NET.id], ['x', raiz]], toBase64(lista));
+  const relayPool = new Relay(ctx, { POOL: '1' });
+  const c = ws(); c.serializeAttachment({ subs: {}, ip: '4.4.4.4' });
+  await relayPool.webSocketMessage(c, JSON.stringify(['EVENT', ev]));
+  assert.deepEqual(c.out.at(-1).slice(0, 3), ['OK', ev.id, true]);
+  const c2 = ws(); c2.serializeAttachment({ subs: {}, ip: '5.5.5.5' });
+  await relay.webSocketMessage(c2, JSON.stringify(['EVENT', ev]));
+  assert.equal(c2.out.at(-1)[2], false, 'relay comum recusa lista da pool');
+  console.log('✓ relay: listas de endereços da pool só no relay próprio, raiz conferida');
+}

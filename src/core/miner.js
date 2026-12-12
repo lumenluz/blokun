@@ -34,7 +34,7 @@ function workerMain() {
           b[77] = n >>> 24; b[78] = (n >>> 16) & 255; b[79] = (n >>> 8) & 255; b[80] = n & 255;
           const h = NobleArgon2.argon2id(b, salt, { t: pow.time, m: pow.memoryKiB, p: pow.parallelism, dkLen: 32 });
           lastHash = h;
-          if (le(h, target)) { running = false; self.postMessage({ type: 'found', header: b }); break; }
+          if (le(h, target)) { running = false; self.postMessage({ type: 'found', header: b, hash: h }); break; }
         }
       } else {
         const bufs = new Array(BATCH), proms = new Array(BATCH);
@@ -47,7 +47,7 @@ function workerMain() {
         const res = await Promise.all(proms);
         lastHash = new Uint8Array(res[BATCH - 1]);
         for (let i = 0; i < BATCH; i++) {
-          if (le(new Uint8Array(res[i]), target)) { running = false; self.postMessage({ type: 'found', header: bufs[i] }); break; }
+          if (le(new Uint8Array(res[i]), target)) { running = false; self.postMessage({ type: 'found', header: bufs[i], hash: new Uint8Array(res[i]) }); break; }
         }
       }
       lo = (lo + BATCH) >>> 0; count += BATCH;
@@ -78,6 +78,17 @@ export class Miner {
     chain.onChange((ev) => { if (this.running && !this.submitting && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
   }
 
+  /** Liga (sessão) ou desliga (null) a mineração pela pool. Vale a partir da próxima rodada. */
+  usarPool(sessao) {
+    this.pool = sessao || null;
+    clearInterval(this.poolTimer);
+    if (this.pool) this.poolTimer = setInterval(() => {
+      // a ponta da cadeia de partes mudou: recomeça em cima da nova (senão a parte vira ramo lateral)
+      if (this.running && !this.submitting && this.template?.pool && this.pool.cadeia?.ponta?.hex !== this.templateParte) this._round();
+    }, 1500);
+    if (this.running) this._round();
+  }
+
   get hashrate() { let s = 0; for (const v of this.rates.values()) s += v; return s; }
 
   async start({ threads = 1 } = {}) {
@@ -93,10 +104,19 @@ export class Miner {
     if (!this.running || this.submitting) return;
     this._kill();
     const token = ++this.roundEpoch; const generation = this.epoch;
-    const addr = this.addr || await this.wallet.minerAddress();
-    if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
-    this.addr = addr;
-    const tpl = await this.chain.template(addr, 'Blokun');
+    let tpl;
+    if (this.pool) {
+      let cand;
+      try { cand = await this.pool.candidato(); }
+      catch (e) { this.h.onError?.(e); this.stop(); return; }
+      tpl = { pool: true, cand, headerBytes: cand.cabecalho, target: cand.alvoParte, height: cand.altura, header: null, txs: [] };
+      this.templateParte = this.pool.cadeia.ponta?.hex;
+    } else {
+      const addr = this.addr || await this.wallet.minerAddress();
+      if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
+      this.addr = addr;
+      tpl = await this.chain.template(addr, 'Blokun');
+    }
     if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
     this.template = tpl; this.templateTip = this.chain.tipHex;
     this.h.onTemplate?.(tpl);
@@ -111,6 +131,13 @@ export class Miner {
         if (m.type === 'found') {
           this.roundId = null; this._kill();
           const header = new Uint8Array(m.header);
+          if (tpl.pool) {
+            this.submitting = true;
+            let res; try { res = await this.pool.entregar(tpl.cand, header, new Uint8Array(m.hash)); } catch (err) { res = { parte: false, bloco: false, motivo: err.message }; } finally { this.submitting = false; }
+            this.h.onShare?.(res, tpl);
+            if (this.running) void this._round();
+            return;
+          }
           const bytes = encodeBlock(decodeHeaderLite(header, tpl.header), tpl.txs);
           this.addr = null; this.submitting = true;
           let r; try { r = await this.chain.addBlock(bytes); } finally { this.submitting = false; }

@@ -2102,11 +2102,13 @@ var nobleSchnorr = (() => {
 
 const KINDS = new Set([4747, 4748]);
 const KIND_POOL = 4749;                // partes da pool: só no relay próprio (POOL=1), nunca no da Cloudflare
-const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000 };
+const KIND_LISTA = 4750;               // lista de endereços de um minerador da pool (idem)
+const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
+const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };
 const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
 const SIG = 1120, OUT = 8 + 1 + 32;
-const RATE = { 4747: 60, 4748: 60, 4749: 40 };   // eventos por minuto por IP
+const RATE = { 4747: 60, 4748: 60, 4749: 40, 4750: 10 };   // eventos por minuto por IP
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -2116,7 +2118,7 @@ async function sha256(u8) { return new Uint8Array(await crypto.subtle.digest('SH
 
 async function check(ev, pool = false) {
   if (!ev || typeof ev !== 'object') return 'invalid: evento';
-  if (!KINDS.has(ev.kind) && !(pool && ev.kind === KIND_POOL)) return 'blocked: só blocos e pagamentos Blokun';
+  if (!KINDS.has(ev.kind) && !(pool && POOL_KINDS.has(ev.kind))) return 'blocked: só blocos e pagamentos Blokun';
   if (!/^[a-f0-9]{64}$/.test(ev.id) || !/^[a-f0-9]{64}$/.test(ev.pubkey) || !/^[a-f0-9]{128}$/.test(ev.sig)) return 'invalid: campos';
   if (!Number.isSafeInteger(ev.created_at) || !Array.isArray(ev.tags) || typeof ev.content !== 'string') return 'invalid: campos';
   if (ev.created_at > Date.now() / 1000 + 600) return 'invalid: data no futuro';
@@ -2131,7 +2133,11 @@ async function check(ev, pool = false) {
   catch { return 'invalid: assinatura'; }
   let bytes;
   try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
-  if (ev.kind === KIND_POOL) {
+  if (ev.kind === KIND_LISTA) {
+    // lista: versão 1 | n | n × 33 bytes; x = SHA-256 da lista (a "raiz" que as partes citam)
+    if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
+    if (hex(await sha256(bytes)) !== x) return 'invalid: raiz da lista';
+  } else if (ev.kind === KIND_POOL) {
     // parte da pool: versão 1 + cabeçalho; x = SHA-256 do cabeçalho. A validade completa quem confere é cada minerador.
     if (bytes.length < 82 || bytes[0] !== 1) return 'invalid: parte';
     if (hex(await sha256(bytes.subarray(1, 82))) !== x) return 'invalid: hash da parte';
@@ -2220,7 +2226,7 @@ export class Relay {
   }
 
   async onEvent(ws, ev) {
-    if ((KINDS.has(ev?.kind) || ev?.kind === KIND_POOL) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
+    if ((KINDS.has(ev?.kind) || POOL_KINDS.has(ev?.kind)) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
     const err = await check(ev, this.pool);
     if (err) return this.send(ws, ['OK', ev?.id ?? '', false, err]);
     // Já guardado? Pelo id do evento ou, para blocos e pagamentos, pelo hash (x): a mesma coisa
