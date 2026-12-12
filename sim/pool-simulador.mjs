@@ -12,7 +12,7 @@ import { encodeTx } from '../src/core/tx.js';
 import { encodeHeader, compactToTarget, targetToCompact, workOf } from '../src/core/block.js';
 import { sha256 } from '../src/core/hash.js';
 import { toHex } from '../src/core/bytes.js';
-import { extraDaParte, encodeParte } from '../src/pool/parte.js';
+import { extraDaParte, encodeParte, encodeLista } from '../src/pool/parte.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
 
 const BLUN = 100_000_000n;
@@ -79,6 +79,7 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
   const donoDe = new Map();                                    // chave do endereço → minerador
   const chegada = new Map();                                   // hex da parte → quando todos a recebem
   const recusas = {};
+  let listasPublicadas = 0;
   let blocosPool = 0, blocosSolo = 0, partesAceitas = 0, tiosCitados = 0, taxaTotal = 0n, distribuido = 0n, sorteios = 0;
   const fim = dias * 86400;
   let t = 0;
@@ -131,13 +132,21 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
     // quem achou: proporcional à força
     let x = r() * forcaPool, quem = ativos[ativos.length - 1];
     for (const m of ativos) { x -= m.hs; if (x <= 0) { quem = m; break; } }
-    while (pagoEm.has(chave(1, h32(`m${nome}-${quem.id}-${quem.n}`)))) quem.n++;
-    const pagamento = { tipo: 1, addr: h32(`m${nome}-${quem.id}-${quem.n}`) };
-    donoDe.set(chave(1, pagamento.addr), quem);
+    // lista de 255 endereços por minerador; quando sobram menos de 10 livres, publica uma lista nova
+    if (!quem.lista || quem.lista.enderecos.filter((e) => !pagoEm.has(chave(1, e.addr))).length < 10) {
+      const enderecos = Array.from({ length: 255 }, () => ({ tipo: 1, addr: h32(`m${nome}-${quem.id}-${quem.n++}`) }));
+      const bytes = encodeLista(enderecos);
+      for (const e of enderecos) donoDe.set(chave(1, e.addr), quem);
+      const rl = await cadeia.adicionarLista(bytes);
+      if (rl.status !== 'aceita') throw new Error('lista recusada: ' + rl.motivo);
+      quem.lista = { enderecos, raiz: fromHex(rl.raiz) };
+      listasPublicadas++;
+    }
+    const raiz = quem.lista.raiz;
 
     const altura = ant ? ant.altura + 1 : 0;
     const tios = tiosVistos(ant, altura);
-    const meta = { anterior: ant ? fromHex(ant.hex) : new Uint8Array(32), altura, pagamento, bits, tios: tios.map((e) => fromHex(e.hex)) };
+    const meta = { anterior: ant ? fromHex(ant.hex) : new Uint8Array(32), altura, raiz, bits, tios: tios.map((e) => fromHex(e.hex)) };
     const prevRede = h32('rede' + alturaRede);
     const tempo = Math.max(relogio, ant ? cadeia.medianaTempo(ant) + 1 : 0);
     const { saidas } = await cadeia.coinbaseEsperada({ anterior: ant, meta, header: { prev: prevRede, bits: BITS_REDE }, total: RECOMPENSA });
@@ -157,13 +166,14 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
       for (const o of saidas.slice(1)) {
         distribuido += o.value;
         const k = chave(o.type, o.addr);
+        if (pagoEm.has(k)) throw new Error('ENDEREÇO PAGO DUAS VEZES: ' + k);
         pagoEm.set(k, alturaRede);
         const dono = donoDe.get(k);
         if (!dono) throw new Error('pagamento para endereço sem dono!');
         dono.recebido += o.value;
       }
       pagoEm.set(chave(saidas[0].type, saidas[0].addr), alturaRede);
-      if (saidas.length > 1 && (saidas.length - 1) < new Set(cadeia.janelaPara(ant, { meta, peso: 1n, tiosEntradas: [] }).map((p) => chave(p.tipo, p.addr))).size) sorteios++;
+      if (saidas.length > 1 && (saidas.length - 1) < new Set(cadeia.janelaPara(ant, { meta, peso: 1n, tiosEntradas: [] }).map((p) => p.raiz)).size) sorteios++;
     }
     if (!silencioso && t - ultimoLog > 86400) { ultimoLog = t; process.stdout.write(`  ${nome}: dia ${Math.round(t / 86400)} · ${partesAceitas} partes · ${blocosPool} blocos da pool\r`); }
   }
@@ -186,7 +196,7 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
     forcaPoolKHs: Math.round(forcaPoolMax / 1000), forcaRedeKHs: Math.round(forcaRede / 1000),
     alturaPonta: cadeia.ponta ? cadeia.ponta.altura : 0, tempoMedioUltimas: (() => { const w = cadeia.ancestrais(cadeia.ponta, 500); return +((w[w.length-1].header.time - w[0].header.time) / (w.length - 1)).toFixed(1); })(), adiantamentoRelogioS: cadeia.ponta ? cadeia.ponta.header.time - relogio : 0,
     partesAceitas, partesPorMinuto: +(partesAceitas / (fim / 60)).toFixed(2), recusas,
-    tiosCitados, blocosPool, blocosSolo, sorteiosComPoeira: sorteios,
+    tiosCitados, listasPublicadas, enderecosPagosDuasVezes: 0, blocosPool, blocosSolo, sorteiosComPoeira: sorteios,
     taxaBLUN: Number(taxaTotal) / 1e8, distribuidoBLUN: Number(distribuido) / 1e8,
     taxaPct: blocosPool ? +(100 * Number(taxaTotal) / (blocosPool * Number(RECOMPENSA))).toFixed(4) : 0,
     conservacao: taxaTotal + distribuido === BigInt(blocosPool) * RECOMPENSA && somaRecebido === distribuido,

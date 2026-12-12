@@ -1,4 +1,4 @@
-# Pool Blokun — especificação (rascunho v0.2)
+# Pool Blokun — especificação (v0.3)
 
 > **Rascunho em desenvolvimento.** Nada aqui está ativo. A pool só abre ao público depois de passar por todas as fases de teste descritas no fim deste documento.
 
@@ -30,6 +30,18 @@ A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criad
 - **Endereços da taxa:** cada endereço do Blokun só gasta uma vez (W-OTS+), então a taxa não pode cair sempre no mesmo endereço. O criador publica uma **lista de endereços** (arquivo `pool-taxa-enderecos.txt`, gerado pela carteira dele). A impressão digital SHA-256 da lista fica gravada no software da pool. Em cada bloco, o endereço da taxa é **o primeiro da lista que ainda não recebeu nenhuma saída na cadeia principal** até o bloco `prev`. Qualquer participante calcula o mesmo endereço.
 - **Lista acabando:** quando faltarem menos de 100 endereços livres, o software avisa. A lista nova chega numa nova versão do software da pool, com nova impressão digital, anunciada publicamente.
 
+## Lista de endereços do minerador (v0.3)
+
+Cada endereço do Blokun só gasta uma vez (W-OTS+). A janela de 6 horas paga as mesmas partes em **vários blocos seguidos**, então pagar sempre o mesmo endereço deixaria moedas travadas a partir do segundo pagamento. *(Defeito da v0.2, achado na integração; os testes conferiam a divisão, não o gasto depois.)*
+
+- Cada minerador publica **uma vez** uma lista de até 255 endereços dele (evento Nostr kind 4750). A **raiz** da lista é o SHA-256 dos bytes dela.
+- A parte não traz um endereço: traz a **raiz** da lista (dentro da meta, coberta pela prova de trabalho).
+- Em cada bloco da pool, cada lista recebe no **primeiro endereço dela que ainda não recebeu nada** na cadeia principal até o bloco anterior. Assim, quem continua na janela recebe a cada bloco num endereço novo.
+- **Regra 7 (nova):** a lista do autor precisa ter pelo menos um endereço livre. Lista com endereço da taxa é recusada.
+- Se a lista de alguém acabar com peso ainda na janela, esse peso é dividido entre os demais. O minerador oficial publica uma lista nova quando sobram menos de 10 endereços livres, então isso não acontece com quem usa o software.
+- Outra pessoa pode citar a lista de alguém numa parte dela: isso só **dá** dinheiro ao dono da lista, nunca tira.
+- Testado: em 8 blocos seguidos, nenhum endereço recebeu duas vezes; e no simulador, centenas de blocos sem nenhum pagamento repetido.
+
 ## Por que não muda a rede
 
 A recompensa de um bloco (coinbase) já aceita **até 255 saídas**. Um bloco achado pela pool é um bloco comum cuja coinbase paga várias pessoas. Os nós que não participam da pool veem só um bloco válido. Se a pool tiver um defeito, o pior caso é **dividir errado dentro da pool**. Ela não consegue criar moeda nem burlar a rede, porque cada bloco passa pelas mesmas verificações de sempre.
@@ -52,7 +64,7 @@ meta da parte:
   versão (1)
   hash da parte anterior (32)          ← zero na primeira parte
   altura na cadeia de partes (4)
-  endereço de pagamento do autor (33: tipo + 32)
+  raiz da lista de endereços do autor (32)
   alvo da cadeia de partes (4, compacto)
   até 3 "tios" (partes válidas que ficaram de fora por atraso), por hash (32 cada)
 ```
@@ -75,7 +87,7 @@ Cada participante confere, para toda parte recebida:
 4. **Cabeçalho coerente com a rede:** `prev` aponta para um bloco válido da cadeia principal com no máximo 2 blocos de atraso em relação à ponta; `bits` é o exigido pela rede para aquele `prev`; o horário respeita as regras da rede.
 5. **Raiz de Merkle:** a raiz do cabeçalho confere com a coinbase mais o ramo informado.
 6. **Coinbase determinística:** as saídas da coinbase são **exatamente** a saída da taxa (2%) mais as que o algoritmo de divisão (abaixo) calcula a partir da janela que termina na parte anterior, mais a própria parte. Qualquer diferença invalida a parte. É isso que impede alguém de minerar "pela pool" pagando só a si mesmo.
-7. **Endereço novo:** o endereço de pagamento da meta **nunca recebeu** pagamento em um bloco anterior da pool (regra W-OTS+: cada endereço assina uma vez; a carteira troca de endereço depois de cada pagamento).
+7. **Lista com endereço livre:** a lista do autor tem pelo menos um endereço que nunca recebeu (ver "Lista de endereços do minerador").
 8. **Tios:** no máximo 3; cada tio é uma parte válida, de altura até 3 abaixo, de um ramo irmão (a parte anterior dele está na linha), que não está na cadeia nem já foi citada como tio.
 
 Observação: a soma das saídas da coinbase de uma parte não é comparada com as taxas das transações (a parte não carrega as outras transações). Se alguém inflar o total, o bloco é recusado pela rede comum, e a pessoa só perde a própria chance de bloco. A divisão continua proporcional.

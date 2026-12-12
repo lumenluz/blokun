@@ -8,6 +8,7 @@ import { encodeHeader, compactToTarget, targetToCompact, hashMeetsTarget } from 
 import { sha256 } from '../src/core/hash.js';
 import { extraDaParte, encodeParte, decodeParte } from '../src/pool/parte.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
+import { listaDe, comListas } from './pool-listas.mjs';
 
 const BLUN = 100_000_000n;
 const LIMITE = 1n << 251n;
@@ -23,13 +24,14 @@ let ok = 0;
 const t = async (nome, fn) => { await fn(); ok++; console.log('✓', nome); };
 
 function nova() {
-  return new CadeiaDePartes({ limite: LIMITE, contexto: {
+  return comListas(new CadeiaDePartes({ limite: LIMITE, contexto: {
     powHash: (b) => sha256(b), redeConfere: async () => null, jaPago: () => false,
-    ehEnderecoTaxa: (k) => k === '01' + hex(end('taxa').addr), enderecoTaxa: () => end('taxa'), agora: () => 2_000_000_000 } });
+    ehEnderecoTaxa: (k) => k === '01' + hex(end('taxa').addr), enderecoTaxa: () => end('taxa'), agora: () => 2_000_000_000 } }));
 }
 
 async function minerar(c, { ant, pag, tempo, tios = [] }) {
-  const meta = { anterior: ant ? fromHex(ant.hex) : new Uint8Array(32), altura: ant ? ant.altura + 1 : 0, pagamento: pag, bits: c.proxBits(ant, BITS_REDE), tios: tios.map((x) => fromHex(x.hex)) };
+  await c.adicionarLista(listaDe([pag]).bytes);
+  const meta = { anterior: ant ? fromHex(ant.hex) : new Uint8Array(32), altura: ant ? ant.altura + 1 : 0, raiz: listaDe([pag]).raiz, bits: c.proxBits(ant, BITS_REDE), tios: tios.map((x) => fromHex(x.hex)) };
   const { saidas } = await c.coinbaseEsperada({ anterior: ant, meta, header: { prev: PREV, bits: BITS_REDE }, total: 50n * BLUN });
   const coinbase = encodeTx({ coinbase: { height: 9, extra: await extraDaParte(meta) }, outputs: saidas });
   const merkle = await sha256(coinbase);
@@ -71,7 +73,7 @@ async function gerarHistoria(n) {
 
 const resumoCoinbase = async (c) => {
   const p = c.ponta;
-  const { saidas } = await c.coinbaseEsperada({ anterior: p, meta: { anterior: fromHex(p.hex), altura: p.altura + 1, pagamento: end('m0'), bits: c.proxBits(p, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 50n * BLUN });
+  const { saidas } = await c.coinbaseEsperada({ anterior: p, meta: { anterior: fromHex(p.hex), altura: p.altura + 1, raiz: listaDe([end('m0')]).raiz, bits: c.proxBits(p, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 50n * BLUN });
   return saidas.map((o) => hex(o.addr) + ':' + o.value).join('|');
 };
 
@@ -113,9 +115,18 @@ await t('5.000 partes adulteradas e lixo no meio não mudam nada', async () => {
       const v = todas[Math.floor(rnd() * todas.length)].slice();
       // não mexe no nonce (bytes 74..81): mexer nele só gera outra tentativa de mineração, não fraude
       let pos; do { pos = Math.floor(rnd() * v.length); } while (pos >= 74 && pos < 82);
+      const orig = v.slice();
       v[pos] ^= 1 + Math.floor(rnd() * 255);
       const r = await b.adicionar(v);
-      if (r.status === 'aceita') aceitasFalsas++;
+      if (r.status === 'aceita') {
+        // Mexer no horário ou no bloco anterior do cabeçalho é só outra tentativa de mineração: com o alvo
+        // fácil do teste (1 em 32), às vezes ela também tem prova de trabalho válida. Isso não é fraude,
+        // desde que a parte pague exatamente a mesma lista e a mesma coinbase. Fraude é qualquer outra coisa.
+        const a = decodeParte(orig), d = decodeParte(v);
+        const mesmaCoinbase = Buffer.from(a.coinbase).equals(Buffer.from(d.coinbase)) && Buffer.from(a.meta.raiz).equals(Buffer.from(d.meta.raiz));
+        if (!mesmaCoinbase || pos < 1 || pos > 81) aceitasFalsas++;
+        else console.log(`   (mexida no byte ${pos} do cabeçalho virou outra tentativa válida, mesma coinbase: ok)`);
+      }
     }
   }
   assert.equal(aceitasFalsas, 0);
@@ -127,7 +138,7 @@ await t('Ladrão de partes: copiar a parte de outro trocando o pagamento nunca e
   let tentativas = 0;
   for (const x of todas.slice(0, 200)) {
     const p = decodeParte(x);
-    const roubada = encodeParte({ ...p, meta: { ...p.meta, pagamento: end('ladrão') } });
+    const roubada = encodeParte({ ...p, meta: { ...p.meta, raiz: listaDe([end('ladrão')]).raiz } });
     const r = await b.adicionar(roubada);
     assert.notEqual(r.status, 'aceita');
     tentativas++;

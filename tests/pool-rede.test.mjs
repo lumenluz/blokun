@@ -9,6 +9,7 @@ import { encodeBlock, hashMeetsTarget, decodeBlock, powHash } from '../src/core/
 import { toHex } from '../src/core/bytes.js';
 import { addressToText } from '../src/core/address.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
+import { listaDe } from './pool-listas.mjs';
 import { criarContexto, montarCandidato, carregarListaTaxa, impressaoLista, IndicePagos, chaveEnd } from '../src/pool/rede.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 };
@@ -43,12 +44,11 @@ async function minerarSolo(dev, n = 1) {
   }
 }
 
-/** Mineradores da pool. Cada um troca de endereço quando o atual já recebeu. */
-function mineiro(nome) { return { nome, n: 0, addr() { return { tipo: 1, addr: h32(nome + this.n) }; } }; }
-function enderecoLivre(dev, m) {
-  while (dev.ctx.jaPago(chaveEnd(1, m.addr().addr), { prev: dev.chain.tip.hash })) m.n++;
-  return m.addr();
-}
+/** Mineradores da pool: cada um publica uma lista de 20 endereços (v0.3). */
+function mineiro(nome) { return { nome, lista: listaDe(Array.from({ length: 20 }, (_, i) => ({ tipo: 1, addr: h32(nome + i) }))) }; }
+async function raizDe(dev, m) { await dev.cadeia.adicionarLista(m.lista.bytes); return m.lista.raiz; }
+/** Lista de um endereço só, publicada na cadeia. */
+async function raizUnica(dev, addr) { const l = listaDe([{ tipo: 1, addr }]); await dev.cadeia.adicionarLista(l.bytes); return l.raiz; }
 
 /** Minera pela pool até achar `blocos` blocos da rede. Devolve estatísticas. */
 async function minerarPool(dev, mineiros, blocos) {
@@ -57,7 +57,7 @@ async function minerarPool(dev, mineiros, blocos) {
   while (achados.length < blocos) {
     dev.now += 3;
     const m = mineiros[vez++ % mineiros.length];
-    const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: enderecoLivre(dev, m), tempo: dev.now });
+    const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizDe(dev, m), tempo: dev.now });
     const hb = c.cabecalho.slice();
     for (let nonce = 0; ; nonce++) {
       hb[77] = nonce >>> 24; hb[78] = (nonce >>> 16) & 255; hb[79] = (nonce >>> 8) & 255; hb[80] = nonce & 255;
@@ -106,45 +106,49 @@ await t('Lista da taxa esgotada: a pool para de montar candidatos (não paga err
   const dev = await ambiente(1);
   await minerarSolo(dev, 1);
   await minerarPool(dev, [mineiro('A')], 1);
-  await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('novo') }, tempo: dev.now + 5 }), /esgotada/);
+  await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('novo')), tempo: dev.now + 5 }), /esgotada/);
 });
 
-await t('Endereço que já recebeu num bloco da pool não pode ser usado de novo', async () => {
+await t('NENHUM endereço recebe duas vezes: cada bloco paga a lista no próximo endereço livre', async () => {
+  const dev = await ambiente(20);
+  await minerarSolo(dev, 1);
+  const { achados } = await minerarPool(dev, [mineiro('A'), mineiro('B'), mineiro('C')], 8);
+  const vistos = new Map();
+  achados.forEach((b, i) => {
+    for (const o of b.txs[0].tx.outputs) {
+      const k = chaveEnd(o.type, o.addr);
+      assert.ok(!vistos.has(k), `endereço pago de novo no bloco ${i} (já pago no ${vistos.get(k)})`);
+      vistos.set(k, i);
+    }
+  });
+  // e os mineradores que já estavam na janela continuaram recebendo, cada vez num endereço novo
+  const pagosA = [...vistos.keys()].filter((k) => mineiro('A').lista && Array.from({ length: 20 }, (_, i) => chaveEnd(1, h32('A' + i))).includes(k));
+  assert.ok(pagosA.length >= 4, `A recebeu em ${pagosA.length} endereços diferentes`);
+});
+
+await t('Lista sem endereço livre: o minerador não consegue mais minerar com ela', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 1);
-  const A = mineiro('A');
-  const { achados } = await minerarPool(dev, [A], 1);
+  const { achados } = await minerarPool(dev, [mineiro('único')], 1);
   const pago = achados[0].txs[0].tx.outputs[1];
-  const k = chaveEnd(pago.type, pago.addr);
-  assert.equal(dev.ctx.jaPago(k, { prev: dev.chain.tip.hash }), true);
-  // forçar uma parte com o endereço já pago
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: pago.addr }, tempo: dev.now + 5 });
-  const hb = c.cabecalho.slice();
-  for (let nonce = 0; ; nonce++) {
-    hb[80] = nonce & 255; hb[79] = nonce >> 8;
-    if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break;
-  }
-  const r = await dev.cadeia.adicionar(c.finalizar(hb.slice(73, 81)).parte);
-  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /já recebeu/);
+  assert.equal(dev.ctx.jaPago(chaveEnd(pago.type, pago.addr), { prev: dev.chain.tip.hash }), true);
+  await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, pago.addr), tempo: dev.now + 5 }), /sem endereço livre/);
 });
 
-await t('Minerador não pode receber num endereço da lista da taxa', async () => {
+await t('Lista de minerador com endereço da taxa é recusada', async () => {
   const dev = await ambiente();
+  const l = listaDe([{ tipo: 1, addr: h32('meu') }, dev.lista[3]]);
+  const r = await dev.cadeia.adicionarLista(l.bytes);
+  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /taxa/);
   await minerarSolo(dev, 1);
-  await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: dev.lista[0], tempo: dev.now + 5 }), /taxa/);
-  // mesmo montando à mão com outro endereço da lista: a cadeia recusa
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: dev.lista[3], tempo: dev.now + 5 });
-  const hb = c.cabecalho.slice();
-  for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
-  const r = await dev.cadeia.adicionar(c.finalizar(hb.slice(73, 81)).parte);
-  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /lista da taxa/);
+  await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: l.raiz, tempo: dev.now + 5 }), /sem endereço livre/);
 });
 
 await t('Parte com horário em que o bloco dela já estava 3 atrás é recusada', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 2);
   // minerador que não atualizou o bloco da rede: o horário da parte é depois de mais 3 blocos
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('lento') }, tempo: dev.now + 400 });
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('lento')), tempo: dev.now + 400 });
   await minerarSolo(dev, 3);
   const hb = c.cabecalho.slice();
   for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
@@ -155,7 +159,7 @@ await t('Parte com horário em que o bloco dela já estava 3 atrás é recusada'
 await t('Histórico: parte feita quando o bloco dela era a ponta continua valendo depois que a rede andou', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 2);
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('antiga') }, tempo: dev.now + 1 });
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('antiga')), tempo: dev.now + 1 });
   await minerarSolo(dev, 6);
   const hb = c.cabecalho.slice();
   for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte)) break; }
@@ -166,7 +170,7 @@ await t('Histórico: parte feita quando o bloco dela era a ponta continua valend
 await t('Parte sobre bloco 1 ou 2 atrás ainda vale (internet lenta)', async () => {
   const dev = await ambiente();
   await minerarSolo(dev, 2);
-  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, pagamento: { tipo: 1, addr: h32('lento2') }, tempo: dev.now + 1 });
+  const c = await montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('lento2')), tempo: dev.now + 1 });
   await minerarSolo(dev, 2);
   const hb = c.cabecalho.slice();
   for (let nonce = 0; ; nonce++) { hb[80] = nonce & 255; hb[79] = nonce >> 8; if (hashMeetsTarget(await powHash(hb, NET), c.alvoParte) && !hashMeetsTarget(await powHash(hb, NET), c.alvoRede)) break; }

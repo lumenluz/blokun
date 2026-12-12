@@ -7,6 +7,7 @@ import { encodeHeader, compactToTarget, targetToCompact, hashMeetsTarget, workOf
 import { sha256 } from '../src/core/hash.js';
 import { extraDaParte, encodeParte } from '../src/pool/parte.js';
 import { CadeiaDePartes, sementeSorteio } from '../src/pool/cadeia-partes.js';
+import { listaDe, comListas } from './pool-listas.mjs';
 
 const BLUN = 100_000_000n;
 const LIMITE = 1n << 249n;                       // ~128 tentativas por parte
@@ -33,15 +34,16 @@ function nova(extra = {}) {
     },
   });
   c.pagos = pagos;
-  return c;
+  return comListas(c);
 }
 
 /** Minera uma parte honesta (ou adulterada, com as opções). */
 async function minerar(c, { ant = null, pag = end('a'), t: tempo, tios = [], total = 50n * BLUN, mexer, bits, powRuim = false, altura }) {
+  await c.adicionarLista(listaDe([pag]).bytes);
   const meta = {
     anterior: ant ? fromHex(ant.hex) : new Uint8Array(32),
     altura: altura ?? (ant ? ant.altura + 1 : 0),
-    pagamento: pag,
+    raiz: listaDe([pag]).raiz,
     bits: bits ?? c.proxBits(ant, BITS_REDE),
     tios: tios.map((x) => fromHex(x.hex)),
   };
@@ -123,18 +125,20 @@ await t('Coinbase sem a taxa de 2% (ou com taxa desviada) é recusada', async ()
 await t('A coinbase aceita traz a taxa de 2% e paga a janela pelo trabalho', async () => {
   const c = nova();
   const g = await linha(c, 30, { pag: (i) => (i % 3 === 0 ? end('A') : end('B')) });
-  const { saidas, taxa } = await c.coinbaseEsperada({ anterior: g, meta: { anterior: fromHex(g.hex), altura: 30, pagamento: end('A'), bits: c.proxBits(g, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 50n * BLUN });
+  const { saidas, taxa } = await c.coinbaseEsperada({ anterior: g, meta: { anterior: fromHex(g.hex), altura: 30, raiz: listaDe([end('A')]).raiz, bits: c.proxBits(g, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 50n * BLUN });
   assert.equal(taxa, 1n * BLUN);
   assert.equal(Buffer.from(saidas[0].addr).toString('hex'), Buffer.from(TAXA.addr).toString('hex'));
   assert.equal(saidas.reduce((s, o) => s + o.value, 0n), 50n * BLUN);
 });
 
-await t('Endereço que já recebeu na rede é recusado (W-OTS+)', async () => {
+await t('Lista cujo endereço já recebeu na rede é recusada (W-OTS+)', async () => {
   const c = nova();
   const g = await linha(c, 3);
+  // a parte foi montada quando o endereço ainda estava livre; quando chega, ele já recebeu
+  const parte = await minerar(c, { ant: g, pag: end('usado'), t: g.header.time + 30 });
   c.pagos.add('01' + Buffer.from(end('usado').addr).toString('hex'));
-  const r = await c.adicionar(await minerar(c, { ant: g, pag: end('usado'), t: g.header.time + 30 }));
-  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /já recebeu/);
+  const r = await c.adicionar(parte);
+  assert.equal(r.status, 'inválida'); assert.match(r.motivo, /sem endereço livre/);
 });
 
 await t('Horário velho ou no futuro é recusado', async () => {
@@ -177,8 +181,9 @@ await t('Tio válido entra com peso; tio inválido é recusado', async () => {
   const comTio = await cresce(c, { ant: ponta, pag: end('sobrinho'), t: ponta.header.time + 30, tios: [tio] });
   assert.equal(comTio.trabalho, ponta.trabalho + comTio.peso + tio.peso);
   // o tio entra na divisão: o endereço dele recebe
-  const { saidas } = await c.coinbaseEsperada({ anterior: comTio, meta: { anterior: fromHex(comTio.hex), altura: comTio.altura + 1, pagamento: end('x'), bits: c.proxBits(comTio, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 5000n * BLUN });
-  assert.ok(saidas.some((o) => Buffer.from(o.addr).equals(Buffer.from(tio.meta.pagamento.addr))));
+  await c.adicionarLista(listaDe([end('x')]).bytes);
+  const { saidas } = await c.coinbaseEsperada({ anterior: comTio, meta: { anterior: fromHex(comTio.hex), altura: comTio.altura + 1, raiz: listaDe([end('x')]).raiz, bits: c.proxBits(comTio, BITS_REDE), tios: [] }, header: { prev: PREV, bits: BITS_REDE }, total: 5000n * BLUN });
+  assert.ok(saidas.some((o) => Buffer.from(o.addr).equals(Buffer.from(c.listas.get(Buffer.from(tio.meta.raiz).toString('hex'))[0].addr))));
   // citar de novo, citar parte da própria linha, citar velho demais
   const s1 = await c.adicionar(await minerar(c, { ant: comTio, t: comTio.header.time + 30, tios: [tio] }));
   assert.match(s1.motivo, /tio já citado/);

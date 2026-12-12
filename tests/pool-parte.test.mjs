@@ -5,7 +5,7 @@ import { encodeTx, txidOf, decodeTx } from '../src/core/tx.js';
 import { encodeHeader, merkleRoot } from '../src/core/block.js';
 import { sha256 } from '../src/core/hash.js';
 import { dividir } from '../src/pool/divisao.js';
-import { encodeMeta, decodeMeta, extraDaParte, ramoDaCoinbase, raizPeloRamo, encodeParte, decodeParte, conferirEstrutura, EXTRA_BYTES } from '../src/pool/parte.js';
+import { encodeMeta, decodeMeta, encodeLista, decodeLista, extraDaParte, ramoDaCoinbase, raizPeloRamo, encodeParte, decodeParte, conferirEstrutura, EXTRA_BYTES } from '../src/pool/parte.js';
 
 const BLUN = 100_000_000n;
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
@@ -14,11 +14,11 @@ const hex = (u) => Buffer.from(u).toString('hex');
 let ok = 0;
 const t = async (nome, fn) => { await fn(); ok++; console.log('✓', nome); };
 
-const metaBase = (k = 0) => ({ anterior: h32('ant' + k), altura: 1000 + k, pagamento: { tipo: 1, addr: h32('pag' + k) }, bits: 0x1e00ffff, tios: [] });
+const metaBase = (k = 0) => ({ anterior: h32('ant' + k), altura: 1000 + k, raiz: h32('raiz' + k), bits: 0x1e00ffff, tios: [] });
 
 /** Monta uma parte completa e coerente, com nTx transações no bloco (a coinbase + nTx-1 txids quaisquer). */
 async function montarParte(meta, nTx = 1) {
-  const a = { tipo: 1, addr: meta.pagamento.addr };
+  const a = { tipo: 1, addr: h32('pag') };
   const { saidas } = dividir({ total: 50n * BLUN, partes: [{ ...a, peso: 5n }, { tipo: 1, addr: h32('outro'), peso: 3n }], autor: a, taxa: { tipo: 1, addr: h32('taxa') }, semente: h32('sem') });
   const cbTx = { coinbase: { height: 420, extra: await extraDaParte(meta) }, outputs: saidas };
   const coinbase = encodeTx(cbTx);
@@ -34,8 +34,7 @@ await t('Meta vai e volta igual (0 a 3 tios)', async () => {
     const d = decodeMeta(encodeMeta(m));
     assert.equal(hex(d.anterior), hex(m.anterior));
     assert.equal(d.altura, m.altura);
-    assert.equal(hex(d.pagamento.addr), hex(m.pagamento.addr));
-    assert.equal(d.pagamento.tipo, 1);
+    assert.equal(hex(d.raiz), hex(m.raiz));
     assert.equal(d.bits, m.bits);
     assert.deepEqual(d.tios.map(hex), m.tios.map(hex));
   }
@@ -44,11 +43,10 @@ await t('Meta vai e volta igual (0 a 3 tios)', async () => {
 await t('Meta inválida é recusada (4 tios, tamanhos errados, versão)', async () => {
   assert.throws(() => encodeMeta({ ...metaBase(), tios: [rnd(), rnd(), rnd(), rnd()] }));
   assert.throws(() => encodeMeta({ ...metaBase(), anterior: new Uint8Array(31) }));
-  assert.throws(() => encodeMeta({ ...metaBase(), pagamento: { tipo: 1, addr: new Uint8Array(33) } }));
-  assert.throws(() => encodeMeta({ ...metaBase(), pagamento: { tipo: 0, addr: rnd() } }));
+  assert.throws(() => encodeMeta({ ...metaBase(), raiz: new Uint8Array(33) }));
   assert.throws(() => encodeMeta({ ...metaBase(), bits: 0 }));
   const b = encodeMeta(metaBase());
-  const v = b.slice(); v[0] = 2; assert.throws(() => decodeMeta(v));
+  const v = b.slice(); v[0] = 1; assert.throws(() => decodeMeta(v));
   assert.throws(() => decodeMeta(b.slice(0, b.length - 1)));
   assert.throws(() => decodeMeta(new Uint8Array([...b, 0])));
 });
@@ -84,9 +82,9 @@ await t('Parte completa vai e volta e passa na conferência (1, 2, 5 e 17 transa
   }
 });
 
-await t('Trocar o endereço de pagamento depois de minerar é detectado', async () => {
+await t('Trocar a lista de pagamento depois de minerar é detectado', async () => {
   const p = await montarParte(metaBase(), 3);
-  const roubo = { ...p, meta: { ...p.meta, pagamento: { tipo: 1, addr: h32('ladrão') } } };
+  const roubo = { ...p, meta: { ...p.meta, raiz: h32('lista do ladrão') } };
   await assert.rejects(conferirEstrutura(decodeParte(encodeParte(roubo))), /BKP1/);
 });
 
@@ -133,6 +131,18 @@ await t('Lixo aleatório nunca passa (2.000 tentativas)', async () => {
     const lixo = new Uint8Array(randomBytes(50 + (i % 400)));
     try { await conferirEstrutura(decodeParte(lixo)); assert.fail('lixo aceito'); } catch (e) { assert.notEqual(e.message, 'lixo aceito'); }
   }
+});
+
+await t('Lista de endereços vai e volta; repetido, vazia, grande demais e tamanho errado são recusados', async () => {
+  const ends = Array.from({ length: 100 }, (_, i) => ({ tipo: 1, addr: h32('l' + i) }));
+  const b = encodeLista(ends);
+  assert.equal(b.length, 2 + 33 * 100);
+  assert.deepEqual(decodeLista(b).map((e) => hex(e.addr)), ends.map((e) => hex(e.addr)));
+  assert.throws(() => encodeLista([]));
+  assert.throws(() => encodeLista([ends[0], ends[0]]));
+  assert.throws(() => encodeLista(Array.from({ length: 256 }, (_, i) => ({ tipo: 1, addr: h32('x' + i) }))));
+  assert.throws(() => decodeLista(b.slice(0, -1)));
+  const dup = b.slice(); dup.set(dup.slice(2, 35), 35); assert.throws(() => decodeLista(dup));
 });
 
 console.log(`\nPool · parte: ${ok} testes passaram.`);

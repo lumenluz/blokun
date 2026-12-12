@@ -136,7 +136,8 @@ export function criarContexto({ chain, listaTaxa, net = chain.net }) {
  * Monta o bloco candidato da pool em cima da ponta da rede e da ponta da cadeia de partes.
  * Devolve o cabeçalho para minerar e `finalizar(nonce)`, que gera a parte (e o bloco, se atingir o alvo da rede).
  */
-export async function montarCandidato({ chain, cadeia, pagamento, tempo }) {
+/** raiz: Uint8Array(32) da lista de endereços do minerador (já entregue à cadeia com adicionarLista). */
+export async function montarCandidato({ chain, cadeia, raiz, tempo }) {
   const tip = chain.tip;
   const altura = tip.height + 1;
   const picked = [];
@@ -153,7 +154,7 @@ export async function montarCandidato({ chain, cadeia, pagamento, tempo }) {
   const meta = {
     anterior: ant ? fromHexBytes(ant.hex) : new Uint8Array(32),
     altura: ant ? ant.altura + 1 : 0,
-    pagamento,
+    raiz,
     bits: cadeia.proxBits(ant, bitsRede),
     tios: escolherTios(cadeia, ant),
   };

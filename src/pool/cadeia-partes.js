@@ -12,7 +12,7 @@
 import { bytesEqual, concatBytes, toHex, textEncoder } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { compactToTarget, targetToCompact, workOf, hashMeetsTarget } from '../core/block.js';
-import { decodeParte, conferirEstrutura, MAX_TIOS } from './parte.js';
+import { decodeParte, conferirEstrutura, decodeLista, MAX_TIOS } from './parte.js';
 import { dividir } from './divisao.js';
 
 export const PARAMS_POOL = {
@@ -44,6 +44,7 @@ export class CadeiaDePartes {
     this.orfas = new Map();            // hex que falta (anterior ou tio) → [bytes]
     this.nOrfas = 0;
     this.porAltura = new Map();        // altura → [hex] (para achar tios sem varrer tudo)
+    this.listas = new Map();           // raiz (hex) → [{tipo, addr}] — listas de endereços dos mineradores
     this.ponta = null;
   }
 
@@ -92,7 +93,30 @@ export class CadeiaDePartes {
       n++;
       e = e.anteriorHex ? this.partes.get(e.anteriorHex) : null;
     }
-    return lista.map((x) => ({ tipo: x.meta.pagamento.tipo, addr: x.meta.pagamento.addr, peso: x.peso }));
+    return lista.map((x) => ({ raiz: toHex(x.meta.raiz), peso: x.peso }));
+  }
+
+  // ---------- listas de endereços ----------
+
+  /** Recebe a lista de endereços de um minerador. Retorna { status: 'aceita'|'duplicada'|'inválida', raiz, motivo? } */
+  async adicionarLista(bytes) {
+    let lista;
+    try { lista = decodeLista(bytes); } catch (e) { return { status: 'inválida', motivo: e.message }; }
+    const raiz = toHex(await sha256(bytes));
+    if (this.listas.has(raiz)) return { status: 'duplicada', raiz };
+    if (lista.some((e) => this.ctx.ehEnderecoTaxa?.(chaveEnd(e.tipo, e.addr)))) return { status: 'inválida', raiz, motivo: 'lista com endereço da taxa' };
+    this.listas.set(raiz, lista);
+    const espera = this.orfas.get(raiz);
+    if (espera) { this.orfas.delete(raiz); this.nOrfas -= espera.length; for (const b of espera) await this.adicionar(b); }
+    return { status: 'aceita', raiz };
+  }
+
+  /** Para onde vai o pagamento de uma lista neste bloco: o primeiro endereço que ainda não recebeu nada até o bloco anterior. */
+  destino(raizHex, header) {
+    const lista = this.listas.get(raizHex);
+    if (!lista) return null;
+    for (const e of lista) if (!this.ctx.jaPago(chaveEnd(e.tipo, e.addr), header)) return e;
+    return null;
   }
 
   /**
@@ -104,10 +128,20 @@ export class CadeiaDePartes {
     const tiosEntradas = (meta.tios || []).map((h) => this.partes.get(toHex(h)));
     if (tiosEntradas.some((x) => !x)) throw new Error('tio desconhecido');
     const propria = { meta, peso, tiosEntradas };
+    // cada lista recebe no seu próximo endereço livre; lista sem endereço livre fica de fora (o peso dela é dividido entre os demais)
+    const destinos = new Map();
+    const partes = [];
+    for (const p of this.janelaPara(anterior, propria)) {
+      if (!destinos.has(p.raiz)) destinos.set(p.raiz, this.destino(p.raiz, header));
+      const d = destinos.get(p.raiz);
+      if (d) partes.push({ tipo: d.tipo, addr: d.addr, peso: p.peso });
+    }
+    const autor = destinos.get(toHex(meta.raiz));
+    if (!autor) throw new Error('lista do autor sem endereço livre');
     return dividir({
       total,
-      partes: this.janelaPara(anterior, propria),
-      autor: meta.pagamento,
+      partes,
+      autor,
       taxa: this.ctx.enderecoTaxa(header),
       semente: await sementeSorteio(header.prev, meta.anterior),
     });
@@ -130,7 +164,9 @@ export class CadeiaDePartes {
     const antHex = genesis ? null : toHex(meta.anterior);
     const ant = antHex ? this.partes.get(antHex) : null;
     // falta a parte anterior ou um tio citado: espera ele chegar (não é inválida, só incompleta)
-    const falta = !genesis && !ant ? antHex : meta.tios.map(toHex).find((h) => !this.partes.has(h));
+    const falta = !genesis && !ant ? antHex
+      : meta.tios.map(toHex).find((h) => !this.partes.has(h))
+      || (this.listas.has(toHex(meta.raiz)) ? null : toHex(meta.raiz));
     if (falta) {
       const fila = this.orfas.get(falta) || [];
       if (this.nOrfas < this.p.maxOrfas && fila.length < 50 && !fila.some((x) => x.length === bytes.length && x.every((v, i) => v === bytes[i]))) {
@@ -182,9 +218,8 @@ export class CadeiaDePartes {
     const r = await this.ctx.redeConfere(header, est.tx);
     if (r) return r;
     // regra 7: endereço nunca pago
-    const kPag = chaveEnd(meta.pagamento.tipo, meta.pagamento.addr);
-    if (this.ctx.ehEnderecoTaxa?.(kPag)) return 'endereço de pagamento pertence à lista da taxa';
-    if (this.ctx.jaPago(kPag, header)) return 'endereço de pagamento já recebeu antes';
+    // regra 7: a lista do autor precisa ter um endereço que nunca recebeu
+    if (!this.destino(toHex(meta.raiz), header)) return 'lista do minerador sem endereço livre';
     // regra 8: tios
     const r8 = this._conferirTios(meta, ant);
     if (r8) return r8;
