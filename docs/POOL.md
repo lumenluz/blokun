@@ -96,6 +96,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 - Alvo: **1 parte a cada 30 segundos** para a pool inteira (aprovado). Um minerador acha partes na proporção da força dele dentro da pool. Exemplo: numa pool com 50 kH/s no total, um minerador de 300 H/s acha uma parte a cada ~83 minutos, em média. Se a pool crescer muito, as partes de quem é pequeno ficam mais espaçadas; nesse caso, uma segunda cadeia de partes mais fácil ("pool mini", como na P2Pool do Monero) pode ser criada depois.
 - Janela PPLNS: **N = 720 partes** (~6 horas, aprovado). Quem minera em pedaços do dia continua recebendo por algumas horas depois de parar.
 - Ajuste LWMA com janela de 60 partes, igual ao da rede.
+- **Primeira parte:** começa com alvo 20× mais fácil que o da rede (como se a pool fosse a rede inteira), e o ajuste alivia até chegar a 1 parte a cada 30 s. *(Correção da v0.2, achada no simulador: começar no alvo mais fácil permitido gerava milhares de partes por segundo no lançamento, todas brigando entre si, e favorecia quem estivesse online no primeiro segundo.)*
 - Alvo mínimo de parte: nunca mais fácil que 1/1.000.000 do alvo da rede. Isso limita o volume de partes falsas que um atacante consegue gerar.
 
 ## Transporte
@@ -126,7 +127,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 
 1. **Especificação e modelo de ameaças** (este documento). Decisões aprovadas em 12/12/2026.
 2. **Núcleo:** formato das partes, validação, ajuste da cadeia de partes, cálculo determinístico da coinbase, com testes unitários para cada regra.
-3. **Simulador:** de 20 a 200 mineradores virtuais com forças diferentes, por milhares de blocos. Critério de justiça: o que cada um recebeu, comparado ao esperado pela força, dentro da margem estatística.
+3. **Simulador** (`sim/pool-simulador.mjs`, resultados em `sim/resultado-pool.json`): de 20 a 200 mineradores virtuais com forças diferentes, por milhares de blocos. Critério de justiça: o que cada um recebeu, comparado ao esperado pela força, dentro da margem estatística.
 4. **Testes de caos e trapaça:** cada ataque da tabela é encenado no simulador e precisa ser recusado. Incluem relay caindo, relay mentindo, partes fora de ordem, internet lenta e mineradores entrando e saindo.
 5. **Integração** no minerador nativo e no site, testada contra a cadeia real em modo de leitura (sem publicar partes).
 6. **Lançamento público como beta** (decisão de 12/12/2026): sem pool de teste separada. A pool abre já com a taxa de 2% e o aviso "beta" escritos às claras. Os aparelhos do criador são os primeiros participantes, e cada bloco pago nos primeiros dias é conferido kostab por kostab.

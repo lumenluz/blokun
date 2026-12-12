@@ -20,6 +20,7 @@ export const PARAMS_POOL = {
   lwmaN: 60,                // janela do ajuste
   janela: 720,              // PPLNS: ~6 horas
   facilidadeMax: 1_000_000n,// o alvo da parte nunca passa de 1.000.000 × o alvo da rede
+  facilidadeInicial: 20n,   // primeira parte: 20 × o alvo da rede (como se a pool fosse a rede inteira); o ajuste alivia depois
   profTios: 3,              // um tio pode ter até 3 de altura abaixo
   maxFuturo: 2 * 3600,
   maxOrfas: 500,
@@ -41,6 +42,7 @@ export class CadeiaDePartes {
     this.ctx = contexto;
     this.partes = new Map();           // hex → entrada
     this.orfas = new Map();            // anteriorHex → [bytes]
+    this.porAltura = new Map();        // altura → [hex] (para achar tios sem varrer tudo)
     this.ponta = null;
   }
 
@@ -56,7 +58,7 @@ export class CadeiaDePartes {
   /** Alvo exigido para a parte seguinte a `ant` (null = primeira parte), limitado pela rede. */
   proxBits(ant, bitsRede) {
     const T = this.p.tempoParte, N = this.p.lwmaN;
-    let prox = this.limite;
+    let prox = compactToTarget(bitsRede) * this.p.facilidadeInicial;
     if (ant && ant.altura >= 1) {
       const n = Math.min(N, ant.altura);
       const w = this.ancestrais(ant, n + 1);
@@ -147,6 +149,8 @@ export class CadeiaDePartes {
       bytes,
     };
     this.partes.set(hex, entrada);
+    const naAltura = this.porAltura.get(entrada.altura) || [];
+    naAltura.push(hex); this.porAltura.set(entrada.altura, naAltura);
     let novaPonta = false;
     if (!this.ponta || entrada.trabalho > this.ponta.trabalho) { this.ponta = entrada; novaPonta = true; }
 

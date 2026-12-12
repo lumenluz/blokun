@@ -186,7 +186,9 @@ function escolherTios(cadeia, ant) {
   for (const e of linhaArr) for (const t of e.tiosHex) citados.add(t);
   const altura = ant.altura + 1;
   const out = [];
-  for (const e of cadeia.partes.values()) {
+  const candidatas = [];
+  for (let a = altura - cadeia.p.profTios; a < altura; a++) for (const h of cadeia.porAltura.get(a) || []) candidatas.push(cadeia.partes.get(h));
+  for (const e of candidatas) {
     if (out.length >= 3) break;
     if (linha.has(e.hex) || citados.has(e.hex)) continue;
     if (e.altura >= altura || e.altura < altura - cadeia.p.profTios) continue;

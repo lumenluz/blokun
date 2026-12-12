@@ -10,7 +10,7 @@ import { CadeiaDePartes, sementeSorteio } from '../src/pool/cadeia-partes.js';
 
 const BLUN = 100_000_000n;
 const LIMITE = 1n << 249n;                       // ~128 tentativas por parte
-const BITS_REDE = targetToCompact(1n << 240n);
+const BITS_REDE = targetToCompact(1n << 245n);
 const PREV = new Uint8Array(createHash('sha256').update('bloco da rede').digest());
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
 const end = (s) => ({ tipo: 1, addr: h32('end' + s) });
@@ -205,10 +205,23 @@ await t('Coerência com a rede: o contexto pode recusar (regra 4)', async () => 
   assert.equal(r.status, 'inválida'); assert.match(r.motivo, /velho/);
 });
 
-await t('Alvo nunca fica mais fácil que 1.000.000 × o alvo da rede', async () => {
+await t('Primeira parte começa 20× mais fácil que um bloco (sem enxurrada no lançamento)', async () => {
   const c = nova();
   const bitsRedeDificil = targetToCompact(1n << 200n);
-  assert.equal(compactToTarget(c.proxBits(null, bitsRedeDificil)), compactToTarget(targetToCompact((1n << 200n) * 1_000_000n)));
+  assert.equal(compactToTarget(c.proxBits(null, bitsRedeDificil)), compactToTarget(targetToCompact((1n << 200n) * 20n)));
+});
+
+await t('Alvo nunca fica mais fácil que 1.000.000 × o alvo da rede, mesmo com partes muito lentas', async () => {
+  const c = nova();
+  const bitsRedeDificil = targetToCompact(1n << 200n);
+  let ant = null;
+  // partes "lentíssimas": o ajuste aliviaria sem parar, mas o teto segura
+  for (let i = 0; i < 40; i++) {
+    const bits = c.proxBits(ant, bitsRedeDificil);
+    ant = { altura: i, alvo: compactToTarget(bits), header: { time: 1_800_000_000 + i * 100_000 }, hex: 'x' + i, anteriorHex: ant ? ant.hex : null };
+    c.partes.set(ant.hex, ant);
+  }
+  assert.equal(compactToTarget(c.proxBits(ant, bitsRedeDificil)), compactToTarget(targetToCompact((1n << 200n) * 1_000_000n)));
 });
 
 await t('Semente do sorteio depende do bloco da rede e da parte anterior, e é fixa antes de minerar', async () => {
