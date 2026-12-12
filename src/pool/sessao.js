@@ -120,9 +120,13 @@ export class PoolSessao {
       const pesos = [e, ...e.tiosEntradas];
       for (const x of pesos) { total += x.peso; if (toHex(x.meta.raiz) === this.raizHex) { meu += x.peso; minhas++; } }
     }
-    const recentes = c.ancestrais(c.ponta, 61);
-    const dt = recentes.length > 1 ? recentes.at(-1).header.time - recentes[0].header.time : 0;
-    const trabalho = recentes.slice(1).reduce((s, e) => s + Number(workOf(e.alvo)), 0);
+    // força da pool: TODAS as partes recebidas na última meia hora (inclusive ramos laterais) ÷ o tempo
+    const agora = this.chain.clock(), JANELA_S = 1800;
+    let trabalho = 0, maisVelha = agora;
+    for (const e of c.partes.values()) {
+      if (e.header.time >= agora - JANELA_S && e.header.time <= agora + 60) { trabalho += Number(workOf(e.alvo)); maisVelha = Math.min(maisVelha, e.header.time); }
+    }
+    const dt = Math.max(60, agora - maisVelha);
     const fracao = total ? Number((meu * 1_000_000n) / total) / 1_000_000 : 0;
     const premio = 0.98 * blockReward(this.chain.height + 1, this.chain.net);
     return {
