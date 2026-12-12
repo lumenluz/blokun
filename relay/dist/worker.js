@@ -2232,6 +2232,19 @@ export class Relay {
     this.send(ws, ['OK', ev.id, true, exists ? 'duplicate: já guardado' : '']);
   }
 
+  /** Guarda um evento vindo de outro relay (espelho do servidor próprio): mesmas conferências, sem limite por IP. */
+  async ingest(ev) {
+    if (await check(ev)) return false;
+    const x = tag(ev, 'x');
+    if (this.sql.exec('SELECT 1 FROM events WHERE id = ? LIMIT 1', ev.id).toArray().length) return false;
+    if (x !== undefined && this.sql.exec('SELECT 1 FROM events WHERE kind = ? AND x = ? LIMIT 1', ev.kind, x).toArray().length) return false;
+    const h = tag(ev, 'h');
+    this.sql.exec('INSERT OR IGNORE INTO events (id, kind, created_at, t, x, h, json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ev.id, ev.kind, ev.created_at, tag(ev, 't'), x, h === undefined ? null : Number(h), JSON.stringify(ev));
+    this.broadcast(null, ev);
+    return true;
+  }
+
   subs(ws) { return (ws.deserializeAttachment() || {}).subs || {}; }
   saveSubs(ws, subs) { const a = ws.deserializeAttachment() || {}; a.subs = subs; ws.serializeAttachment(a); }
 
@@ -2298,7 +2311,7 @@ export class Relay {
   async webSocketClose(ws, code) { try { ws.close(code, 'tchau'); } catch { /* já fechada */ } }
 }
 
-const INFO = {
+export const INFO = {
   name: 'Blokun relay',
   description: 'Arquivo público da rede Blokun: blocos e pagamentos (kinds 4747/4748). Cada aparelho confere tudo sozinho.',
   supported_nips: [1, 11],

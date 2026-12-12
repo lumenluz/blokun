@@ -5,3 +5,4 @@ dist/
 sim/www/
 sim/*.png
 sim/resultado-*.json
+relay/node_modules/
