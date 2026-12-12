@@ -128,6 +128,6 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 2. **Núcleo:** formato das partes, validação, ajuste da cadeia de partes, cálculo determinístico da coinbase, com testes unitários para cada regra.
 3. **Simulador:** de 20 a 200 mineradores virtuais com forças diferentes, por milhares de blocos. Critério de justiça: o que cada um recebeu, comparado ao esperado pela força, dentro da margem estatística.
 4. **Testes de caos e trapaça:** cada ataque da tabela é encenado no simulador e precisa ser recusado. Incluem relay caindo, relay mentindo, partes fora de ordem, internet lenta e mineradores entrando e saindo.
-5. **Integração** no minerador nativo e no site, numa **rede de teste separada**, sem tocar na rede oficial.
-6. **Teste fechado real:** só os nossos aparelhos, por pelo menos uma semana.
-7. **Revisão independente** do código e só então a abertura, com anúncio público e o código aberto.
+5. **Integração** no minerador nativo e no site, testada contra a cadeia real em modo de leitura (sem publicar partes).
+6. **Lançamento público como beta** (decisão de 12/12/2026): sem pool de teste separada. A pool abre já com a taxa de 2% e o aviso "beta" escritos às claras. Os aparelhos do criador são os primeiros participantes, e cada bloco pago nos primeiros dias é conferido kostab por kostab.
+7. **Correções:** qualquer bug é corrigido numa nova versão (o formato da parte tem número de versão). Pagamentos já gravados na cadeia não podem ser desfeitos; o risco fica restrito a quem minera na pool. A rede e quem minera sozinho não são afetados.
