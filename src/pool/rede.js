@@ -17,7 +17,7 @@ const chaveEnd = (tipo, addr) => (tipo ?? 1).toString(16).padStart(2, '0') + toH
 
 /** Normaliza o texto da lista (um endereço blk1 por linha) e calcula a impressão digital. */
 export async function impressaoLista(texto) {
-  const linhas = texto.split(/\r?\n/).map((l) => l.trim().toLowerCase()).filter(Boolean);
+  const linhas = texto.split(/\r?\n/).map((l) => l.trim().toLowerCase()).filter((l) => l && !l.startsWith('#'));
   return { linhas, impressao: toHex(await sha256(textEncoder.encode(linhas.join('\n')))) };
 }
 
