@@ -1,0 +1,105 @@
+// Pool Blokun — divisão determinística da recompensa (docs/POOL.md, "Taxa da pool" e "Divisão da recompensa").
+// Função pura: as mesmas entradas dão sempre as mesmas saídas, em qualquer aparelho.
+// Todos os valores em kostab. Pesos (trabalho) em BigInt.
+
+export const TAXA_POOL_PCT = 2n;               // 2% de cada bloco achado pela pool
+export const PAGAMENTO_MINIMO = 10_000_000n;   // 0,1 BLUN
+export const MAX_SAIDAS = 255;                 // limite da coinbase do Blokun
+
+const chave = (tipo, addr) => {
+  let s = tipo.toString(16).padStart(2, '0');
+  for (const b of addr) s += b.toString(16).padStart(2, '0');
+  return s;
+};
+// Ordem crescente de bytes (tipo + endereço). Hex de mesmo tamanho compara igual aos bytes.
+const porBytes = (a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0);
+
+function conferirEndereco(e, nome) {
+  if (!e || !(e.addr instanceof Uint8Array) || e.addr.length !== 32) throw new Error(`${nome}: endereço precisa ter 32 bytes`);
+  if (!Number.isInteger(e.tipo) || e.tipo < 0 || e.tipo > 255) throw new Error(`${nome}: tipo de endereço inválido`);
+}
+
+/**
+ * @param {object} p
+ * @param {bigint} p.total        valor total do bloco (recompensa + taxas das transações)
+ * @param {{tipo:number, addr:Uint8Array, peso:bigint}[]} p.partes  partes da janela PPLNS (tios incluídos)
+ * @param {{tipo:number, addr:Uint8Array}} p.autor        autor da parte que achou o bloco
+ * @param {{tipo:number, addr:Uint8Array}} p.taxa         endereço da taxa da vez (lista publicada)
+ * @param {Uint8Array} p.semente  hash do bloco achado (32 bytes) — semente do sorteio da poeira
+ * @returns {{saidas:{value:bigint, type:number, addr:Uint8Array}[], taxa:bigint, sorteio:null|{valor:bigint, vencedor:string, participantes:number}}}
+ */
+export function dividir({ total, partes, autor, taxa, semente }) {
+  if (typeof total !== 'bigint' || total <= 0n) throw new Error('Valor total inválido');
+  if (!Array.isArray(partes) || partes.length === 0) throw new Error('Janela sem partes');
+  if (!(semente instanceof Uint8Array) || semente.length !== 32) throw new Error('Semente precisa ter 32 bytes');
+  conferirEndereco(autor, 'autor');
+  conferirEndereco(taxa, 'taxa');
+
+  // 1. Taxa da pool
+  const valorTaxa = (total * TAXA_POOL_PCT) / 100n;
+  const resto = total - valorTaxa;
+  const kTaxa = chave(taxa.tipo, taxa.addr);
+
+  // 2. Peso somado por endereço
+  const porEnd = new Map();
+  let pesoTotal = 0n;
+  for (const pt of partes) {
+    conferirEndereco(pt, 'parte');
+    if (typeof pt.peso !== 'bigint' || pt.peso <= 0n) throw new Error('Peso de parte inválido');
+    const k = chave(pt.tipo, pt.addr);
+    if (k === kTaxa) throw new Error('Endereço de mineração igual ao endereço da taxa');
+    const e = porEnd.get(k) || { k, tipo: pt.tipo, addr: pt.addr, peso: 0n, valor: 0n };
+    e.peso += pt.peso;
+    porEnd.set(k, e);
+    pesoTotal += pt.peso;
+  }
+  const kAutor = chave(autor.tipo, autor.addr);
+  if (!porEnd.has(kAutor)) throw new Error('O autor da parte vencedora precisa estar na janela');
+
+  // 3. Valor proporcional, arredondado para baixo; a sobra do arredondamento vai para o autor
+  const lista = [...porEnd.values()].sort(porBytes);
+  let somado = 0n;
+  for (const e of lista) { e.valor = (resto * e.peso) / pesoTotal; somado += e.valor; }
+  porEnd.get(kAutor).valor += resto - somado;
+
+  // 4. Acima do mínimo recebe saída própria; o resto vai para o sorteio
+  let grandes = lista.filter((e) => e.valor >= PAGAMENTO_MINIMO);
+  let poeira = lista.filter((e) => e.valor < PAGAMENTO_MINIMO && e.valor > 0n);
+
+  // 5. Limite de saídas: 1 da taxa + até 253 grandes + 1 vencedor do sorteio
+  const vagas = MAX_SAIDAS - (valorTaxa > 0n ? 1 : 0) - 1;
+  if (grandes.length > vagas) {
+    // menores primeiro (empate: ordem de bytes) vão para o sorteio
+    const ord = [...grandes].sort((a, b) => (a.valor < b.valor ? -1 : a.valor > b.valor ? 1 : porBytes(a, b)));
+    const sai = ord.slice(0, grandes.length - vagas);
+    const saiK = new Set(sai.map((e) => e.k));
+    grandes = grandes.filter((e) => !saiK.has(e.k));
+    poeira = [...poeira, ...sai].sort(porBytes);
+  }
+
+  // 6. Sorteio da poeira: um vencedor leva tudo, chance proporcional ao valor de cada um
+  let sorteio = null;
+  const saidasMin = grandes.map((e) => ({ k: e.k, value: e.valor, type: e.tipo, addr: e.addr }));
+  if (poeira.length) {
+    const soma = poeira.reduce((s, e) => s + e.valor, 0n);
+    let x = 0n;
+    for (let i = 0; i < 16; i++) x = (x << 8n) | BigInt(semente[i]); // 128 bits: viés desprezível
+    x %= soma;
+    let acum = 0n, venc = poeira[poeira.length - 1];
+    for (const e of poeira) { acum += e.valor; if (x < acum) { venc = e; break; } }
+    saidasMin.push({ k: venc.k, value: soma, type: venc.tipo, addr: venc.addr });
+    sorteio = { valor: soma, vencedor: venc.k, participantes: poeira.length };
+  }
+
+  // 7. Ordem final: taxa primeiro, depois mineradores em ordem de bytes
+  saidasMin.sort(porBytes);
+  const saidas = [];
+  if (valorTaxa > 0n) saidas.push({ value: valorTaxa, type: taxa.tipo, addr: taxa.addr });
+  for (const s of saidasMin) saidas.push({ value: s.value, type: s.type, addr: s.addr });
+
+  // Conferência final: nada criado, nada perdido
+  const soma = saidas.reduce((s, o) => s + o.value, 0n);
+  if (soma !== total) throw new Error('Erro interno: soma das saídas diferente do total');
+  if (saidas.length > MAX_SAIDAS) throw new Error('Erro interno: saídas demais');
+  return { saidas, taxa: valorTaxa, sorteio };
+}
