@@ -37,6 +37,9 @@ ok(chain.height === 3, 'altura 3');
 if (shaOnly) { const r = await chain.addBlock(shaOnly); ok(r.status === 'inválido', 'bloco minerado só com SHA-256 é recusado'); }
 // 3) nonce adulterado: recusado
 const tpl = await chain.template(await wallet.minerAddress());
-const bad = await chain.addBlock(encodeBlock({ ...tpl.header, nonce: new Uint8Array(8).fill(9) }, tpl.txs));
+// nonce que comprovadamente NÃO atinge o alvo (um nonce fixo passava por sorte ~1 vez em mil: teste instável)
+const nb = tpl.headerBytes.slice();
+for (let n = 9; ; n++) { nb[80] = n & 255; nb[79] = (n >> 8) & 255; if (!hashMeetsTarget(await powHash(nb, NET), tpl.target)) break; }
+const bad = await chain.addBlock(encodeBlock({ ...tpl.header, nonce: nb.slice(73, 81) }, tpl.txs));
 ok(bad.status === 'inválido', 'bloco sem prova de trabalho recusado');
 console.log(`✓ Argon2id: bate com a RFC 9106; 3 blocos minerados de verdade (${tries} tentativas, ${((Date.now() - t0) / 1000).toFixed(1)} s); bloco só-SHA e sem prova recusados`);
