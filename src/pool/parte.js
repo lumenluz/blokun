@@ -1,0 +1,137 @@
+// Pool Blokun — formato da parte (share) e compromisso "BKP1" (docs/POOL.md, "Estrutura de uma parte").
+// Uma parte = cabeçalho do bloco candidato + coinbase completa + ramo de Merkle da coinbase + meta da parte.
+// A coinbase traz no campo extra "BKP1" ‖ SHA-256(meta): a prova de trabalho do cabeçalho cobre a meta,
+// então ninguém troca o endereço de pagamento (ou qualquer campo da meta) depois de minerar.
+
+import { concatBytes, bytesEqual, u16be, u32be, readU16be, readU32be, textEncoder } from '../core/bytes.js';
+import { sha256 } from '../core/hash.js';
+import { HEADER_BYTES, decodeHeader } from '../core/block.js';
+import { decodeTx } from '../core/tx.js';
+
+export const PARTE_VERSAO = 1;
+export const META_VERSAO = 1;
+export const MAX_TIOS = 3;
+export const MAX_RAMO = 16;               // 2^16 transações por bloco: bem acima do possível
+export const MARCA = textEncoder.encode('BKP1');
+export const EXTRA_BYTES = MARCA.length + 32; // 36 (cabe nos 64 da coinbase)
+
+// ---------- meta ----------
+
+/** meta: { anterior: Uint8Array(32), altura: number, pagamento: {tipo, addr: Uint8Array(32)}, bits: number, tios: Uint8Array(32)[] } */
+export function encodeMeta(m) {
+  if (!(m.anterior instanceof Uint8Array) || m.anterior.length !== 32) throw new Error('Meta: parte anterior precisa ter 32 bytes');
+  if (!Number.isInteger(m.altura) || m.altura < 0 || m.altura > 0xffffffff) throw new Error('Meta: altura inválida');
+  if (!m.pagamento || !(m.pagamento.addr instanceof Uint8Array) || m.pagamento.addr.length !== 32) throw new Error('Meta: endereço de pagamento precisa ter 32 bytes');
+  if (!Number.isInteger(m.pagamento.tipo) || m.pagamento.tipo < 1 || m.pagamento.tipo > 255) throw new Error('Meta: tipo de endereço inválido');
+  if (!Number.isInteger(m.bits) || m.bits <= 0 || m.bits > 0xffffffff) throw new Error('Meta: alvo inválido');
+  const tios = m.tios || [];
+  if (tios.length > MAX_TIOS) throw new Error('Meta: tios demais');
+  for (const t of tios) if (!(t instanceof Uint8Array) || t.length !== 32) throw new Error('Meta: tio precisa ter 32 bytes');
+  return concatBytes(Uint8Array.of(META_VERSAO), m.anterior, u32be(m.altura), Uint8Array.of(m.pagamento.tipo), m.pagamento.addr,
+    u32be(m.bits), Uint8Array.of(tios.length), ...tios);
+}
+
+export function decodeMeta(u8) {
+  const fixo = 1 + 32 + 4 + 1 + 32 + 4 + 1; // 75
+  if (u8.length < fixo) throw new Error('Meta truncada');
+  if (u8[0] !== META_VERSAO) throw new Error('Versão de meta desconhecida');
+  const n = u8[74];
+  if (n > MAX_TIOS) throw new Error('Meta: tios demais');
+  if (u8.length !== fixo + 32 * n) throw new Error('Meta com tamanho errado');
+  const tios = [];
+  for (let i = 0; i < n; i++) tios.push(u8.slice(fixo + 32 * i, fixo + 32 * (i + 1)));
+  const m = {
+    anterior: u8.slice(1, 33),
+    altura: readU32be(u8, 33),
+    pagamento: { tipo: u8[37], addr: u8.slice(38, 70) },
+    bits: readU32be(u8, 70),
+    tios,
+  };
+  if (m.pagamento.tipo < 1 || m.bits === 0) throw new Error('Meta inválida');
+  return m;
+}
+
+export async function hashMeta(m) { return sha256(encodeMeta(m)); }
+
+/** Campo extra da coinbase de uma parte: "BKP1" ‖ SHA-256(meta). */
+export async function extraDaParte(m) { return concatBytes(MARCA, await hashMeta(m)); }
+
+// ---------- ramo de Merkle da coinbase (posição 0) ----------
+
+/** Irmãos da coinbase em cada nível, na mesma regra de merkleRoot (ímpar repete o último). */
+export async function ramoDaCoinbase(txids) {
+  if (!txids.length) throw new Error('Bloco sem transações');
+  const ramo = [];
+  let camada = txids;
+  while (camada.length > 1) {
+    ramo.push(camada[1]);
+    const prox = [];
+    for (let i = 0; i < camada.length; i += 2) prox.push(await sha256(concatBytes(camada[i], camada[i + 1] || camada[i])));
+    camada = prox;
+  }
+  return ramo;
+}
+
+export async function raizPeloRamo(txidCoinbase, ramo) {
+  let h = txidCoinbase;
+  for (const irmao of ramo) h = await sha256(concatBytes(h, irmao));
+  return h;
+}
+
+// ---------- pacote da parte ----------
+// versão (1) | cabeçalho (81) | tam. coinbase (2) + coinbase | nº do ramo (1) + 32×n | tam. meta (2) + meta
+
+export function encodeParte({ cabecalho, coinbase, ramo, meta }) {
+  if (!(cabecalho instanceof Uint8Array) || cabecalho.length !== HEADER_BYTES) throw new Error('Cabeçalho precisa ter 81 bytes');
+  if (!(coinbase instanceof Uint8Array) || coinbase.length === 0 || coinbase.length > 0xffff) throw new Error('Coinbase inválida');
+  if (ramo.length > MAX_RAMO) throw new Error('Ramo de Merkle longo demais');
+  for (const r of ramo) if (!(r instanceof Uint8Array) || r.length !== 32) throw new Error('Ramo de Merkle inválido');
+  const mb = encodeMeta(meta);
+  return concatBytes(Uint8Array.of(PARTE_VERSAO), cabecalho, u16be(coinbase.length), coinbase, Uint8Array.of(ramo.length), ...ramo, u16be(mb.length), mb);
+}
+
+export function decodeParte(u8) {
+  let off = 0;
+  const need = (n) => { if (off + n > u8.length) throw new Error('Parte truncada'); };
+  need(1);
+  if (u8[off++] !== PARTE_VERSAO) throw new Error('Versão de parte desconhecida');
+  need(HEADER_BYTES);
+  const cabecalho = u8.slice(off, off + HEADER_BYTES); off += HEADER_BYTES;
+  need(2);
+  const lc = readU16be(u8, off); off += 2;
+  need(lc);
+  const coinbase = u8.slice(off, off + lc); off += lc;
+  need(1);
+  const nr = u8[off++];
+  if (nr > MAX_RAMO) throw new Error('Ramo de Merkle longo demais');
+  need(32 * nr);
+  const ramo = [];
+  for (let i = 0; i < nr; i++) { ramo.push(u8.slice(off, off + 32)); off += 32; }
+  need(2);
+  const lm = readU16be(u8, off); off += 2;
+  need(lm);
+  const meta = decodeMeta(u8.slice(off, off + lm)); off += lm;
+  if (off !== u8.length) throw new Error('Bytes sobrando na parte');
+  return { cabecalho, coinbase, ramo, meta };
+}
+
+/**
+ * Confere a estrutura de uma parte (regras 3 e 5 do POOL.md):
+ *  - a coinbase é uma coinbase válida, sem bytes sobrando;
+ *  - o extra da coinbase é exatamente "BKP1" ‖ SHA-256(meta);
+ *  - a raiz de Merkle do cabeçalho confere com a coinbase + ramo.
+ * Prova de trabalho, alvo e divisão da coinbase são conferidos em outras partes do código.
+ * Retorna { header, tx (coinbase decodificada), txid }.
+ */
+export async function conferirEstrutura(p) {
+  const header = decodeHeader(p.cabecalho);
+  const { tx, off } = decodeTx(p.coinbase, 0);
+  if (off !== p.coinbase.length) throw new Error('Bytes sobrando na coinbase');
+  if (!tx.coinbase) throw new Error('A primeira transação da parte não é coinbase');
+  const esperado = await extraDaParte(p.meta);
+  if (!bytesEqual(tx.coinbase.extra, esperado)) throw new Error('Compromisso BKP1 não confere com a meta');
+  const txid = await sha256(p.coinbase); // coinbase não tem assinaturas: txid = SHA-256 dos bytes
+  const raiz = await raizPeloRamo(txid, p.ramo);
+  if (!bytesEqual(raiz, header.merkle)) throw new Error('Raiz de Merkle não confere');
+  return { header, tx, txid };
+}
