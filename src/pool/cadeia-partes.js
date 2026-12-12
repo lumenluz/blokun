@@ -23,7 +23,7 @@ export const PARAMS_POOL = {
   facilidadeInicial: 20n,   // primeira parte: 20 × o alvo da rede (como se a pool fosse a rede inteira); o ajuste alivia depois
   profTios: 3,              // um tio pode ter até 3 de altura abaixo
   maxFuturo: 2 * 3600,
-  maxOrfas: 500,
+  maxOrfas: 3000,           // partes esperando a anterior ou um tio (mais que uma janela inteira)
 };
 
 const ZERO32 = new Uint8Array(32);
@@ -41,7 +41,8 @@ export class CadeiaDePartes {
     this.limite = limite;              // alvo mais fácil permitido (BigInt)
     this.ctx = contexto;
     this.partes = new Map();           // hex → entrada
-    this.orfas = new Map();            // anteriorHex → [bytes]
+    this.orfas = new Map();            // hex que falta (anterior ou tio) → [bytes]
+    this.nOrfas = 0;
     this.porAltura = new Map();        // altura → [hex] (para achar tios sem varrer tudo)
     this.ponta = null;
   }
@@ -128,9 +129,13 @@ export class CadeiaDePartes {
     const genesis = bytesEqual(meta.anterior, ZERO32);
     const antHex = genesis ? null : toHex(meta.anterior);
     const ant = antHex ? this.partes.get(antHex) : null;
-    if (!genesis && !ant) {
-      const fila = this.orfas.get(antHex) || [];
-      if (this.orfas.size < this.p.maxOrfas && fila.length < 50) { fila.push(bytes); this.orfas.set(antHex, fila); }
+    // falta a parte anterior ou um tio citado: espera ele chegar (não é inválida, só incompleta)
+    const falta = !genesis && !ant ? antHex : meta.tios.map(toHex).find((h) => !this.partes.has(h));
+    if (falta) {
+      const fila = this.orfas.get(falta) || [];
+      if (this.nOrfas < this.p.maxOrfas && fila.length < 50 && !fila.some((x) => x.length === bytes.length && x.every((v, i) => v === bytes[i]))) {
+        fila.push(bytes); this.orfas.set(falta, fila); this.nOrfas++;
+      }
       return { status: 'órfã', hex };
     }
 
@@ -152,10 +157,13 @@ export class CadeiaDePartes {
     const naAltura = this.porAltura.get(entrada.altura) || [];
     naAltura.push(hex); this.porAltura.set(entrada.altura, naAltura);
     let novaPonta = false;
-    if (!this.ponta || entrada.trabalho > this.ponta.trabalho) { this.ponta = entrada; novaPonta = true; }
+    // ramo de mais trabalho; empate: menor hash (regra fixa, igual para todos, independe da ordem de chegada)
+    if (!this.ponta || entrada.trabalho > this.ponta.trabalho || (entrada.trabalho === this.ponta.trabalho && entrada.hex < this.ponta.hex)) {
+      this.ponta = entrada; novaPonta = true;
+    }
 
     const espera = this.orfas.get(hex);
-    if (espera) { this.orfas.delete(hex); for (const b of espera) await this.adicionar(b); }
+    if (espera) { this.orfas.delete(hex); this.nOrfas -= espera.length; for (const b of espera) await this.adicionar(b); }
     return { status: 'aceita', hex, novaPonta };
   }
 

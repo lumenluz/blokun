@@ -121,6 +121,8 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 | Retirar ou desviar a taxa da pool | Regra 6: a saída da taxa, com valor e endereço exatos da lista publicada, é obrigatória. |
 | Sorteio da poeira manipulado | Semente = bloco anterior da rede + parte anterior, fixa antes de minerar e fora do controle de quem minera. |
 | Partes atrasadas perdidas por internet lenta | Tios (regra 8). |
+| Partes recebidas fora de ordem, repetidas ou perdidas | Desempate fixo entre ramos de mesmo trabalho (menor hash) e espera por parte anterior ou tio que ainda não chegou. Testado: 900 partes embaralhadas, repetidas e com 20% de perdas levam todos à mesma ponta e à mesma coinbase. |
+| Inundação de partes órfãs falsas | Fila de espera limitada (3.000). Quem ficar com a fila cheia recarrega as partes que faltam dos relays. |
 | Isolar um participante (*eclipse*) | Vários relays, e a parte só vale se a cadeia principal dela tiver o trabalho esperado. |
 
 ## Fases até o lançamento
