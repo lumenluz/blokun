@@ -76,16 +76,18 @@ Cada participante confere, para toda parte recebida:
 5. **Raiz de Merkle:** a raiz do cabeçalho confere com a coinbase mais o ramo informado.
 6. **Coinbase determinística:** as saídas da coinbase são **exatamente** a saída da taxa (2%) mais as que o algoritmo de divisão (abaixo) calcula a partir da janela que termina na parte anterior, mais a própria parte. Qualquer diferença invalida a parte. É isso que impede alguém de minerar "pela pool" pagando só a si mesmo.
 7. **Endereço novo:** o endereço de pagamento da meta **nunca recebeu** pagamento em um bloco anterior da pool (regra W-OTS+: cada endereço assina uma vez; a carteira troca de endereço depois de cada pagamento).
-8. **Tios:** cada tio é uma parte válida, de altura até 3 abaixo, que não está na cadeia nem já foi citada como tio.
+8. **Tios:** no máximo 3; cada tio é uma parte válida, de altura até 3 abaixo, de um ramo irmão (a parte anterior dele está na linha), que não está na cadeia nem já foi citada como tio.
+
+Observação: a soma das saídas da coinbase de uma parte não é comparada com as taxas das transações (a parte não carrega as outras transações). Se alguém inflar o total, o bloco é recusado pela rede comum, e a pessoa só perde a própria chance de bloco. A divisão continua proporcional.
 
 ## Divisão da recompensa (determinística)
 
 Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = valor total do bloco (recompensa + taxas das transações) menos a taxa da pool (2%).
 
-1. **Peso** de cada parte = trabalho do seu alvo (`2^256 / (alvo + 1)`). Tios entram com o mesmo peso. Quem os cita recebe um bônus fixo pequeno, para incentivar incluí-los.
+1. **Peso** de cada parte = trabalho do seu alvo (`2^256 / (alvo + 1)`). Tios entram com o mesmo peso, pagos ao endereço deles. Não há bônus em moeda para quem cita: o incentivo é que o trabalho dos tios citados soma no trabalho acumulado do ramo, e o ramo de mais trabalho é o que vale.
 2. Soma o peso **por endereço**.
 3. **Valor de cada endereço** = total × peso do endereço / peso total, em kostab, arredondado para baixo. O resto do arredondamento vai para o autor da parte que achou o bloco.
-4. **Poeira:** endereços com menos que o mínimo de pagamento (aprovado: 0,1 BLUN) não recebem saída própria. A soma desses valores vira **um sorteio**: um único endereço entre eles leva o total, com chance proporcional ao valor de cada um. Na média, cada pequeno recebe exatamente o que lhe cabe, sem encher a cadeia de moedinhas que custariam uma assinatura de 1.120 bytes cada para gastar. A semente do sorteio é o hash do próprio bloco achado, impossível de escolher sem refazer a prova de trabalho da rede inteira.
+4. **Poeira:** endereços com menos que o mínimo de pagamento (aprovado: 0,1 BLUN) não recebem saída própria. A soma desses valores vira **um sorteio**: um único endereço entre eles leva o total, com chance proporcional ao valor de cada um. Na média, cada pequeno recebe exatamente o que lhe cabe, sem encher a cadeia de moedinhas que custariam uma assinatura de 1.120 bytes cada para gastar. A semente do sorteio é `SHA-256("blokun/pool/sorteio/v1" ‖ bloco anterior da rede ‖ parte anterior)`. Ela precisa estar fixa **antes** de minerar, porque a coinbase (com o vencedor) entra no cabeçalho minerado. Nenhum minerador escolhe esses dois valores: o bloco anterior vem da rede, e a parte anterior vem da cadeia de partes. *(Correção da v0.2: a v0.1 usava o hash do bloco achado, que só existe depois de minerar e portanto não podia decidir a coinbase.)*
 5. **Limite de 255 saídas:** uma saída é da taxa da pool. Se ainda sobrarem mais de 253 endereços acima do mínimo, os menores entram no sorteio da poeira até caber.
 6. Ordem das saídas: primeiro a taxa da pool; depois os mineradores por endereço, em ordem crescente de bytes, para que todos calculem a mesma coinbase.
 
@@ -116,7 +118,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 | Minerar a pool em cima de bloco velho | Regra 4: `prev` com no máximo 2 blocos de atraso. |
 | Reusar endereço já pago (quebraria a W-OTS+) | Regra 7: parte com endereço já pago é inválida. |
 | Retirar ou desviar a taxa da pool | Regra 6: a saída da taxa, com valor e endereço exatos da lista publicada, é obrigatória. |
-| Sorteio da poeira manipulado | Semente = hash do bloco achado, impossível de escolher sem a prova de trabalho da rede. |
+| Sorteio da poeira manipulado | Semente = bloco anterior da rede + parte anterior, fixa antes de minerar e fora do controle de quem minera. |
 | Partes atrasadas perdidas por internet lenta | Tios (regra 8). |
 | Isolar um participante (*eclipse*) | Vários relays, e a parte só vale se a cadeia principal dela tiver o trabalho esperado. |
 
