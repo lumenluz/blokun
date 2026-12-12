@@ -18,7 +18,7 @@ import { sha256 } from '../core/hash.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
-export const RELAYS = ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+export const RELAYS = ['wss://relay.blokun.org', 'wss://relay2.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 // Orçamento de conferência de pagamentos alheios: entradas por segundo e rajada máxima.
