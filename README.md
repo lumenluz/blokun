@@ -1,67 +1,70 @@
 # Blokun
 
-**Dinheiro pós-quântico, bloco a bloco.** Blokun é uma blockchain de prova de trabalho com assinaturas por hash (W-OTS+), que computador quântico não falsifica. A cadeia é pública e cada aparelho confere tudo sozinho, sem confiar em servidor.
+🇧🇷 [Leia em português](README.pt-BR.md)
 
-> **A rede oficial `blokun-1` está no ar desde 11/12/2026, às 00:01 (Brasília).** Não houve pré-mineração: o bloco gênese não paga ninguém, e quem minerou primeiro foi quem chegou primeiro.
+**Post-quantum money, block by block.** Blokun is a proof-of-work blockchain secured by hash-based signatures (W-OTS+), which a quantum computer cannot forge. The chain is public, and every device verifies all of it on its own, without trusting any server.
 
-- **App, carteira e mineração no navegador:** https://blokun.org
-- **Transparência (todos os blocos, transações e endereços):** https://blokun.org/#scan
-- **Moeda:** Blokun (**BLUN**) · 1 BLUN = 100.000.000 **kostab**
-- **Endereços:** começam com `blk1…`
+> **The official network `blokun-1` has been live since Dec 11, 2026, 03:01 UTC.** There was no premine: the genesis block pays no one, and the first coins went to whoever mined first.
 
-## Bloco gênese
+- **App, wallet and in-browser mining:** https://blokun.org
+- **Transparency (every block, transaction and address):** https://blokun.org/#scan
+- **Coin:** Blokun (**BLUN**) · 1 BLUN = 100,000,000 **kostab**
+- **Addresses:** start with `blk1…`
+
+## Genesis block
 
 | | |
 | --- | --- |
-| Rede | `blokun-1` |
-| Abertura | 11/12/2026 00:01 BRT (03:01 UTC) |
-| Texto | `Blokun 11/12/2026 BTC#979621 1c47fda8af7f5c265f0f69e371d86d81` |
-| Âncora no Bitcoin | bloco 979.621 (`00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3`), prova de que o gênese não foi criado antes dessa data |
-| Hash do gênese | `06ce3a1d1f76440ac86c87f8d1295de8087a00210442cea5d48f5af9e5a25428` |
+| Network | `blokun-1` |
+| Opened | Dec 11, 2026, 03:01 UTC (00:01 Brasília time) |
+| Text | `Blokun 11/12/2026 BTC#979621 1c47fda8af7f5c265f0f69e371d86d81` |
+| Bitcoin anchor | block 979,621 (`00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3`), proof that the genesis was not created before that date |
+| Genesis hash | `06ce3a1d1f76440ac86c87f8d1295de8087a00210442cea5d48f5af9e5a25428` |
 
-## Como funciona
+## How it works
 
-| Parte | O que é |
+| Part | What it is |
 | --- | --- |
-| Assinatura | **W-OTS+ nível 5** (n = 32, w = 256) sobre SHA-256: a segurança depende só de hash, o que a torna resistente a computador quântico. Cada assinatura tem 1.120 bytes. Cada endereço assina uma única vez, e a carteira nunca reaproveita chave. |
-| Endereços | 32 bytes, com byte de tipo e checksum que inclui o prefixo da rede. Tipo 1 = W-OTS+. Tipo 2 = 2FA (gasto exige duas assinaturas), já aceito pelo consenso. |
-| Prova de trabalho | **Argon2id** (RFC 9106), 4 MiB de memória por tentativa. Depende da banda de memória, o que tira a vantagem de chips especializados (ASIC). Placas de vídeo com memória rápida ainda têm vantagem sobre CPUs. |
-| Consenso | Vale a cadeia com mais trabalho acumulado. A dificuldade se ajusta a cada bloco (LWMA, janela de 60 blocos), mirando 1 bloco a cada **10 minutos**. Blocos de até 256 KB. |
-| Emissão | **50 BLUN por bloco**, que caem pela metade a cada **210.000 blocos**, com teto de **21 milhões**. A recompensa só pode ser gasta depois de 100 blocos (maturação). |
-| Rede | Blocos e transações viajam por relays públicos do protocolo Nostr: `relay.blokun.org` e outros independentes. Nenhum relay é confiável, porque cada aparelho confere cada bloco, cada prova de trabalho e cada assinatura. |
-| Carteira | Funciona no navegador ou como app na tela de início. **17 palavras** recuperam tudo. As chaves ficam cifradas no aparelho com PIN (AES-GCM) e a carteira trava sozinha. |
+| Signatures | **W-OTS+ level 5** (n = 32, w = 256) over SHA-256. Security rests on hashing alone, which makes it resistant to quantum computers. Each signature is 1,120 bytes. Every address signs exactly once, and the wallet never reuses a key. |
+| Addresses | 32 bytes, with a type byte and a checksum that covers the network prefix. Type 1 = W-OTS+. Type 2 = 2FA (spending needs two signatures), already accepted by consensus. |
+| Proof of work | **Argon2id** (RFC 9106), 4 MiB of memory per attempt (t = 1, p = 1). Speed depends on memory bandwidth, which keeps specialized chips (ASICs) from taking over. GPUs with fast memory still outperform CPUs: more hardware mines more. |
+| Consensus | The chain with the most accumulated work wins. Difficulty adjusts every block (LWMA, 60-block window), targeting one block every **10 minutes**. Blocks up to 256 KB. |
+| Issuance | **50 BLUN per block**, halving every **210,000 blocks**, capped at **21 million**. Block rewards can be spent after 100 blocks (maturity). |
+| Network | Blocks and transactions travel over public Nostr relays: `relay.blokun.org` and independent others. No relay is trusted, because every device checks every block, every proof of work and every signature. |
+| Wallet | Runs in the browser or as a home-screen app. **17 words** restore everything. Keys stay encrypted on the device with a PIN (AES-GCM), and the wallet locks itself. |
 
-Especificação completa em [docs/PROTOCOL.md](docs/PROTOCOL.md).
+Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-## Minerar
+## Mining
 
-1. Abra **https://blokun.org** e crie uma carteira. Anote as 17 palavras **no papel**.
-2. Toque no botão de mineração. O app usa vários núcleos do processador.
-3. Deixe a aba aberta e visível. No celular, só funciona com o app aberto e a tela acesa: o sistema congela páginas em segundo plano.
+1. Open **https://blokun.org** and create a wallet. Write the 17 words down **on paper**.
+2. Tap the mining button. The app uses several CPU cores.
+3. Keep the tab open and visible. On phones, mining only runs while the app is open with the screen on: the system freezes pages in the background.
 
-Cada bloco paga a recompensa inteira para quem o achou. A chance é proporcional à força de cada um na rede.
+Each block pays its full reward to whoever found it. Each miner's chance is proportional to their share of the network's power.
 
-## Conferir que o app não foi adulterado
+## Verify the app was not tampered with
 
-Cada publicação imprime a impressão digital SHA-256 do app no registro do GitHub Actions e em `https://blokun.org/blokun.html.sha256`. Para conferir, baixe o código, rode `npm run build` e compare com `dist/blokun.html.sha256`.
+Every deploy prints the app's SHA-256 fingerprint in the GitHub Actions log and at `https://blokun.org/blokun.html.sha256`. To check it, download the code, run `npm run build` and compare with `dist/blokun.html.sha256`.
 
-## Rodar e testar
+## Run and test
 
 ```bash
-npm test          # consenso, prova de trabalho, carteira, sincronização
-npm run build     # gera dist/ (app de arquivo único + PWA)
-npm run dev       # servidor local em http://localhost:5173
+npm test          # consensus, proof of work, wallet, sync
+npm run build     # builds dist/ (single-file app + PWA)
+npm run dev       # local server at http://localhost:5173
 ```
 
-## Próximos passos
+## Next steps
 
-- Carteira com endereços 2FA (segundo aparelho) usando o tipo que o consenso já aceita.
-- Programa de nó para servidor (24 horas, com API).
-- Trocas atômicas BLUN ⇄ BTC, sem intermediário.
-- **Revisão independente** do protocolo e do código. Ainda não houve auditoria externa.
+- Wallet support for 2FA addresses (second device), using the type consensus already accepts.
+- Node software for servers (24/7, with an API).
+- Atomic swaps BLUN ⇄ BTC, with no intermediary.
+- The interface in more languages.
+- **Independent review** of the protocol and the code. No external audit has been done yet.
 
-"Mais seguro que o Bitcoin" vale para a criptografia, que já é pós-quântica. Não vale para o poder de mineração, que no Bitcoin é de outra ordem de grandeza.
+"Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league.
 
-## Licença
+## License
 
-MIT. Bibliotecas de terceiros em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT. Third-party libraries are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
