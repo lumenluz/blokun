@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: 22
       - run: find src -name '*.js' -not -path 'src/vendor/*' -print0 | xargs -0 -n1 node --check
+      - run: npm install --prefix relay --no-audit --no-fund
       - run: npm test
       - run: npm run build
       - name: Impressão digital publicada (confira em blokun.org/blokun.html.sha256)
