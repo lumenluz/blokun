@@ -74,6 +74,15 @@ export class Relay {
     this.sql.exec('CREATE INDEX IF NOT EXISTS ev_kt ON events(kind, t, created_at)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS ev_x ON events(x)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS ev_h ON events(h)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS ev_kx ON events(kind, x)');
+    // Uma cópia por bloco/pagamento: vários aparelhos republicam o mesmo bloco com chaves diferentes.
+    // Limpeza única das cópias antigas (fica a primeira recebida de cada x).
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+    if (!this.sql.exec("SELECT 1 FROM meta WHERE k = 'dedupe-v1'").toArray().length) {
+      this.sql.exec(`DELETE FROM events WHERE x IS NOT NULL AND rowid NOT IN
+        (SELECT MIN(rowid) FROM events WHERE x IS NOT NULL GROUP BY kind, x)`);
+      this.sql.exec("INSERT INTO meta (k, v) VALUES ('dedupe-v1', '1')");
+    }
   }
 
   async fetch(request) {
@@ -110,7 +119,11 @@ export class Relay {
     if (KINDS.has(ev?.kind) && this.limited(ws, ev.kind)) return this.send(ws, ['OK', ev?.id ?? '', false, 'rate-limited: devagar']);
     const err = await check(ev);
     if (err) return this.send(ws, ['OK', ev?.id ?? '', false, err]);
-    const exists = this.sql.exec('SELECT 1 FROM events WHERE id = ?', ev.id).toArray().length;
+    // Já guardado? Pelo id do evento ou, para blocos e pagamentos, pelo hash (x): a mesma coisa
+    // republicada por outro aparelho não ocupa outra linha nem é repassada de novo.
+    const x = tag(ev, 'x');
+    const exists = this.sql.exec('SELECT 1 FROM events WHERE id = ? LIMIT 1', ev.id).toArray().length
+      || (x !== undefined && this.sql.exec('SELECT 1 FROM events WHERE kind = ? AND x = ? LIMIT 1', ev.kind, x).toArray().length);
     if (!exists) {
       const h = tag(ev, 'h');
       this.sql.exec('INSERT OR IGNORE INTO events (id, kind, created_at, t, x, h, json) VALUES (?, ?, ?, ?, ?, ?, ?)',

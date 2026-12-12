@@ -55,6 +55,13 @@ const other = await makeEvent(sk, 1, [['t', NET.id]], 'oi');
 await relay.webSocketMessage(a, JSON.stringify(['EVENT', other]));
 assert.equal(a.out.at(-1)[2], false);
 
+// o mesmo bloco republicado por outro aparelho (outra chave) não vira segunda linha nem é repassado de novo
+const sk2 = crypto.getRandomValues(new Uint8Array(32));
+const again = await makeEvent(sk2, 4747, [['t', NET.id], ['x', block.hex], ['h', '1']], toBase64(block.bytes));
+const before = b.out.length;
+await relay.webSocketMessage(a, JSON.stringify(['EVENT', again]));
+assert.deepEqual(a.out.at(-1).slice(0, 4), ['OK', again.id, true, 'duplicate: já guardado']);
+assert.equal(b.out.length, before, 'cópia não é repassada');
 for (const f of [{ kinds: [4747], '#t': [NET.id] }, { kinds: [4747], '#h': ['1'] }, { kinds: [4747], '#x': [block.hex] }]) {
   const c = ws();
   await relay.webSocketMessage(c, JSON.stringify(['REQ', 's', f]));
@@ -74,4 +81,4 @@ const spam = ws(); spam.serializeAttachment({ subs: {}, ip: '9.9.9.9' });
 let limited = 0;
 for (let i = 0; i < 70; i++) { await relay.webSocketMessage(spam, JSON.stringify(['EVENT', { ...wrongId, kind: 4748 }])); if (String(spam.out.at(-1)[3]).startsWith('rate-limited')) limited++; }
 assert.ok(limited >= 9, `limite por IP: ${limited}`);
-console.log('✓ relay: guarda bloco válido, recusa adulterado/id falso/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');
+console.log('✓ relay: guarda bloco válido (uma cópia por bloco), recusa adulterado/id falso/outro tipo, responde por #t, #h e #x e repassa ao vivo; confere formato e id de pagamento; limita por IP');

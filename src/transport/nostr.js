@@ -180,9 +180,10 @@ export class NostrSync {
       if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
     }
     this.publishBacklog();
-    // Puxa de novo o recente sem derrubar conexões saudáveis ociosas.
+    // Puxa de novo só os últimos 20 minutos, sem derrubar conexões saudáveis ociosas. (Antes eram
+    // 3 horas a cada minuto: com dezenas de aparelhos, isso estourava a cota de leitura do relay.)
     for (const c of [...this.conns.values()]) {
-      this._subscribe(c, Math.floor(now / 1000) - 3 * 3600);
+      this._subscribe(c, Math.floor(now / 1000) - 20 * 60);
     }
     for (const prevHex of this.chain.orphans.keys()) {
       if (this.parentQueue.has(prevHex) || this.parentRequest?.hashes.has(prevHex)) continue;
