@@ -1,0 +1,20 @@
+# Marcos da rede Blokun
+
+Registro público dos marcos da rede oficial `blokun-1`. Cada número aqui pode ser conferido por qualquer um na [Transparência](https://blokun.org/#scan) ou no próprio aparelho, que confere cada bloco sozinho.
+
+Horários em Brasília (UTC−3).
+
+| Data | Marco |
+| --- | --- |
+| 11/12/2026 00:01 | **Rede oficial aberta.** Mineração travada em todos os aparelhos até a hora marcada e liberada sozinha. Sem pré-mineração e sem taxa de desenvolvedor. O bloco gênese (`06ce3a1d…25428`) embute o bloco 979.621 do Bitcoin, para ninguém poder minerar antes. Força no lançamento: cerca de 27 kH/s. |
+| 11/12/2026 | **Primeiro pagamento entre carteiras** confirmado no bloco **#155**, com assinatura pós-quântica W-OTS+. |
+| 12/12/2026 manhã | Cerca de **470 kH/s** por volta do bloco #389: a rede passa de 17× a força do lançamento em um dia e meio. |
+| 12/12/2026 | **Segundo relay próprio** (`relay2.blokun.org`) no ar, sem custo, guardando a cadeia inteira e espelhando os demais. |
+| 12/12/2026 tarde | **Pool Blokun (beta)** aberta: sem custódia, janela de 6 h (à prova de quem pula de pool), taxa de 2% da pool às claras. Duas auditorias externas no mesmo dia; os achados críticos foram corrigidos, cada um com teste que repete o ataque. Detalhes em [POOL.md](POOL.md). |
+| 12/12/2026 20:00 | **1,6 MH/s** no bloco **#455**, com **22.750 BLUN** emitidos. A força da rede ficou cerca de **3,4×** maior que pela manhã e quase **60×** maior que no lançamento. Com mineradores pesados entrando de uma vez, a rede **não parou, não rachou e não precisou de intervenção**: os blocos chegaram a sair a cada ~3,5 min e o ajuste de dificuldade (LWMA) foi subindo bloco a bloco para voltar aos 10 minutos sozinho. |
+
+## O que ainda não aconteceu
+
+- A pool ainda não achou o primeiro bloco.
+- Nenhuma auditoria humana independente do código ainda.
+- O BLUN não tem preço nem está listado em lugar nenhum. Nenhuma listagem é oficial sem anúncio nos canais oficiais: blokun.org, github.com/lumenluz/blokun, @blokunorg no X e o tópico [ANN] no Bitcointalk.
