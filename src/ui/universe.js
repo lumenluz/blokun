@@ -53,16 +53,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
   // ---------- Pool (beta) ----------
   const poolBtn=h('button',{class:'material-command main-pool','aria-label':'Pool de mineração','aria-expanded':'false',title:'Pool de mineração',onclick:()=>togglePool()},materialIcon('pool',27));
-  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},'')};
+  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},''),barra:h('i',{}),meta:h('small',{},'')};
   const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},'Minerar na pool');
   const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':'Pool de mineração'},
     h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':'Fechar pool',onclick:()=>togglePool(false)},'×')),
     h('div',{class:'pool-estimate'},h('small',{},'se a pool achar o próximo bloco, você recebe ≈'),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
     h('div',{class:'pool-grid'},
       h('div',{},h('small',{},'sua força'),poolEl.eu),h('div',{},h('small',{},'força da pool'),poolEl.pool),
-      h('div',{},h('small',{},'partes · 6 h'),poolEl.partes),h('div',{},h('small',{},'sua fatia'),poolEl.fatia)),
+      h('div',{},h('small',{},'suas partes (6 h)'),poolEl.partes),h('div',{},h('small',{},'sua fatia agora'),poolEl.fatia)),
+    h('div',{class:'pool-janela'},h('div',{class:'pool-barra'},poolEl.barra),poolEl.meta),
     poolGo,poolEl.status,
-    h('p',{class:'pool-note'},'Sem custódia: cada bloco da pool paga direto na sua carteira, num endereço novo. Taxa de 2% para o criador do projeto. O recebido passa por 100 blocos de maturação.'));
+    h('p',{class:'pool-note'},'A fatia segue o seu trabalho das últimas 6 horas: sobe aos poucos quando você entra e continua pagando por 6 horas depois que você para. Sem custódia: cada bloco paga direto na sua carteira. Taxa de 2% para o criador do projeto. O recebido passa por 100 blocos de maturação.'));
   let poolOpen=false,poolBusy=false,poolTimer=0;
   function togglePool(open=!poolOpen){
     poolOpen=open;poolCard.hidden=!open;poolBtn.setAttribute('aria-expanded',String(open));
@@ -105,6 +106,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.pool.textContent=r.forcaPool?fmtRate(r.forcaPool):'—';
     poolEl.partes.textContent=number(r.minhasNaJanela);
     poolEl.fatia.textContent=(r.fracao*100).toLocaleString('pt-BR',{maximumFractionDigits:r.fracao<0.01?3:1})+'%';
+    // para onde a fatia vai: a sua força ÷ a força da pool (se continuar minerando por 6 h)
+    const alvo=ativo&&r.forcaPool>0?Math.min(0.99,(miner.hashrate||0)/Math.max(r.forcaPool,miner.hashrate||0)):0;
+    const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:v<0.1?1:0})+'%';
+    poolEl.barra.style.width=alvo?Math.min(100,Math.round(100*r.fracao/alvo))+'%':'0%';
+    poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia já perto do justo pela sua força (~${pct(alvo)})`:`sua fatia sobe até ~${pct(alvo)} (sua força na pool) se você minerar por 6 h`):'a fatia acompanha o trabalho das últimas 6 horas';
     poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'ainda sem bloco · estimativa, não é saldo';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
     poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.relay.confirmadas)} de ${number(s.minhas)} partes suas confirmadas pelo relay${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';

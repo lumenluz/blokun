@@ -1358,6 +1358,10 @@ body.single-return .top .net{font-size:10px}
 .universe-pool .pool-estimate small{font:11px var(--sans);color:#a99f8c}
 .universe-pool .pool-estimate>div{display:flex;align-items:baseline;gap:6px}
 .universe-pool .pool-estimate-value{font:600 26px var(--sans);color:#f1e6cf;font-variant-numeric:tabular-nums}
+.universe-pool .pool-janela{display:grid;gap:5px}
+.universe-pool .pool-barra{height:5px;border-radius:9px;background:#ffffff10;overflow:hidden}
+.universe-pool .pool-barra i{display:block;height:100%;width:0;border-radius:9px;background:linear-gradient(90deg,#b8954f,#e3c98f);transition:width .6s}
+.universe-pool .pool-janela small{font:10.5px var(--sans);color:#a99f8c}
 .universe-pool .pool-found{font:10.5px var(--sans);color:#8e8676}
 .universe-pool .pool-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .universe-pool .pool-grid>div{display:grid;gap:2px;padding:9px 11px;border-radius:13px;background:#ffffff06}
