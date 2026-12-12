@@ -125,6 +125,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
         if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
       }
+      // Cadeia incompleta (ponta local com mais de 1 h e relays anunciando altura maior): minerar
+      // agora seria trabalhar em cima de um bloco velho. Espera chegar.
+      {
+        const behind=()=>{const t=chain.tip?.header?.time||0;const rep=ctx.net?.reportedHeight||0;return Math.floor(Date.now()/1000)-t>3600&&chain.height<rep-1;};
+        for(let i=0;i<120&&behind();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(disposed||token!==miningIntent||wallet.locked)return;}
+        miningError='';
+        if(behind())throw Error(`A cadeia ainda está chegando (#${chain.height} de #${ctx.net.reportedHeight}). Tente de novo em alguns minutos.`);
+      }
       if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
       await miner.start({ threads: miningThreads() });
     }catch(e){miningError=e.message;miner.stop();}
