@@ -282,7 +282,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    const indication=miningError||(active?(miner.pool?'Minerando na pool · ':'Minerando sozinho · ')+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
   }
   function resize(){
     if(disposed)return;
