@@ -95,16 +95,15 @@ export function scanMiningPanel(ctx, cleanup) {
       h('code', { title: key }, `${key.slice(0, 8)}…${key.slice(-6)}`),
       h('span', { class: 'tp-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${share}%` } })),
       h('b', {}, pct(share))));
-    // Mede também pela assinatura do bloco: várias chaves com o mesmo programa podem ser um dono só.
+    // Mede a concentração principal por chave de publicação e informa a assinatura da coinbase separadamente.
     const sigs = new Map();
     for (const block of blocks) { const sig = scanBlockSignature(block); if (!SHARED_SIGNATURES.has(sig)) sigs.set(block.hex, sig); }
     const bySig = scanMiningDistribution(blocks, sigs);
     const sigTop = bySig.sources[0], keyTop = data.attributed ? data.sources[0] : null;
     const sigShare = sigTop ? sigTop.share : 0;
-    if (sigTop && sigShare > (keyTop?.share || 0)) gauge.set(sigShare, sigTop.key, t('maior assinatura'));
-    else gauge.set(keyTop?.share, keyTop?.key || null, t('maior chave'));
-    sigNote.textContent = sigTop ? t('Por assinatura: {label} com {percent} do trabalho do período · por chave: {keyPercent}. O medidor mostra o maior dos dois.',
-      { label: sigTop.key, percent: pct(sigShare), keyPercent: keyTop ? pct(keyTop.share) : '—' }) : '';
+    gauge.set(keyTop?.share, keyTop?.key || null, t('maior chave'));
+    sigNote.textContent = sigTop ? t('Assinatura na coinbase: {label} em {percent} do trabalho do período (pode ser um único operador ou vários usando o mesmo minerador).',
+      { label: sigTop.key, percent: pct(sigShare) }) : '';
     results.replaceChildren(gauge.box, figures);
     if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': t('Chaves com mais trabalho atribuído') }, sources));
     const status = request ? t(' · conferindo anúncios…') : !ctx.net?.connected ? t(' · sem conexão') : '';
