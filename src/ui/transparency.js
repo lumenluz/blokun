@@ -6,6 +6,7 @@ import { addressToText, addressFromText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { compactToTarget, targetZeroBits } from '../core/block.js';
 import { confirmationLabel } from './payment-record.js';
+import { scanMiningPanel } from './scan-mining-panel.js';
 
 const UNIT = 'BLUN';
 const n = (x) => Number(x).toLocaleString('pt-BR');
@@ -59,6 +60,9 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
   const root = h('section', { class: 'screen transparency', 'aria-label': 'Transparência da rede Blokun' });
   const stack = [];
   let current = null;
+  let offHome = null;
+  const mining = scanMiningPanel(ctx, cleanup);
+  cleanup.add(() => offHome?.());
 
   const back = h('button', { type: 'button', class: 'tp-back', 'aria-label': 'Voltar', hidden: true, onclick: () => { stack.pop(); current = stack.pop() || null; render(current); } }, '‹');
   const body = h('div', { class: 'tp-body' });
@@ -67,11 +71,15 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
 
   const open = (view) => { current = view; render(view); };
   function render(view) {
+    offHome?.();
+    offHome = null;
+    mining.pause();
     if (view) stack.push(view);
     back.hidden = !view;
     const v = view || { kind: 'home' };
     body.replaceChildren(v.kind === 'block' ? blockView(v.hex) : v.kind === 'tx' ? txView(v.txid)
       : v.kind === 'addr' ? addrView(v.text) : home());
+    if (!view) mining.resume();
     root.scrollIntoView?.({ block: 'start' });
   }
 
@@ -111,12 +119,11 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       const m = chain.mempool.size;
       queue.textContent = m ? `${n(m)} ${m === 1 ? 'pagamento esperando' : 'pagamentos esperando'} o próximo bloco` : 'Nenhum pagamento esperando bloco';
     };
-    const off = chain.onChange(() => { if (!current) paint(); });
-    cleanup.add(off);
+    offHome = chain.onChange(paint);
     paint();
     return h('div', { class: 'tp-home' },
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
-      statsHost, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue), list, more);
+      statsHost, mining.element, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue), list, more);
   }
 
   const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));

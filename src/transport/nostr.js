@@ -27,6 +27,8 @@ const PARENT_BATCH_SIZE = 32;
 const PARENT_BATCH_INTERVAL = 25;
 const PARENT_REPLY_TIMEOUT = 3_000;
 const HEIGHT_RETRY_INTERVAL = 8_000;
+const SCAN_SUBSCRIPTION = 'scan-publications-';
+export const SCAN_PUBLICATION_WINDOW = 300;
 
 function schnorrLib() {
   const s = globalThis.nobleSchnorr?.schnorr;
@@ -81,6 +83,8 @@ export class NostrSync {
     this.preferHeight = true;
     this.heightRetry = null;
     this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
+    this.scanRequests = new Map();
+    this.scanSequence = 0;
     this.queue = [];
     this.blockQueue = [];
     this.applyingBlocks = false;
@@ -195,6 +199,7 @@ export class NostrSync {
   }
 
   stop() {
+    for (const request of this.scanRequests.values()) request.finish();
     this.running = false;
     this.synced = false;
     this.epoch++;
@@ -225,6 +230,7 @@ export class NostrSync {
 
   _disconnect(c) {
     this._finishParentResponse(c, this.parentRequest?.id);
+    for (const request of this.scanRequests.values()) request.done(c);
     clearTimeout(c.retry);
     this.conns.delete(c.url);
     if (!c.ws) return;
@@ -256,6 +262,7 @@ export class NostrSync {
       if (!this._isCurrent(c)) return;
       this._finishParentResponse(c, this.parentRequest?.id);
       if (c.state !== 'erro') c.state = 'fechado';
+      for (const request of this.scanRequests.values()) request.done(c);
       this._status(); this._retry(c);
     };
   }
@@ -269,6 +276,53 @@ export class NostrSync {
   _send(c, msg) {
     if (this._isCurrent(c) && c.ws && c.state === 'conectado') { try { c.ws.send(JSON.stringify(msg)); return true; } catch { /* ok */ } }
     return false;
+  }
+
+  /** Public envelopes for verified blocks. Separate from block and payment synchronization. */
+  readBlockPublications(blocks, signal) {
+    const timeByHash = new Map(blocks.slice(0, 24).map(block => [block.hex, block.header.time]));
+    const relays = [...this.conns.values()].filter(c => c.state === 'conectado').slice(0, 3);
+    if (!timeByHash.size || !relays.length || signal?.aborted) return Promise.resolve([]);
+    const times = [...timeByHash.values()];
+    const filter = {
+      kinds: [KIND_BLOCK], '#t': [this.tag], '#x': [...timeByHash.keys()],
+      since: Math.min(...times) - SCAN_PUBLICATION_WINDOW, until: Math.max(...times) + SCAN_PUBLICATION_WINDOW,
+      limit: timeByHash.size * 4,
+    };
+    const id = SCAN_SUBSCRIPTION + ++this.scanSequence;
+    return new Promise(resolve => {
+      const waiting = new Set(relays);
+      const events = [];
+      let size = 0;
+      const finish = () => {
+        if (!this.scanRequests.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', finish);
+        for (const c of waiting) this._send(c, ['CLOSE', id]);
+        resolve(events);
+      };
+      const done = c => {
+        if (waiting.delete(c)) this._send(c, ['CLOSE', id]);
+        if (!waiting.size) finish();
+      };
+      const receive = (c, ev) => {
+        if (!waiting.has(c) || ev?.kind !== KIND_BLOCK || !Array.isArray(ev.tags)
+          || !ev.tags.some(t => t?.[0] === 't' && t[1] === this.tag)
+          || typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+        const time = timeByHash.get(ev.tags.find(t => t?.[0] === 'x')?.[1]);
+        if (time === undefined || !Number.isSafeInteger(ev.created_at) || Math.abs(ev.created_at - time) > SCAN_PUBLICATION_WINDOW) return;
+        size += ev.content.length;
+        if (size > 4 * 1024 * 1024 || events.length >= 240) { finish(); return; }
+        events.push(ev);
+      };
+      const timer = setTimeout(finish, 5000);
+      this.scanRequests.set(id, { finish, done, receive });
+      signal?.addEventListener('abort', finish, { once: true });
+      for (const c of relays) {
+        if (!this.scanRequests.has(id)) break;
+        if (!this._send(c, ['REQ', id, filter])) done(c);
+      }
+    });
   }
 
   _subscribe(connection, since) {
@@ -306,6 +360,12 @@ export class NostrSync {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!Array.isArray(msg)) return;
+    if (typeof msg[1] === 'string' && msg[1].startsWith(SCAN_SUBSCRIPTION)) {
+      const request = this.scanRequests.get(msg[1]);
+      if (msg[0] === 'EVENT') request?.receive(c, msg[2]);
+      if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') request?.done(c);
+      return;
+    }
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
       this.synced = true;
       for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
