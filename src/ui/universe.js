@@ -183,8 +183,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   // Minerador nativo do computador: a carteira gera endereços novos (um por bloco) e o programa só recebe a lista.
   // As palavras nunca saem do app; os endereços ficam registrados aqui, então o saldo minerado aparece nesta carteira.
-  // Enquanto o programa não é publicado, o painel só aparece em quem abriu blokun.org/?minerador uma vez.
-  function pcMinerOn(){try{if(/[?&]minerador\b/.test(location.search))localStorage.setItem('blokun.pcMiner','1');return localStorage.getItem('blokun.pcMiner')==='1';}catch{return false;}}
+  // Painel do minerador nativo aberto para todos na carteira (enderecos.txt sem expor as 17 palavras).
+  function pcMinerOn(){return true;}
   function pcMinerPanel(){
     const btn=h('button',{type:'button',class:'wallet-miner-btn',onclick:async()=>{
       if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return;}
