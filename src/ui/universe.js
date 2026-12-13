@@ -136,6 +136,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
+  // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
+  const msNums=h('code',{class:'ms-nums'},'0'),msLabel=h('span',{class:'ms-label'});
+  const msChip=h('span',{class:'ms-chip'},h('i',{class:'ms-cube','aria-hidden':'true'}),msNums,msLabel);
+  let msTentativas=0,msUltimo=0,msPintado=0;
   const dock=h('nav',{class:'universe-dock unified-keys','aria-label':t('Comandos do Blokun')},h('div',{class:'analog-pair'},primary('enviar',t('Transferir'),'send'),primary('receber',t('Receber'),'receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
   const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent);
@@ -288,7 +292,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?t('Pausar mineração'):t('Iniciar mineração');root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?(miner.pool?t('Minerando na pool · '):t('Minerando sozinho · '))+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?t('Preparando bloco…'):'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    // Minerando: chip pequeno logo abaixo do bloco (quadradinho girando + tentativas passando).
+    if(active&&!miningError){
+      if(!msChip.isConnected)mineState.replaceChildren(msChip);
+      const lab=(miner.pool?t('pool'):t('solo'))+' · '+number(currentRate)+' H/s';if(msLabel.textContent!==lab)msLabel.textContent=lab;
+      mineState.title=miner.pool?t('Minerando na pool'):t('Minerando sozinho');
+    }else{
+      const indication=miningError||(miningBusy?'Preparando…':miner.running?t('Preparando bloco…'):'');
+      if(msChip.isConnected||mineState.textContent!==indication)mineState.textContent=indication;
+    }
   }
   function resize(){
     if(disposed)return;
@@ -410,7 +422,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     blockNet.draw(g,w,hh,performance.now(),{px,py,scale:Math.exp(Math.max(-1,Math.min(1,zoom))*.3),active:!!(miner.running&&miner.workers?.length),still:reduced()});
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
-    g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22,now,active);g.restore();
+    const holeSize=extent*(.85+.24*Math.sin(f*Math.PI));
+    g.save();drawHole(ox,oy,holeSize,-.32+Math.sin(index*.7)*.22,now,active);g.restore();
+    {const below=oy+holeSize*(w<768?.068:.085)*2.3+8;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
+      if(mineState.style.top!==T||mineState.style.left!==L){mineState.style.left=L;mineState.style.top=T;rewardState.style.left=L;rewardState.style.top=Math.round(below+26)+'px';}
+      if(active){const dt=msUltimo?Math.min(1000,now-msUltimo):0;msTentativas+=(miner.hashrate||0)*dt/1000;if(now-msPintado>120){msPintado=now;msNums.textContent=Math.floor(msTentativas).toString().padStart(7,'0');}}
+      msUltimo=active?now:0;}
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
     let n=0,drawnBlocks=0;positions=([]).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;

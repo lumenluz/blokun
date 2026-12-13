@@ -1501,3 +1501,12 @@ body.single-return .top .net{font-size:10px}
 .language-options button{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:8px 10px;border:1px solid transparent;border-radius:10px;background:transparent;color:#e9e6df;text-align:start;font:500 14px var(--sans)}
 .language-options button[aria-pressed="true"]{background:#30271c;border-color:#d6c7a83a;color:#ecd5a3}
 .language-picker button:focus-visible{outline:2px solid #e7c27f;outline-offset:1px}
+
+/* status de mineração colado ao bloco (posição calculada pelo desenho do bloco) */
+.universe-live .universe-mine-state,.universe-live .universe-reward-state{bottom:auto!important;right:auto!important;transform:translateX(-50%)!important;max-width:80vw}
+.ms-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:9px;background:#0c0e11b3;box-shadow:inset 0 0 0 1px #ffffff0f;color:#b9ae99;font:400 10.5px/1.4 var(--sans);white-space:nowrap;opacity:.85}
+.ms-cube{width:7px;height:7px;border:1.2px solid #d9b46e;border-radius:1.5px;animation:ms-spin 1.8s cubic-bezier(.6,0,.4,1) infinite}
+.ms-nums{font:400 10.5px var(--mono);color:#d9c9a8;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.ms-label{color:#8f887b}
+@keyframes ms-spin{0%{transform:rotate(0)}50%{transform:rotate(90deg)}100%{transform:rotate(180deg)}}
+@media (prefers-reduced-motion:reduce){.ms-cube{animation:none}}
