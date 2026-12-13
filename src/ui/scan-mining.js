@@ -91,3 +91,14 @@ export function scanDelayedPayments(chain, now = Date.now()) {
   for (const payment of chain.mempool.values()) if (now - payment.t >= threshold) count++;
   return count;
 }
+
+/** Assinatura que o minerador escreve na recompensa do bloco (texto livre; "BKP1…" = pool oficial). */
+export function scanBlockSignature(block) {
+  const x = block?.txs?.[0]?.tx?.coinbase?.extra;
+  if (!x || !x.length) return '—';
+  if (x[0] === 66 && x[1] === 75 && x[2] === 80 && x[3] === 49) return 'Pool Blokun';
+  const t = Array.from(x, (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '')).join('').trim();
+  return t ? (t.length > 16 ? t.slice(0, 15) + '…' : t) : '—';
+}
+/** Assinaturas usadas por todo mundo (site, minerador oficial, pool): não indicam um dono só. */
+export const SHARED_SIGNATURES = new Set(['—', 'Blokun', 'Pool Blokun']);

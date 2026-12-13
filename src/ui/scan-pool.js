@@ -1,0 +1,101 @@
+// Pool Blokun na Transparência: blocos achados, quanto foi aos mineradores e quanto foi à taxa de 2%,
+// tudo lido da própria cadeia; força e participantes da última meia hora vêm do relay da pool.
+import { h } from './dom.js';
+import { fmtLMN } from '../core/params.js';
+import { toHex } from '../core/bytes.js';
+import { compactToTarget } from '../core/block.js';
+import { addressFromText } from '../core/address.js';
+import { TAXA_LISTA } from '../pool/taxa.js';
+import { POOL_RELAYS, KIND_PARTE } from '../pool/transporte.js';
+
+const ZERO = '0'.repeat(64);
+const n = (v) => Number(v).toLocaleString('pt-BR');
+const rate = (v) => v >= 1e6 ? `${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MH/s` : v >= 1e3 ? `${(v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kH/s` : `${Math.round(v)} H/s`;
+let taxaSet = null;
+async function enderecosTaxa() {
+  if (taxaSet) return taxaSet;
+  const out = new Set();
+  for (const line of TAXA_LISTA.split(/\r?\n/)) {
+    const t = line.trim(); if (!t || t.startsWith('#')) continue;
+    try { out.add(toHex(await addressFromText(t))); } catch {}
+  }
+  return (taxaSet = out);
+}
+const ehPool = (e) => { const x = e?.txs?.[0]?.tx?.coinbase?.extra; return !!x && x[0] === 66 && x[1] === 75 && x[2] === 80 && x[3] === 49; };
+
+function resumoCadeia(chain, taxa) {
+  let blocos = 0, total = 0, taxaPaga = 0, semDono = 0, pagamentos = 0, ultimo = null;
+  for (let i = 1; i <= chain.height; i++) {
+    const e = chain.entryAt(i); if (!ehPool(e)) continue;
+    blocos++; ultimo = i;
+    for (const o of e.txs[0].tx.outputs) {
+      const a = toHex(o.addr); total += o.value;
+      if (taxa.has(a)) taxaPaga += o.value; else if (a === ZERO) semDono += o.value; else pagamentos++;
+    }
+  }
+  return { blocos, total, taxaPaga, semDono, mineradores: total - taxaPaga - semDono, pagamentos, ultimo };
+}
+
+// Lê as partes da última meia hora direto do relay da pool (sem login, só leitura).
+function forcaAoVivo(tag) {
+  return new Promise((resolve) => {
+    let ws; const desde = Math.floor(Date.now() / 1000) - 1800; const evs = [];
+    const fim = (r) => { try { ws?.close(); } catch {} resolve(r); };
+    const t = setTimeout(() => fim(null), 12_000);
+    try { ws = new WebSocket(POOL_RELAYS[0]); } catch { clearTimeout(t); return resolve(null); }
+    ws.onopen = () => ws.send(JSON.stringify(['REQ', 'f', { kinds: [KIND_PARTE], '#t': [tag], since: desde, limit: 2000 }]));
+    ws.onerror = () => { clearTimeout(t); fim(null); };
+    ws.onmessage = (m) => {
+      let d; try { d = JSON.parse(m.data); } catch { return; }
+      if (d[0] === 'EVENT') evs.push(d[2]);
+      if (d[0] !== 'EOSE') return;
+      clearTimeout(t);
+      let trabalho = 0; const raizes = new Set();
+      for (const e of evs) {
+        try {
+          const b = Uint8Array.from(atob(e.content), (c) => c.charCodeAt(0));
+          let o = 82; const lc = (b[o] << 8) | b[o + 1]; o += 2 + lc; const nr = b[o]; o += 1 + 32 * nr + 2;
+          const bits = ((b[o + 69] << 24) | (b[o + 70] << 16) | (b[o + 71] << 8) | b[o + 72]) >>> 0;
+          trabalho += Number((1n << 256n) / (compactToTarget(bits) + 1n));
+          raizes.add(toHex(b.slice(o + 37, o + 69)));
+        } catch {}
+      }
+      fim({ forca: trabalho / 1800, participantes: raizes.size, partes: evs.length });
+    };
+  });
+}
+
+export function scanPoolPanel(ctx, cleanup) {
+  const { chain } = ctx;
+  const cel = (label) => { const b = h('b', {}, '—'); return [b, h('div', {}, b, h('span', {}, label))]; };
+  const [forca, cForca] = cel('força agora (30 min)'), [part, cPart] = cel('mineradores ativos');
+  const [blocos, cBlocos] = cel('blocos achados'), [miner, cMiner] = cel('pago aos mineradores');
+  const [taxa, cTaxa] = cel('taxa de 2% (fundador)'), [pags, cPags] = cel('pagamentos feitos');
+  const nota = h('p', { class: 'tp-mining-note' });
+  const details = h('details', { class: 'tp-mining tp-pool', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1100px)').matches ? '' : null },
+    h('summary', {}, h('span', {}, 'Pool Blokun')),
+    h('div', { class: 'tp-mining-body' },
+      h('div', { class: 'tp-mining-figures' }, cForca, cPart, cBlocos),
+      h('div', { class: 'tp-mining-figures' }, cMiner, cTaxa, cPags), nota,
+      h('p', { class: 'tp-mining-note' }, 'Lido da própria cadeia: cada bloco da pool mostra quanto foi para cada minerador e quanto foi para a taxa. Força e mineradores ativos vêm do relay da pool.')));
+  let vivo = 0, timer = null;
+  async function pintar() {
+    if (!details.isConnected) return;
+    const r = resumoCadeia(chain, await enderecosTaxa());
+    blocos.textContent = n(r.blocos);
+    miner.textContent = r.blocos ? `${fmtLMN(r.mineradores, 2)} BLUN` : '—';
+    taxa.textContent = r.blocos ? `${fmtLMN(r.taxaPaga, 2)} BLUN` : '—';
+    pags.textContent = n(r.pagamentos);
+    nota.textContent = r.blocos ? `Último bloco da pool: #${n(r.ultimo)}.${r.semDono ? ` ${fmtLMN(r.semDono, 4)} BLUN sem dono (sobras abaixo do mínimo).` : ''}` : 'A pool ainda não achou bloco.';
+    if (!details.open || document.hidden || Date.now() - vivo < 60_000) return;
+    vivo = Date.now();
+    const v = await forcaAoVivo(chain.net.id);
+    forca.textContent = v ? rate(v.forca) : 'sem conexão';
+    part.textContent = v ? n(v.participantes) : '—';
+  }
+  details.addEventListener('toggle', () => void pintar());
+  cleanup.add(chain.onChange(() => void pintar()));
+  const pause = () => { clearInterval(timer); timer = null; };
+  cleanup.add(pause);
+  return { element: details, resume() { if (!timer) timer = setInterval(() => void pintar(), 30_000); void pintar(); }, pause };
+}

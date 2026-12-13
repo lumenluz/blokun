@@ -7,6 +7,9 @@ import { toHex } from '../core/bytes.js';
 import { compactToTarget, targetZeroBits } from '../core/block.js';
 import { confirmationLabel } from './payment-record.js';
 import { scanMiningPanel } from './scan-mining-panel.js';
+import { scanBlockSignature } from './scan-mining.js';
+import { scanPoolPanel } from './scan-pool.js';
+import { donationBox } from './donation.js';
 
 const UNIT = 'BLUN';
 const n = (x) => Number(x).toLocaleString('pt-BR');
@@ -29,14 +32,6 @@ function cubeIcon(gold = false) {
     `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3 21 8 12 13 3 8Z" fill="${t}"/><path d="M3 8 12 13 12 22 3 17Z" fill="${l}"/><path d="M12 13 21 8 21 17 12 22Z" fill="${r}"/></svg>` });
 }
 
-// Assinatura que o minerador escreve na recompensa do bloco (texto livre; "BKP1…" = pool oficial).
-function assinatura(e) {
-  const x = e?.txs?.[0]?.tx?.coinbase?.extra;
-  if (!x || !x.length) return '—';
-  if (x[0] === 66 && x[1] === 75 && x[2] === 80 && x[3] === 49) return 'Pool Blokun';
-  const t = Array.from(x, (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '')).join('').trim();
-  return t ? (t.length > 16 ? t.slice(0, 15) + '…' : t) : '—';
-}
 const duracao = (s) => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 
 function issued(height) {
@@ -72,6 +67,8 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
   let current = null;
   let offHome = null;
   const mining = scanMiningPanel(ctx, cleanup);
+  const poolPanel = scanPoolPanel(ctx, cleanup);
+  const donate = donationBox(chain, cleanup);
   cleanup.add(() => offHome?.());
 
   const back = h('button', { type: 'button', class: 'tp-back', 'aria-label': 'Voltar', hidden: true, onclick: () => { stack.pop(); current = stack.pop() || null; render(current); } }, '‹');
@@ -83,13 +80,13 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
   function render(view) {
     offHome?.();
     offHome = null;
-    mining.pause();
+    mining.pause(); poolPanel.pause();
     if (view) stack.push(view);
     back.hidden = !view;
     const v = view || { kind: 'home' };
     body.replaceChildren(v.kind === 'block' ? blockView(v.hex) : v.kind === 'tx' ? txView(v.txid)
       : v.kind === 'addr' ? addrView(v.text) : home());
-    if (!view) mining.resume();
+    if (!view) { mining.resume(); poolPanel.resume(); }
     root.scrollIntoView?.({ block: 'start' });
   }
 
@@ -120,7 +117,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
         const txs = e.txs.length - 1;
         const ant = i > 0 ? chain.entryAt(i - 1) : null;
         const intervalo = ant ? Math.max(0, e.header.time - ant.header.time) : null;
-        const sig = i === 0 ? '—' : assinatura(e);
+        const sig = i === 0 ? '—' : scanBlockSignature(e);
         rows.push(h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'block', hex: e.hex }) },
           cubeIcon(i === chain.height), h('b', {}, `#${n(i)}`),
           h('span', {}, i === 0 ? 'gênese' : txs ? `${txs} ${txs === 1 ? 'pagamento' : 'pagamentos'}` : 'recompensa'),
@@ -139,10 +136,11 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     paint();
     return h('div', { class: 'tp-home' },
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
-      h('aside', { class: 'tp-side' }, statsHost, mining.element),
+      h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
       h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue),
         h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'assinatura'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
-        list, more));
+        list, more),
+      donate);
   }
 
   const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
@@ -161,7 +159,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       h('div', { class: 'tp-title' }, cubeIcon(true), h('h2', {}, `Bloco #${n(e.height)}`),
         h('span', { class: 'tp-badge' }, inBest ? `${n(conf)} ${conf === 1 ? 'confirmação' : 'confirmações'}` : 'fora da cadeia principal')),
       kv(['Hash', codeCopy(e.hex)], ['Horário', new Date(e.header.time * 1000).toLocaleString('pt-BR')],
-        e.height > 0 ? ['Assinatura do minerador', assinatura(e)] : null,
+        e.height > 0 ? ['Assinatura do minerador', scanBlockSignature(e)] : null,
         ['Recompensa + taxas', `${fmtLMN(reward, 8)} ${UNIT}`], ['Dificuldade', `${targetZeroBits(e.target)} bits zero`],
         ['Anterior', e.height > 0 ? link(`#${n(e.height - 1)} · ${short(e.prevHex, 5)}`, { kind: 'block', hex: e.prevHex }) : '—'],
         ['Raiz das transações', codeCopy(toHex(e.header.merkle))], ['Nonce', codeCopy(toHex(e.header.nonce))], ['Tamanho', `${n(e.bytes.length)} bytes`]),
@@ -174,26 +172,39 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     else if (chain.mempool.has(txid)) tx = chain.mempool.get(txid).tx;
     if (!tx) return h('p', { class: 'tp-empty' }, 'Transação ainda não está nesta cadeia nem na fila.');
     const ins = h('div', { class: 'tp-io' }), outs = h('div', { class: 'tp-io' });
+    const ioRow = (main, value, sub = null) => h('div', { class: 'tp-io-row' }, h('div', { class: 'tp-io-who' }, main, sub), h('b', {}, value));
     (async () => {
       outs.replaceChildren(...await Promise.all(tx.outputs.map(async (o) => {
         const text = await addressToText(o.addr);
-        return h('div', { class: 'tp-io-row' }, link(short(text, 9), { kind: 'addr', text }), h('b', {}, `${fmtLMN(o.value, 8)} ${UNIT}`));
+        return ioRow(link(short(text, 10), { kind: 'addr', text }), `${fmtLMN(o.value, 8)} ${UNIT}`);
       })));
-      if (tx.coinbase) { ins.replaceChildren(h('div', { class: 'tp-io-row' }, h('span', {}, `Moeda nova do bloco #${n(tx.coinbase.height)}`))); return; }
-      ins.replaceChildren(...tx.inputs.map((inp) => {
+      if (tx.coinbase) { ins.replaceChildren(ioRow(h('span', {}, 'Moeda nova'), '', h('small', {}, `recompensa do bloco #${n(tx.coinbase.height)}`))); return; }
+      ins.replaceChildren(...await Promise.all(tx.inputs.map(async (inp) => {
         const prev = toHex(inp.prevTxid), o = chain.allOutputs.get(prev)?.[inp.prevIndex];
-        return h('div', { class: 'tp-io-row' }, link(`${short(prev, 6)}:${inp.prevIndex}`, { kind: 'tx', txid: prev }), h('b', {}, o ? `${fmtLMN(o.value, 8)} ${UNIT}` : '—'));
-      }));
+        const text = o ? await addressToText(o.addr) : null;
+        return ioRow(text ? link(short(text, 10), { kind: 'addr', text }) : h('span', {}, '—'), o ? `${fmtLMN(o.value, 8)} ${UNIT}` : '—',
+          link(`origem ${short(prev, 5)}:${inp.prevIndex}`, { kind: 'tx', txid: prev }));
+      })));
     })();
     const inSum = tx.coinbase ? null : tx.inputs.reduce((s, inp) => s + (chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex]?.value || 0), 0);
     const out = sumOut(tx);
+    const conf = height !== undefined && chain.best[height] ? chain.height - height + 1 : 0;
+    const when = height !== undefined ? chain.entryAt(height)?.header.time : null;
+    const steps = h('div', { class: 'tp-conf', 'aria-label': `${conf} confirmações` },
+      ...Array.from({ length: 6 }, (_, i) => h('i', { class: i < conf ? 'on' : '' })));
     return h('div', { class: 'tp-detail' },
-      h('div', { class: 'tp-title' }, cubeIcon(!tx.coinbase), h('h2', {}, tx.coinbase ? 'Recompensa de bloco' : 'Pagamento'),
-        h('span', { class: 'tp-badge' }, height !== undefined ? confirmationLabel(chain, txid) : 'esperando bloco')),
+      h('div', { class: 'tp-hero' + (tx.coinbase ? ' coin' : '') },
+        h('div', { class: 'tp-hero-top' }, cubeIcon(!tx.coinbase), h('span', {}, tx.coinbase ? 'Recompensa de bloco' : 'Pagamento'),
+          h('span', { class: 'tp-badge' }, height !== undefined ? confirmationLabel(chain, txid) : 'esperando bloco')),
+        h('div', { class: 'tp-hero-value' }, h('b', {}, fmtLMN(out, 8)), h('small', {}, UNIT)),
+        h('div', { class: 'tp-hero-meta' }, steps,
+          h('span', {}, when ? new Date(when * 1000).toLocaleString('pt-BR') : 'na fila do próximo bloco'),
+          inSum !== null ? h('span', {}, `taxa ${fmtLMN(inSum - out, 8)} ${UNIT}`) : null)),
+      h('div', { class: 'tp-flow' }, h('div', {}, h('h3', {}, 'De'), ins),
+        h('span', { class: 'tp-arrow', 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>' }),
+        h('div', {}, h('h3', {}, 'Para'), outs)),
       kv(['Transação', codeCopy(txid)], height !== undefined && ['Bloco', link(`#${n(height)}`, { kind: 'block', hex: chain.best[height] })],
-        ['Valor', `${fmtLMN(out, 8)} ${UNIT}`], inSum !== null && ['Taxa', `${fmtLMN(inSum - out, 8)} ${UNIT}`],
-        ['Assinaturas', tx.coinbase ? '—' : `${tx.inputs.length} pós-quântica${tx.inputs.length === 1 ? '' : 's'} (W-OTS+), conferida${tx.inputs.length === 1 ? '' : 's'} aqui`]),
-      h('div', { class: 'tp-flow' }, h('div', {}, h('h3', {}, 'De'), ins), h('span', { class: 'tp-arrow', 'aria-hidden': 'true' }, '→'), h('div', {}, h('h3', {}, 'Para'), outs)));
+        ['Assinaturas', tx.coinbase ? '—' : `${tx.inputs.length} pós-quântica${tx.inputs.length === 1 ? '' : 's'} (W-OTS+), conferida${tx.inputs.length === 1 ? '' : 's'} neste aparelho`]));
   }
 
   function addrView(text) {
