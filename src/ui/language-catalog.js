@@ -678,4 +678,8 @@ export const translations = [
   ["Nível: {level}", "Level: {level}", "Nivel: {level}"],
   ["Perfil: {profile}", "Profile: {profile}", "Perfil: {profile}"],
   ["Pacotes válidos: {packets}", "Valid packets: {packets}", "Paquetes válidos: {packets}"],
+  ["Assinatura predominante · {label} {percent}", "Leading miner label · {label} {percent}", "Etiqueta predominante · {label} {percent}"],
+  ["software na coinbase · toque para ver por chave", "coinbase software tag · tap to view by key", "software en la coinbase · toca para ver por clave"],
+  ["{label} aparece na assinatura de {percent} dos últimos 30 blocos. Pode ser um operador ou vários usando o mesmo minerador; toque para ver a concentração por chave.", "{label} appears in the coinbase tag of {percent} of the last 30 blocks. It may be one operator or several miners using the same software; tap to view concentration by key.", "{label} aparece en la etiqueta de {percent} de los últimos 30 bloques. Puede ser un solo operador o varios usando el mismo minero; toca para ver la concentración por clave."],
+  ["Assinatura na coinbase: {label} em {percent} do trabalho do período (pode ser um único operador ou vários usando o mesmo minerador).", "Coinbase tag: {label} in {percent} of the period's work (may be a single operator or multiple miners using the same software).", "Etiqueta en la coinbase: {label} en {percent} del trabajo del período (puede ser un solo operador o varios usando el mismo minero)."],
 ];
