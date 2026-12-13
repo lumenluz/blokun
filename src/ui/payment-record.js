@@ -1,4 +1,5 @@
-import { fmtLMN } from '../core/params.js';
+import { formatPaymentAmount } from './payment-locale.js';
+import { language, t } from './i18n.js';
 
 const SIGNED = ['signed', 'Entrega a confirmar', 'send', 'Pagamento assinado · entrega ainda não confirmada'];
 const OUTGOING = {
@@ -12,7 +13,7 @@ const OUTGOING = {
 export function confirmationLabel(chain, txid) {
   const height = chain.txLoc.get(txid);
   const count = height === undefined ? 0 : chain.height - height + 1;
-  return count === 1 ? '1 confirmação' : `${count.toLocaleString('pt-BR')} confirmações`;
+  return count === 1 ? t('1 confirmação') : t('{count} confirmações', { count: count.toLocaleString(language()) });
 }
 
 export function describePaymentRecord(record, chain, published = false) {
@@ -20,20 +21,20 @@ export function describePaymentRecord(record, chain, published = false) {
   const included = height !== undefined;
   const validated = included || chain.mempool.has(record.txid);
   const pending = !validated && chain.pendingTx.has(record.txid);
-  const ledger = included ? `Incluído no bloco local #${height}`
-    : validated ? 'Aguardando inclusão em bloco local'
-    : pending ? 'Aguardando dados da cadeia' : 'Fora da cadeia local atual';
+  const ledger = included ? t('Incluído no bloco local #{height}', { height })
+    : validated ? t('Aguardando inclusão em bloco local')
+    : pending ? t('Aguardando dados da cadeia') : t('Fora da cadeia local atual');
   const outgoing = record.kind === 'enviado';
   if (record.receipt === 'internet' || record.channel === 'internet') {
-    const amount = `${outgoing ? '−' : validated ? '+' : ''}${fmtLMN(record.value)} BLUN`;
+    const amount = `${outgoing ? '−' : validated ? '+' : ''}${formatPaymentAmount(record.value)} BLUN`;
     const conf = confirmationLabel(chain, record.txid);
-    if (included && !outgoing) return { status: 'included', title: 'Recebido', icon: 'check', amount, evidence: 'Validado neste aparelho', ledger, confirmation: conf };
-    if (included) return { status: 'included', title: conf, icon: 'check', amount, evidence: 'Validado neste aparelho', ledger };
-    if (outgoing && published && validated) return { status: 'published', title: 'Publicado', icon: 'send', amount, evidence: 'Recebido por um relay', ledger: conf, confirmation: conf };
-    if (outgoing && validated) return { status: 'queued', title: 'Aguardando publicação', icon: 'clock', amount, evidence: 'Pagamento assinado', ledger: conf };
-    if (validated) return { status: 'received', title: 'Recebido', icon: 'check', amount, evidence: 'Assinatura validada neste aparelho', ledger, confirmation: 'Aguardando o próximo bloco' };
-    return { status: 'review', title: pending ? 'Aguardando validação' : 'Fora da cadeia atual', icon: 'clock', amount,
-      evidence: outgoing ? 'Registro de envio' : 'Registro de recebimento', ledger };
+    if (included && !outgoing) return { status: 'included', title: t('Recebido'), icon: 'check', amount, evidence: t('Validado neste aparelho'), ledger, confirmation: conf };
+    if (included) return { status: 'included', title: conf, icon: 'check', amount, evidence: t('Validado neste aparelho'), ledger };
+    if (outgoing && published && validated) return { status: 'published', title: t('Publicado'), icon: 'send', amount, evidence: t('Recebido por um relay'), ledger: conf, confirmation: conf };
+    if (outgoing && validated) return { status: 'queued', title: t('Aguardando publicação'), icon: 'clock', amount, evidence: t('Pagamento assinado'), ledger: conf };
+    if (validated) return { status: 'received', title: t('Recebido'), icon: 'check', amount, evidence: t('Assinatura validada neste aparelho'), ledger, confirmation: t('Aguardando o próximo bloco') };
+    return { status: 'review', title: pending ? t('Aguardando validação') : t('Fora da cadeia atual'), icon: 'clock', amount,
+      evidence: outgoing ? t('Registro de envio') : t('Registro de recebimento'), ledger };
   }
   const [status, title, icon, evidence] = outgoing
     ? OUTGOING[record.receipt] ?? SIGNED
@@ -43,9 +44,9 @@ export function describePaymentRecord(record, chain, published = false) {
           : ['rejected', 'Validação recusada', 'close', 'Valor indisponível'];
   const sign = outgoing ? '−' : validated ? '+' : '';
   const acoustic = record.channel === 'som';
-  return { status, title, icon, ledger, amount: `${sign}${fmtLMN(record.value)} BLUN`,
-    evidence: record.receipt === 'receipt-unanswered' ? `${evidence} · recibo sem retorno` : evidence,
-    confirmation: acoustic && (validated || pending) ? `${confirmationLabel(chain, record.txid)} na cadeia local` : '' };
+  return { status, title: t(title), icon, ledger, amount: `${sign}${formatPaymentAmount(record.value)} BLUN`,
+    evidence: record.receipt === 'receipt-unanswered' ? t('{evidence} · recibo sem retorno', { evidence: t(evidence) }) : t(evidence),
+    confirmation: acoustic && (validated || pending) ? t('{count} na cadeia local', { count: confirmationLabel(chain, record.txid) }) : '' };
 }
 
 export function describeOfflineBond(record, chain) {
@@ -78,17 +79,17 @@ export function describeOfflineBond(record, chain) {
   if (covered >= needed && needed > 0n) {
     return {
       level: 'protected',
-      label: `Protegido por caução offline · ${fmtLMN(covered, 4)} BLUN travados até o bloco #${minUnlock.toLocaleString('pt-BR')}`,
+      label: t('Protegido por caução offline · {amount} BLUN travados até o bloco #{height}', { amount: formatPaymentAmount(covered, 4), height: minUnlock.toLocaleString(language()) }),
     };
   }
   if (covered > 0n) {
     return {
       level: 'partial',
-      label: `Caução parcial (${fmtLMN(covered, 4)} BLUN) · aguarde 1 bloco para garantia total`,
+      label: t('Caução parcial ({amount} BLUN) · confira a inclusão deste pagamento em bloco', { amount: formatPaymentAmount(covered, 4) }),
     };
   }
   return {
     level: 'none',
-    label: 'Recebimento offline sem caução · risco de gasto duplo até sincronizar 1 bloco',
+    label: t('Recebimento offline sem caução · risco de gasto duplo. Confira a inclusão deste pagamento em bloco.'),
   };
 }

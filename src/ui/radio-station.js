@@ -1,9 +1,10 @@
+import { t } from './i18n.js';
 import { h, copyText, downloadBlob, pickFile } from './dom.js';
 import { materialIcon } from './material-icon.js';
 import { makeReceiver, makeTransmitter } from './channels.js';
 import { encodeReceiveCode, decodePacket, PKT } from '../core/packets.js';
 import { addressFromText, addressToText } from '../core/address.js';
-import { parseLMN, fmtLMN } from '../core/params.js';
+import { formatPaymentAmount, parsePaymentInput, paymentPlaceholder } from './payment-locale.js';
 import { fromHex, toHex } from '../core/bytes.js';
 import { packetToText, textToPacket } from '../transport/optical.js';
 import { acousticPayment, paymentEnvelope, paymentFunding, paymentLocator } from '../transport/delivery.js';
@@ -18,7 +19,7 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
   let tx, request, lastReceived, lastPreparedPacket = null, waveRaf = 0, waveMode = 'off';
 
   const antenna = h('div', { class: 'radio-antenna', 'aria-hidden': 'true' }, materialIcon('radio', 32));
-  const signal = h('p', { class: 'radio-signal-label', role: 'status' }, 'Escuta desligada');
+  const signal = h('p', { class: 'radio-signal-label', role: 'status' }, t('Escuta desligada'));
   const sync = h('p', { class: 'radio-sync', role: 'status' });
   const waveCanvas = h('canvas', { class: 'radio-wave-canvas', width: '360', height: '64', 'aria-hidden': 'true' });
   const radioStatus = h('div', { class: 'radio-status radio-hero' },
@@ -27,9 +28,9 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
 
   const outgoing = h('div', { class: 'radio-outgoing', hidden: true });
   const result = h('p', { class: 'radio-result', role: 'status' });
-  const destination = h('textarea', { class: 'code', rows: 2, placeholder: 'Endereço ou código Blokun', 'aria-label': 'Destino do pagamento por rádio' });
-  const amount = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Valor em BLUN' });
-  const addressCode = h('textarea', { class: 'code', rows: 2, readonly: true, hidden: true, 'aria-label': 'Meu código de recebimento' });
+  const destination = h('textarea', { class: 'code', dir: 'ltr', translate: 'no', rows: 2, placeholder: t('Endereço ou código Blokun'), 'aria-label': t('Destino do pagamento por rádio') });
+  const amount = h('input', { class: 'amount', inputmode: 'decimal', placeholder: paymentPlaceholder(), dir: 'ltr', 'aria-label': t('Valor em BLUN') });
+  const addressCode = h('textarea', { class: 'code', dir: 'ltr', translate: 'no', rows: 2, readonly: true, hidden: true, 'aria-label': t('Meu código de recebimento') });
 
   // Visualizador minimalista de ondas sonoras (reage ao estado: off / listening / signal / transmitting)
   const wCtx = waveCanvas.getContext('2d');
@@ -70,13 +71,13 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
     const matches = radioTipMatches(chain, tip);
     radioStatus.dataset.synchronized = String(matches);
     sync.textContent = matches ? `Sincronizado com a ponta anunciada · #${tip.height.toLocaleString('pt-BR')}`
-      : tip ? `Ponta local diferente da anunciada · local #${chain.height.toLocaleString('pt-BR')}` : 'Sincronização por rádio pendente';
+      : tip ? `Ponta local diferente da anunciada · local #${chain.height.toLocaleString('pt-BR')}` : t('Sincronização por rádio pendente');
   }
 
   function signalDetected() {
     clearTimeout(signalTimer);
-    state('signal', 'Recebendo sinal');
-    signalTimer = setTimeout(() => { if (listening && !transmitting) state('listening', 'Escutando rádio'); }, 45000);
+    state('signal', t('Recebendo sinal'));
+    signalTimer = setTimeout(() => { if (listening && !transmitting) state('listening', t('Escutando rádio')); }, 45000);
   }
 
   function action(label, handler, opts = {}) {
@@ -85,28 +86,28 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
     } }, label);
   }
 
-  const receiptButton = action('Ver pagamento recebido', () => {
+  const receiptButton = action(t('Ver pagamento recebido'), () => {
     ctx.transferRecord = lastReceived;
     openRecord();
   }, { hidden: true });
 
   // ---- Bluetooth (BLE) P2P / LoRa ----
-  const bleStatus = h('small', { class: 'radio-ble-status' }, bleSupported() ? 'Bluetooth pronto (LoRa / P2P)' : 'BLE indisponível neste navegador');
-  const bleSendBtn = action('Enviar por Bluetooth', async () => {
-    if (!lastPreparedPacket) throw Error('Prepare um pagamento ou código primeiro');
+  const bleStatus = h('small', { class: 'radio-ble-status' }, bleSupported() ? t('Bluetooth pronto (LoRa / P2P)') : t('BLE indisponível neste navegador'));
+  const bleSendBtn = action(t('Enviar por Bluetooth'), async () => {
+    if (!lastPreparedPacket) throw Error(t('Prepare um pagamento ou código primeiro'));
     await ble.send(lastPreparedPacket);
-    result.textContent = 'Pacote enviado via Bluetooth (BLE)';
+    result.textContent = t('Pacote enviado via Bluetooth (BLE)');
   }, { hidden: true });
   const ble = new BluetoothRadio({
     onPacket: (bytes) => receive(bytes, 'bluetooth'),
     onStatus: (st, msg) => {
       if (closed) return;
       bleStatus.textContent = msg;
-      bleConnectBtn.textContent = st === 'connected' ? 'Desconectar BLE' : 'Conectar Bluetooth (BLE)';
+      bleConnectBtn.textContent = st === 'connected' ? t('Desconectar BLE') : t('Conectar Bluetooth (BLE)');
       bleSendBtn.hidden = st !== 'connected' || !lastPreparedPacket;
     },
   });
-  const bleConnectBtn = action('Conectar Bluetooth (BLE)', async () => {
+  const bleConnectBtn = action(t('Conectar Bluetooth (BLE)'), async () => {
     if (ble.connected) { ble.disconnect(); return; }
     await ble.connect();
   });
@@ -121,7 +122,7 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
     outgoing.hidden = false;
     outgoing.replaceChildren(
       bleSendBtn,
-      action('Baixar pacote .blokun', () => {
+      action(t('Baixar pacote .blokun'), () => {
         downloadBlob(new Blob([filePacket], { type: 'application/octet-stream' }), `${filename}.blokun`);
       })
     );
@@ -132,27 +133,27 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
         if (event === 'sending') {
           transmitting = true;
           clearTimeout(signalTimer);
-          state('transmitting', 'Transmitindo');
+          state('transmitting', t('Transmitindo'));
         }
         if (event === 'sent' || event === 'interrupted') {
           transmitting = false;
-          state(listening ? 'listening' : 'off', listening ? 'Escutando rádio' : 'Escuta desligada');
-          result.textContent = event === 'sent' ? 'Emissão concluída · entrega a confirmar' : 'Emissão interrompida';
+          state(listening ? 'listening' : 'off', listening ? t('Escutando rádio') : t('Escuta desligada'));
+          result.textContent = event === 'sent' ? t('Emissão concluída · entrega a confirmar') : t('Emissão interrompida');
         }
       },
       onMode() {
         transmitting = false;
-        state(listening ? 'listening' : 'off', listening ? 'Escutando rádio' : 'Escuta desligada');
+        state(listening ? 'listening' : 'off', listening ? t('Escutando rádio') : t('Escuta desligada'));
       }
     });
     outgoing.append(tx.el);
   }
 
-  const respond = action('Preparar resposta ao pedido', () => {
+  const respond = action(t('Preparar resposta ao pedido'), () => {
     const sound = radioReply(chain, request);
     const file = radioReply(chain, request, RADIO_FILE_BYTES);
     prepare(sound.tooLarge ? null : sound.packet, 'blokun-blocos-radio', sound.tooLarge
-      ? 'O próximo bloco excede o limite de áudio. Envie o pacote .blokun.' : 'Resposta de sincronização pronta', file.packet);
+      ? t('O próximo bloco excede o limite de áudio. Envie o pacote .blokun.') : t('Resposta de sincronização pronta'), file.packet);
   }, { hidden: true });
 
   async function receive(bytes, origin) {
@@ -161,7 +162,7 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
     if (closed) return;
     if (origin === 'som' || origin === 'bluetooth') {
       clearTimeout(signalTimer);
-      state('decoded', origin === 'bluetooth' ? 'Dados Bluetooth recebidos' : 'Dados de rádio recebidos');
+      state('decoded', origin === 'bluetooth' ? t('Dados Bluetooth recebidos') : t('Dados de rádio recebidos'));
     }
     if (received.kind === 'station-blocks') {
       ctx.radioTip = received.valid ? received.tip : null;
@@ -169,16 +170,16 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
       if (cursor && (ctx.radioCursor?.target !== cursor.target || ctx.radioCursor.height < cursor.height)) ctx.radioCursor = cursor;
       if (origin === 'som' && listening) ctx.radioEvidence = received.valid ? { ...received.tip, expires: Date.now() + RADIO_EVIDENCE_MS } : null;
       updateSync();
-      result.textContent = !received.valid ? 'O lote contém blocos inválidos ou faltam blocos anteriores.'
-        : radioTipMatches(chain, received.tip) ? 'Ponta da estação verificada'
-        : 'Lote verificado · peça mais blocos se a estação tiver uma cadeia mais adiantada.';
+      result.textContent = !received.valid ? t('O lote contém blocos inválidos ou faltam blocos anteriores.')
+        : radioTipMatches(chain, received.tip) ? t('Ponta da estação verificada')
+        : t('Lote verificado · peça mais blocos se a estação tiver uma cadeia mais adiantada.');
     } else if (received.kind === 'locator') {
       request = received.packet.hashes;
       respond.hidden = false;
-      result.textContent = 'Pedido de blocos recebido';
+      result.textContent = t('Pedido de blocos recebido');
     } else if (received.kind === 'code' && received.packet.addrs.length === 1) {
       destination.value = packetToText(bytes);
-      result.textContent = 'Código de destino recebido · confira antes de assinar';
+      result.textContent = t('Código de destino recebido · confira antes de assinar');
     } else if (received.kind === 'tx') {
       const value = received.outputs.reduce((sum, output) => wallet.isMine(toHex(output.addr)) ? sum + output.value : sum, 0);
       const pending = received.status === 'pendente' && received.stored;
@@ -187,22 +188,22 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
         lastReceived = { txid: received.txidHex, value, kind: 'recebido', receipt: pending ? 'pending-local' : 'local' };
         receiptButton.hidden = false;
       }
-      result.textContent = value > 0 && pending ? 'Pagamento guardado · aguardando validação'
-        : value > 0 && validated ? 'Pagamento para sua carteira · validado localmente'
+      result.textContent = value > 0 && pending ? t('Pagamento guardado · aguardando validação')
+        : value > 0 && validated ? t('Pagamento para sua carteira · validado localmente')
         : `Transação · ${received.status}`;
     } else if (received.kind === 'blocks') result.textContent = `Blocos processados · altura local #${chain.height.toLocaleString('pt-BR')}`;
-    else result.textContent = 'Pacote sem ação nesta estação';
+    else result.textContent = t('Pacote sem ação nesta estação');
   }
 
-  const rx = makeReceiver({ guided: true, hidePicker: true, micLabel: 'Escutar rádio', onPacket: receive, ignoreSound: () => transmitting,
+  const rx = makeReceiver({ guided: true, hidePicker: true, micLabel: t('Escutar rádio'), onPacket: receive, ignoreSound: () => transmitting,
     onSignal: signalDetected, onState(event, progress) {
-      if (event === 'active') { listening = true; state('listening', 'Escutando rádio'); }
-      if (event === 'requesting') state('listening', 'Abrindo entrada de áudio');
+      if (event === 'active') { listening = true; state('listening', t('Escutando rádio')); }
+      if (event === 'requesting') state('listening', t('Abrindo entrada de áudio'));
       if (event === 'error' || event === 'off') {
         listening = false;
         if (!closed) ctx.radioEvidence = null;
         clearTimeout(signalTimer);
-        state('off', event === 'error' ? 'Entrada de áudio indisponível' : 'Escuta desligada');
+        state('off', event === 'error' ? t('Entrada de áudio indisponível') : t('Escuta desligada'));
       }
       if (event === 'fragment') {
         signalDetected();
@@ -228,23 +229,23 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
     const packet = encodeReceiveCode(addrs, paymentLocator(chain));
     addressCode.hidden = false;
     addressCode.value = packetToText(packet);
-    prepare(packet, 'blokun-endereco-radio', 'Código de recebimento pronto · aperte Transmitir');
+    prepare(packet, 'blokun-endereco-radio', t('Código de recebimento pronto · aperte Transmitir'));
   }
 
   function preparePayment(payment, locator = payment.locator?.map(fromHex) ?? null) {
     const bytes = wallet.sentTx(payment.txidHex);
-    if (!bytes) throw Error('Pagamento assinado indisponível');
+    if (!bytes) throw Error(t('Pagamento assinado indisponível'));
     const audio = acousticPayment(chain, payment.txidHex, bytes);
     const { packet: file } = paymentEnvelope(chain, locator, payment.txidHex, bytes);
-    prepare(audio, 'blokun-pagamento-radio', 'Pagamento assinado · pronto para transmitir', file);
+    prepare(audio, 'blokun-pagamento-radio', t('Pagamento assinado · pronto para transmitir'), file);
   }
 
-  const recent = action('Reenviar último pagamento por rádio', () => {
+  const recent = action(t('Reenviar último pagamento por rádio'), () => {
     const payment = wallet.state.sent.find(entry => entry.radio && (chain.mempool.has(entry.txidHex) || chain.txLoc.has(entry.txidHex)));
     if (payment) preparePayment(payment);
   }, { hidden: !wallet.state.sent.some(entry => entry.radio && (chain.mempool.has(entry.txidHex) || chain.txLoc.has(entry.txidHex))) });
 
-  const sign = action('Assinar e transmitir', async () => {
+  const sign = action(t('Assinar e transmitir'), async () => {
     if (closed || preparing || transmitting) return;
     preparing = true;
     sign.disabled = true;
@@ -254,14 +255,14 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
       if (/^lm1/i.test(raw)) addr = await addressFromText(raw);
       else {
         const code = decodePacket(textToPacket(raw));
-        if (code.type !== PKT.RECEIVE || code.addrs.length !== 1) throw Error('Código de destino inválido');
+        if (code.type !== PKT.RECEIVE || code.addrs.length !== 1) throw Error(t('Código de destino inválido'));
         [addr] = code.addrs;
         locator = code.locator;
       }
-      const value = parseLMN(amount.value);
-      if (value <= 0) throw Error('Informe um valor maior que zero');
+      const value = parsePaymentInput(amount.value);
+      if (value <= 0) throw Error(t('Informe um valor maior que zero'));
       const address = await addressToText(addr);
-      if (closed || !await authorize(`Enviar ${fmtLMN(value)} BLUN para ${address.slice(0, 9)}…${address.slice(-6)}`) || closed || wallet.locked) return;
+      if (closed || !await authorize(t('Enviar {amount} BLUN para {address}', { amount: formatPaymentAmount(value), address: address.slice(0, 9) + '…' + address.slice(-6) })) || closed || wallet.locked) return;
       const plan = paymentFunding(chain, wallet, locator, value + fee);
       const { bytes, txidHex } = await wallet.pay(chain, addr, value, fee, { eligibleKeys: plan?.keys ?? null });
       const payment = wallet.state.sent.find(entry => entry.txidHex === txidHex);
@@ -269,7 +270,7 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
       if (locator) payment.locator = locator.map(toHex);
       wallet.save();
       const accepted = await chain.addTx(bytes);
-      if (!['aceita', 'duplicada', 'confirmada'].includes(accepted.status)) throw Error(accepted.reason || 'Transação assinada aguarda validação local');
+      if (!['aceita', 'duplicada', 'confirmada'].includes(accepted.status)) throw Error(accepted.reason || t('Transação assinada aguarda validação local'));
       if (!closed) { preparePayment(payment, locator); recent.hidden = false; amount.value = ''; }
     } finally { preparing = false; sign.disabled = false; }
   }, { class: 'cta radio-send-cta' });
@@ -278,34 +279,34 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
   drawWave(0);
 
   return h('section', { class: 'screen radio-station' },
-    h('h2', { class: 'product-heading' }, 'Estação de rádio'),
+    h('h2', { class: 'product-heading' }, t('Estação de rádio')),
     radioStatus,
     rx.el,
     result,
     receiptButton,
     outgoing,
     h('div', { class: 'radio-cards' },
-      h('details', { class: 'scan-option' }, h('summary', {}, 'Transmitir pagamento'),
+      h('details', { class: 'scan-option' }, h('summary', {}, t('Transmitir pagamento')),
         destination,
         h('label', { class: 'radio-actions' }, amount, 'BLUN'),
         sign, recent),
-      h('details', { class: 'scan-option' }, h('summary', {}, 'Receber por rádio (meu código)'),
-        action('Preparar e transmitir meu código', showAddress, { class: 'cta radio-send-cta' }),
+      h('details', { class: 'scan-option' }, h('summary', {}, t('Receber por rádio (meu código)')),
+        action(t('Preparar e transmitir meu código'), showAddress, { class: 'cta radio-send-cta' }),
         addressCode,
-        action('Copiar código', () => { if (addressCode.value) return copyText(addressCode.value); })),
+        action(t('Copiar código'), () => { if (addressCode.value) return copyText(addressCode.value); })),
       h('div', { class: 'radio-ble-bar' },
         h('div', {}, h('b', {}, 'Bluetooth (BLE)'), bleStatus),
         bleConnectBtn),
-      h('details', { class: 'scan-option' }, h('summary', {}, 'Importar pacote ou gravação'),
+      h('details', { class: 'scan-option' }, h('summary', {}, t('Importar pacote ou gravação')),
         h('div', { class: 'radio-actions' },
-          action('Pedir blocos', () => {
-            prepare(radioRequest(chain, ctx.radioCursor), 'blokun-pedido-radio', 'Pedido de sincronização pronto');
+          action(t('Pedir blocos'), () => {
+            prepare(radioRequest(chain, ctx.radioCursor), 'blokun-pedido-radio', t('Pedido de sincronização pronto'));
           }),
           respond,
-          action('Importar pacote .blokun', async () => {
+          action(t('Importar pacote .blokun'), async () => {
             const file = await pickFile('.blokun,application/octet-stream');
             if (!file || closed) return;
-            if (file.size > RADIO_FILE_BYTES) throw Error('Pacote acima do limite da estação');
+            if (file.size > RADIO_FILE_BYTES) throw Error(t('Pacote acima do limite da estação'));
             await receive(new Uint8Array(await file.arrayBuffer()), 'arquivo');
           })),
         archive.el)

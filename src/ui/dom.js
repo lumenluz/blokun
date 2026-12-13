@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // Blokun — micro-helpers de DOM (sem framework).
 
 /** h('div', { class: 'x', onclick }, ...filhos) */
@@ -51,6 +52,7 @@ export function svgIcon(name, size = 20) {
     star: '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     minus: '<path d="M5 12h14"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
     chain: '<rect x="8" y="2" width="8" height="6" rx="1.5"/><rect x="8" y="16" width="8" height="6" rx="1.5"/><path d="M12 8v8"/>',
     vault: '<rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/><path d="M12 9v1M12 15v1M8.5 12.5h1M14.5 12.5h1"/>',
   };
@@ -69,10 +71,10 @@ export function toast(msg, kind = 'info', ms = 3800) {
 }
 
 export async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); toast('Copiado', 'ok', 1500); }
+  try { await navigator.clipboard.writeText(text); toast(t('Copiado'), 'ok', 1500); }
   catch {
     const ta = h('textarea', {}, text); document.body.append(ta); ta.select();
-    try { document.execCommand('copy'); toast('Copiado', 'ok', 1500); } catch { toast('Não foi possível copiar', 'err'); }
+    try { document.execCommand('copy'); toast(t('Copiado'), 'ok', 1500); } catch { toast(t('Não foi possível copiar'), 'err'); }
     ta.remove();
   }
 }

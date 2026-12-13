@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { h } from './dom.js';
 
 // Canais oficiais no rodapé da entrada: evita que o projeto seja confundido com tokens falsos.
@@ -9,14 +10,14 @@ export function officialLinks() {
     a.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
     return a;
   };
-  return h('div', { class: 'official-links' }, link('https://x.com/blokunorg', 'Blokun no X (@blokunorg)', X_PATH), link('https://github.com/lumenluz/blokun', 'Código aberto no GitHub', GH_PATH));
+  return h('div', { class: 'official-links' }, link('https://x.com/blokunorg', t('Blokun no X (@blokunorg)'), X_PATH), link('https://github.com/lumenluz/blokun', t('Código aberto no GitHub'), GH_PATH));
 }
 export const AVISO_LISTAGEM = 'O BLUN não está listado em nenhuma corretora. Qualquer token “BLUN” à venda não é o Blokun.';
 
 export function officialFooter() {
   return h('footer', { class: 'official-foot' },
     officialLinks(),
-    h('p', {}, 'Canais oficiais: blokun.org · @blokunorg · github.com/lumenluz/blokun'),
-    h('p', {}, AVISO_LISTAGEM));
+    h('p', {}, t('Canais oficiais: blokun.org · @blokunorg · github.com/lumenluz/blokun')),
+    h('p', {}, t(AVISO_LISTAGEM)));
 }
 

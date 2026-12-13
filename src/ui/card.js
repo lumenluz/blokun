@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // Blokun — cartões em PNG no formato de cartão de crédito (85,6 × 54 mm), black, com a marca
 // do bloco aberto e a rede de blocos ao fundo. Dois modelos:
 //  · backup: as palavras secretas + endereço e QR (guardar em segredo)
@@ -53,7 +54,7 @@ async function base(kind) {
   g.fillStyle = '#d9b06a'; g.font = `600 26px ${MONO}`;
   g.fillText(kind, 284, 222);
   g.textAlign = 'right'; g.fillStyle = 'rgba(220,224,230,0.55)'; g.font = `500 24px ${MONO}`;
-  g.fillText('PÓS-QUÂNTICO', W - 84, 112);
+  g.fillText(t('PÓS-QUÂNTICO'), W - 84, 112);
   g.fillText('W-OTS+ · SHA-256', W - 84, 148);
   g.textAlign = 'left';
   return { c, g };
@@ -66,7 +67,7 @@ function finish(c, g) {
   const edge = g.createLinearGradient(0, 0, W, H);
   edge.addColorStop(0, 'rgba(255,255,255,0.28)'); edge.addColorStop(0.5, 'rgba(255,255,255,0.06)'); edge.addColorStop(1, 'rgba(217,176,106,0.25)');
   g.strokeStyle = edge; g.lineWidth = 3; g.stroke();
-  return new Promise((resolve, reject) => c.toBlob(b => b ? resolve(b) : reject(new Error('Falha ao gerar imagem')), 'image/png'));
+  return new Promise((resolve, reject) => c.toBlob(b => b ? resolve(b) : reject(new Error(t('Falha ao gerar imagem'))), 'image/png'));
 }
 
 function qrPanel(g, text, x, y, size) {
@@ -86,7 +87,7 @@ function addressLines(g, address, x, y, width, font, lh = 46) {
 
 /** Cartão de backup: as palavras (como os números de um cartão) + endereço e QR. */
 export async function buildBackupCardBlob(phrase, address) {
-  const { c, g } = await base('CARTÃO DE BACKUP');
+  const { c, g } = await base(t('CARTÃO DE BACKUP'));
   const words = (phrase || '').trim().split(/\s+/).filter(Boolean);
   const many = words.length > 9;
   const x0 = 96, y0 = many ? 318 : 340, colW = many ? 360 : 340, rowH = many ? 96 : 132, size = many ? 42 : 50;
@@ -96,26 +97,26 @@ export async function buildBackupCardBlob(phrase, address) {
     g.fillStyle = silver(g, y + 8, y + 62); g.font = `600 ${size}px ${MONO}`; g.fillText(w.toUpperCase(), x, y + size + 8);
   });
   qrPanel(g, address, W - 84 - 380, 300, 380);
-  g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 22px ${MONO}`; g.fillText('ENDEREÇO', W - 84 - 380, 724);
+  g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 22px ${MONO}`; g.fillText(t('ENDEREÇO'), W - 84 - 380, 724);
   g.fillStyle = '#e8d3a8'; addressLines(g, address, W - 84 - 380, 764, 380, `500 26px ${MONO}`, 36);
   g.fillStyle = '#ff9ba5'; g.font = `600 26px ${SANS}`;
-  g.fillText(`SECRETO · QUEM TEM ESTAS ${words.length} PALAVRAS CONTROLA O SALDO`, 96, H - 128);
+  g.fillText(t('SECRETO · QUEM TEM ESTAS {count} PALAVRAS CONTROLA O SALDO', { count: words.length }), 96, H - 128);
   g.fillStyle = 'rgba(220,224,230,0.5)'; g.font = `400 24px ${SANS}`;
-  g.fillText('Guarde impresso, longe de fotos e nuvem. Nunca envie para ninguém.', 96, H - 88);
+  g.fillText(t('Guarde impresso, longe de fotos e nuvem. Nunca envie para ninguém.'), 96, H - 88);
   g.textAlign = 'right'; g.fillStyle = 'rgba(220,224,230,0.7)'; g.font = `600 26px ${MONO}`; g.fillText('blokun.org', W - 84, H - 88); g.textAlign = 'left';
   return finish(c, g);
 }
 
 /** Cartão do endereço: pode ser compartilhado para receber BLUN. */
 export async function buildAddressCardBlob(address) {
-  const { c, g } = await base('ENDEREÇO DE USO ÚNICO');
-  g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 24px ${MONO}`; g.fillText('ENDEREÇO DA CARTEIRA', 96, 380);
+  const { c, g } = await base(t('ENDEREÇO DE USO ÚNICO'));
+  g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 24px ${MONO}`; g.fillText(t('ENDEREÇO DA CARTEIRA'), 96, 380);
   g.fillStyle = silver(g, 400, 640);
   const n = addressLines(g, address, 96, 440, 860, `600 40px ${MONO}`, 56);
   g.fillStyle = 'rgba(220,224,230,0.55)'; g.font = `400 26px ${SANS}`;
-  g.fillText('Leia o QR ou copie o endereço no app Blokun para enviar BLUN.', 96, 440 + n * 56 + 40);
+  g.fillText(t('Leia o QR ou copie o endereço no app Blokun para enviar BLUN.'), 96, 440 + n * 56 + 40);
   g.fillStyle = 'rgba(231,194,127,0.9)'; g.font = `600 26px ${SANS}`;
-  g.fillText('Vale para UM pagamento. Depois, peça um endereço novo.', 96, 440 + n * 56 + 92);
+  g.fillText(t('Vale para UM pagamento. Depois, peça um endereço novo.'), 96, 440 + n * 56 + 92);
   qrPanel(g, address, W - 84 - 460, 300, 460);
   g.fillStyle = 'rgba(220,224,230,0.7)'; g.font = `600 26px ${MONO}`; g.fillText('blokun.org', 96, H - 88);
   return finish(c, g);

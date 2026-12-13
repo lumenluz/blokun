@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describePaymentRecord } from '../src/ui/payment-record.js';
+import { describeOfflineBond, describePaymentRecord } from '../src/ui/payment-record.js';
 
 const txid = '9'.repeat(64);
 const chain = { height: 44, txLoc: new Map(), mempool: new Set(), pendingTx: new Set() };
@@ -49,4 +49,26 @@ chain.txLoc.clear();
 chain.pendingTx.add(txid);
 assert.deepEqual(describePaymentRecord(incoming, chain), waiting, 'a receipt must show pending again after a reorganization');
 assert.equal(describePaymentRecord(sound, chain).confirmation, '0 confirmações na cadeia local');
+
+const address = Uint8Array.from({ length: 32 }, () => 31);
+const previousId = '03'.repeat(32);
+const addressHex = '1f'.repeat(32);
+const bondChain = {
+  height: 45,
+  txLoc: new Map(),
+  mempool: new Map([[txid, { tx: { inputs: [{ prevTxid: Uint8Array.from({ length: 32 }, () => 3), prevIndex: 0 }] } }]]),
+  allOutputs: new Map([[previousId, [{ addr: address }]]]),
+  utxo: new Map([['bond:0', { addrHex: addressHex, value: 50_000_000, bond: { unlockHeight: 70 } }]]),
+};
+const offline = { ...sound, value: 100_000_000 };
+assert.deepEqual(describeOfflineBond(offline, bondChain), {
+  level: 'partial', label: 'Caução parcial (0,5 BLUN) · confira a inclusão deste pagamento em bloco',
+});
+bondChain.utxo.clear();
+assert.deepEqual(describeOfflineBond(offline, bondChain), {
+  level: 'none', label: 'Recebimento offline sem caução · risco de gasto duplo. Confira a inclusão deste pagamento em bloco.',
+});
+bondChain.txLoc.set(txid, bondChain.height);
+assert.equal(describeOfflineBond(offline, bondChain), null);
+
 console.log('✓ Payment records distinguish authenticated delivery, pending validation and local inclusion.');
