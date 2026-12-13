@@ -16,12 +16,12 @@ import { donationBox } from './donation.js';
 const UNIT = 'BLUN';
 const n = (x) => Number(x).toLocaleString(language());
 const short = (hex, k = 8) => (hex.length <= k * 2 ? hex : `${hex.slice(0, k)}…${hex.slice(-k)}`);
-const ago = (t) => {
-  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+const ago = (time) => {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - time));
   if (s < 60) return t('há {seconds} s', { seconds: s });
   if (s < 3600) return t('há {minutes} min', { minutes: Math.round(s / 60) });
   if (s < 86400) return t('há {hours} h', { hours: Math.round(s / 3600) });
-  return new Date(t * 1000).toLocaleDateString(language());
+  return new Date(time * 1000).toLocaleDateString(language());
 };
 const sumOut = (tx) => tx.outputs.reduce((s, o) => s + o.value, 0);
 const rate = (v) => v >= 1e9 ? `${(v / 1e9).toLocaleString(language(), { maximumFractionDigits: 1 })} GH/s`
