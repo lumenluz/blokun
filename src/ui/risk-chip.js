@@ -23,12 +23,12 @@ export function riskChip(chain, onOpen, cleanup) {
     const top = scanMiningDistribution(blocks, sigs).sources[0];
     const v = top ? top.share : 0;
     dial.querySelector('.risk-needle').style.transform = `rotate(${(-90 + Math.min(v, ESCALA) * 180 / ESCALA).toFixed(1)}deg)`;
-    chip.dataset.level = v >= 50 ? 'risco' : v >= 40 ? 'alerta' : v >= 25 ? 'atencao' : 'ok';
+    chip.dataset.level = v >= 50 ? 'alerta' : v >= 25 ? 'atencao' : 'ok';
     line1.textContent = v >= 25
-      ? t(v >= 50 ? 'Rede em risco · {label} {percent}' : 'Concentração alta · {label} {percent}', { label: top.key, percent: pct(v) })
+      ? t(v >= 50 ? 'Assinatura predominante · {label} {percent}' : 'Concentração alta · {label} {percent}', { label: top.key, percent: pct(v) })
       : t(top ? 'Concentração observada baixa' : 'Sem dados de concentração');
-    line2.textContent = v >= 50 ? t('metade ou mais do trabalho observado') : t('últimos 30 blocos · toque para ver');
-    chip.title = v >= 50 ? t('{label} aparece associado a {percent} do trabalho dos últimos 30 blocos. É uma estimativa pela identificação escrita no bloco.',
+    line2.textContent = v >= 50 ? t('software na coinbase · toque para ver por chave') : t('últimos 30 blocos · toque para ver');
+    chip.title = v >= 50 ? t('{label} aparece na assinatura de {percent} dos últimos 30 blocos. Pode ser um operador ou vários usando o mesmo minerador; toque para ver a concentração por chave.',
       { label: top.key, percent: pct(v) }) : t('Ver distribuição da mineração na Transparência');
   }
   cleanup.add(chain.onChange(paint));
