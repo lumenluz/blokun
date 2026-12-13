@@ -50,7 +50,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
-  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
+  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void minerar()},materialIcon('pickaxe',29));
   // ---------- Pool (beta) ----------
   const poolBtn=h('button',{class:'material-command main-pool','aria-label':'Pool de mineração','aria-expanded':'false',title:'Pool de mineração',onclick:()=>togglePool()},materialIcon('pool',27));
   const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},''),barra:h('i',{}),meta:h('small',{},'')};
@@ -80,20 +80,34 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     await s.iniciar();
     ctx.pool=s;return s;
   }
-  async function togglePoolMining(){
-    if(poolBusy)return;
-    if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return;}
-    if(wallet.locked){toast('Destrave a carteira primeiro','err');return;}
-    if(!POOL_LIGADA()){toast('A pool abre em instantes · atualize a página daqui a pouco','err');return;}
-    poolBusy=true;refreshPool();
+  async function togglePoolMining(silencioso=false){
+    if(poolBusy)return false;
+    if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return false;}
+    if(wallet.locked){toast('Destrave a carteira primeiro','err');return false;}
+    if(!POOL_LIGADA()){if(!silencioso)toast('A pool abre em instantes · atualize a página daqui a pouco','err');return false;}
+    poolBusy=true;miningError='Conectando à pool…';refresh();refreshPool();
     try{
       const s=await abrirSessao();
-      for(let i=0;i<60&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));}
+      for(let i=0;i<45&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
+      if(!s.pronta)throw Error('A pool não respondeu a tempo');
       if(miner.running)miner.stop();
       miner.usarPool(s);
+      miningError='';
       await toggleMining(true);
-    }catch(e){toast(e.message,'err');miner.usarPool(null);}
-    finally{poolBusy=false;refreshPool();}
+      return !!(miner.running||miningBusy);
+    }catch(e){if(!silencioso)toast(e.message,'err');miner.usarPool(null);return false;}
+    finally{poolBusy=false;if(miningError==='Conectando à pool…')miningError='';refresh();refreshPool();}
+  }
+  // A picareta minera na pool (padrão: o pequeno soma partes em vez de esperar meses por um bloco).
+  // Se a pool não responder, minera sozinho para não deixar ninguém parado.
+  async function minerar(){
+    if(poolBusy)return;
+    if(miner.running||miningBusy){miner.usarPool(null);return toggleMining();}
+    if(wallet.locked||document.hidden)return toggleMining();
+    if(await togglePoolMining(true))return;
+    if(disposed||miner.running||miningBusy)return;
+    if(POOL_LIGADA())toast('Pool indisponível agora · minerando sozinho');
+    return toggleMining();
   }
   function refreshPool(){
     if(!poolOpen)return;
@@ -182,7 +196,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){
     if(disposed||wallet.locked||document.hidden)return;
-    // a picareta minera sozinho; a pool liga pelo card dela
+    // sem viaPool = solo (a picareta só cai aqui quando a pool não respondeu)
     if(!viaPool&&miner.pool&&!miner.running&&!miningBusy)miner.usarPool(null);
     if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
     if(miner.running){miner.stop();refresh();return;}
