@@ -33,7 +33,7 @@ export function donationBox(chain, cleanup) {
       h('h2', {}, 'Apoie o Blokun'),
       h('p', {}, 'Sem pré-mineração e sem reserva do fundador: o Blokun nasceu do zero, aberto para todos. O projeto se mantém com a taxa de 2% da pool e com o apoio de quem acredita nele.')),
     h('div', { class: 'donate-pay' }, addr, btn,
-      h('small', {}, 'Cada endereço recebe uma vez só (segurança pós-quântica); depois de usado, aparece o próximo.')));
+      h('small', {}, 'Cada endereço vale para uma doação (segurança pós-quântica). Para doar de novo, copie sempre daqui: o endereço muda depois de usado.')));
   async function pintar() {
     atual = await proximoLivre(chain);
     addr.textContent = atual ? `${atual.slice(0, 14)}…${atual.slice(-10)}` : 'Endereço novo em breve';

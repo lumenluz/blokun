@@ -268,6 +268,7 @@ export class KeyWallet {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
+    if (addressAlreadyReceived(chain, toHex(toAddr))) throw new Error(ENDERECO_USADO);
     // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
     this._syncUsedFromChain(chain);
     const c = this.coins(chain);
@@ -388,4 +389,14 @@ export class KeyWallet {
   }
 
   sentTx(txidHex) { const s = this.state.sent.find((x) => x.txidHex === txidHex); return s ? fromBase64(s.bytes) : null; }
+}
+
+/** Mensagem única para endereço já usado (mostrada na carteira e no envio). */
+export const ENDERECO_USADO = 'Esse endereço já recebeu um pagamento. No Blokun cada endereço vale para um recebimento só (segurança pós-quântica): peça um endereço novo a quem vai receber.';
+
+/** O endereço já apareceu como destino em algum bloco válido, na fila ou num pagamento guardado neste aparelho? */
+export function addressAlreadyReceived(chain, addrHex) {
+  for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs) if (toHex(o.addr) === addrHex) return true;
+  for (const m of chain.mempool?.values?.() || []) for (const o of m.tx.outputs) if (toHex(o.addr) === addrHex) return true;
+  return false;
 }

@@ -269,12 +269,14 @@ await test('pagamento por luz leva junto o troco ainda não confirmado (bug "nã
   await mine(P, NET.coinbaseMaturity + 2);
   await sync(P, Q);
   for (const m of [...Q.chain.mempool.keys()]) Q.chain.mempool.delete(m);
-  const qAddr = (await Q.wallet.receiveAddresses(Q.chain, 1))[0];
+  const [qAddr, qAddr2] = await Q.wallet.receiveAddresses(Q.chain, 2);
   const all = P.wallet.balance(P.chain).spendable;
   const first = await P.wallet.pay(P.chain, qAddr, all - COIN - 10_000, 10_000); // sobra 1 BLUN de troco, não confirmado
   assert.equal((await P.chain.addTx(first.bytes)).status, 'aceita');
   const before = P.wallet.balance(P.chain).spendable;
-  const second = await P.wallet.pay(P.chain, qAddr, COIN / 2, 10_000);
+  // endereço já usado: a carteira recusa (cada endereço vale para um recebimento só)
+  await assert.rejects(P.wallet.pay(P.chain, qAddr, COIN / 2, 10_000), /já recebeu um pagamento/);
+  const second = await P.wallet.pay(P.chain, qAddr2, COIN / 2, 10_000);
   assert.equal((await P.chain.addTx(second.bytes)).status, 'aceita');
   // sem o pacote: o 2º sozinho fica pendente no recebedor
   const lone = Q.chain;
@@ -349,7 +351,7 @@ await test('saldo pendente: o troco que já foi gasto não reaparece no total',a
   const addr=await Q.wallet.newAddress(),coin=P.wallet.coins(P.chain).spendable[0];
   const totalBefore=P.wallet.balance(P.chain).spendable;
   const a=await P.wallet.pay(P.chain,addr,totalBefore-2*COIN-1000,1000);assert.equal((await P.chain.addTx(a.bytes)).status,'aceita');
-  const b=await P.wallet.pay(P.chain,addr,COIN,1000);assert.equal((await P.chain.addTx(b.bytes)).status,'aceita');
+  const b=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000);assert.equal((await P.chain.addTx(b.bytes)).status,'aceita');
   const after=P.wallet.balance(P.chain);
   assert.equal(after.spendable+after.incoming,COIN-1000);
   const spent=P.chain._mempoolSpent();

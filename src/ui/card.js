@@ -108,12 +108,14 @@ export async function buildBackupCardBlob(phrase, address) {
 
 /** Cartão do endereço: pode ser compartilhado para receber BLUN. */
 export async function buildAddressCardBlob(address) {
-  const { c, g } = await base('ENDEREÇO PARA RECEBER');
+  const { c, g } = await base('ENDEREÇO DE USO ÚNICO');
   g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 24px ${MONO}`; g.fillText('ENDEREÇO DA CARTEIRA', 96, 380);
   g.fillStyle = silver(g, 400, 640);
   const n = addressLines(g, address, 96, 440, 860, `600 40px ${MONO}`, 56);
   g.fillStyle = 'rgba(220,224,230,0.55)'; g.font = `400 26px ${SANS}`;
   g.fillText('Leia o QR ou copie o endereço no app Blokun para enviar BLUN.', 96, 440 + n * 56 + 40);
+  g.fillStyle = 'rgba(231,194,127,0.9)'; g.font = `600 26px ${SANS}`;
+  g.fillText('Vale para UM pagamento. Depois, peça um endereço novo.', 96, 440 + n * 56 + 92);
   qrPanel(g, address, W - 84 - 460, 300, 460);
   g.fillStyle = 'rgba(220,224,230,0.7)'; g.font = `600 26px ${MONO}`; g.fillText('blokun.org', 96, H - 88);
   return finish(c, g);

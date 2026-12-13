@@ -2,6 +2,7 @@ import { addressFromText, addressToText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { fmtLMN, NET, parseLMN } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
+import { addressAlreadyReceived, ENDERECO_USADO } from '../core/keys.js';
 import { CameraReceiver, drawQR } from '../transport/optical.js';
 import { copyText, downloadBlob, h, svgIcon } from './dom.js';
 import { buildAddressCardBlob } from './card.js';
@@ -67,7 +68,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     try { downloadBlob(await buildAddressCardBlob(text), 'blokun-endereco.png'); } catch { /* sem canvas: nada a baixar */ }
   } }, 'Cartão do endereço');
   const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, 'Novo endereço');
-  const status = h('small', { class: 'address-use', role: 'status' }, 'Endereço para um recebimento');
+  const status = h('small', { class: 'address-use', role: 'status' }, 'Vale para um recebimento · depois muda sozinho');
   const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
     if (txid && value) openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
   } }, 'Ver transação');
@@ -104,7 +105,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     copy.disabled = showQR.disabled = true;
     setQR(false);
     receipt.hidden = next.hidden = true;
-    status.textContent = 'Endereço para um recebimento';
+    status.textContent = 'Vale para um recebimento · depois muda sozinho';
     try {
       const [bytes] = await wallet.receiveAddresses(chain, 1, { exclude: excluded });
       const formatted = await addressToText(bytes);
@@ -211,6 +212,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     busy = true;
     try {
       const dest = await recipient(address.value);
+      if (addressAlreadyReceived(chain, toHex(dest))) throw Error(ENDERECO_USADO);
       const entered = amount.value.trim();
       if (!/^\d+(?:[,.]\d{1,8})?$/.test(entered)) throw Error('Confira o valor.');
       const value = parseLMN(entered.replace('.', ','));
