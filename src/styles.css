@@ -1371,6 +1371,6 @@ body.single-return .top .net{font-size:10px}
 .universe-pool .pool-go[data-active=true]{color:#eadfc8;background:linear-gradient(145deg,#3a3c3e,#222528)}
 .universe-pool .pool-go:disabled{opacity:.6;cursor:wait}
 .universe-pool .pool-status{font:11.5px var(--sans);color:#bfb39b;text-align:center;min-height:15px}
-.universe-pool .pool-note{margin:0;font:10.5px/1.45 var(--sans);color:#8e8676}
+.universe-pool .pool-note{margin:0;font:10px/1.4 var(--sans);color:#8e8676;opacity:.7;text-align:center;letter-spacing:.02em}
 @media (max-height:480px) and (orientation:landscape){.universe-live .universe-pool{top:8px;max-height:calc(100% - 16px);overflow:auto}}
 @media(prefers-reduced-motion:reduce){.universe-live .universe-pool{animation:none}}

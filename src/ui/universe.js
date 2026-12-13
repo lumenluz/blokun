@@ -63,7 +63,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('div',{},h('small',{},'suas partes (6 h)'),poolEl.partes),h('div',{},h('small',{},'sua fatia agora'),poolEl.fatia)),
     h('div',{class:'pool-janela'},h('div',{class:'pool-barra'},poolEl.barra),poolEl.meta),
     poolGo,poolEl.status,
-    h('p',{class:'pool-note'},'A fatia segue o seu trabalho das últimas 6 horas: sobe aos poucos quando você entra e continua pagando por 6 horas depois que você para. Sem custódia: cada bloco paga direto na sua carteira. Taxa de 2% para o criador do projeto. O recebido passa por 100 blocos de maturação.'));
+    h('p',{class:'pool-note'},'Pagamento direto na carteira · taxa 2%'));
   let poolOpen=false,poolBusy=false,poolTimer=0;
   function togglePool(open=!poolOpen){
     poolOpen=open;poolCard.hidden=!open;poolBtn.setAttribute('aria-expanded',String(open));
@@ -88,7 +88,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolBusy=true;refreshPool();
     try{
       const s=await abrirSessao();
-      for(let i=0;i<60&&!s.pronta;i++){poolEl.status.textContent='Baixando as partes das últimas 6 h…';await new Promise(r=>setTimeout(r,1000));}
+      for(let i=0;i<60&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));}
       if(miner.running)miner.stop();
       miner.usarPool(s);
       await toggleMining(true);
@@ -110,10 +110,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const alvo=ativo&&r.forcaPool>0?Math.min(0.99,(miner.hashrate||0)/Math.max(r.forcaPool,miner.hashrate||0)):0;
     const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:v<0.1?1:0})+'%';
     poolEl.barra.style.width=alvo?Math.min(100,Math.round(100*r.fracao/alvo))+'%':'0%';
-    poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia já perto do justo pela sua força (~${pct(alvo)})`:`sua fatia sobe até ~${pct(alvo)} (sua força na pool) se você minerar por 6 h`):'a fatia acompanha o trabalho das últimas 6 horas';
-    poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'ainda sem bloco · estimativa, não é saldo';
+    poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia cheia · ~${pct(alvo)}`:`fatia cheia em ~6 h · ~${pct(alvo)}`):'fatia cheia em ~6 h';
+    poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'estimativa';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
-    poolEl.status.textContent=!s.relay.conectado?'Conectando ao relay da pool…':!s.pronta?'Baixando as partes das últimas 6 h…':ativo?`Minerando na pool · parte #${number(r.alturaParte)} · ${number(s.relay.confirmadas)} de ${number(s.minhas)} partes suas confirmadas pelo relay${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
+    poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
   const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
