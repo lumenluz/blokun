@@ -1461,3 +1461,27 @@ body.single-return .top .net{font-size:10px}
 .donate-mini{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;margin-top:14px;padding:14px 16px;border-radius:16px;background:radial-gradient(90% 160% at 100% 0%,#e6b25f12,transparent 60%),#14171b99;box-shadow:inset 0 1px 0 #ffffff0d}
 .donate-mini b{display:block;margin-bottom:3px;color:#f1ece2;font:500 14px var(--sans)}
 .donate-mini p{margin:0;color:#9c9e9b;font:400 12px/1.5 var(--sans)}
+
+.universe-foot{position:absolute;left:18px;right:18px;bottom:max(14px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:flex-end;gap:12px;z-index:2;pointer-events:none}
+.universe-foot>*{pointer-events:auto}
+.risk-chip{display:flex;align-items:center;gap:9px;max-width:min(330px,40vw);padding:7px 12px 7px 9px;border:1px solid #ffffff10;border-radius:14px;background:#0f1114c7;color:#c9c3b6;text-align:left;cursor:pointer;backdrop-filter:blur(6px);transition:background .2s,border-color .2s}
+.risk-chip:hover{background:#16191dd9;border-color:#ffffff22}
+.risk-dial{flex:none;display:grid}
+.risk-needle{transform-origin:50px 50px;transform:rotate(-90deg);transition:transform 1s cubic-bezier(.2,.9,.25,1.15)}
+.risk-text{display:grid;gap:1px;min-width:0}
+.risk-text b{font:500 11.5px/1.3 var(--sans);color:#ddd6c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.risk-text small{font:400 10px/1.3 var(--sans);color:#8e8f8c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.risk-chip[data-level="risco"] b{color:#f08a8d}
+.risk-chip[data-level="alerta"] b{color:#f3a564}
+.risk-chip[data-level="atencao"] b{color:#e8c547}
+.universe-official{display:grid;justify-items:end;gap:5px;max-width:min(300px,36vw)}
+.universe-official .official-links{margin:0;gap:7px}
+.universe-official .official-link{width:32px;height:32px;border-radius:10px}
+.universe-official small{color:#77786f;font:400 10px/1.35 var(--sans);text-align:right}
+@media (max-width:1240px){
+  .universe-foot{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 118px);left:12px;right:12px}
+  .universe-foot{flex-wrap:wrap;row-gap:6px}
+  .universe-official{display:contents}
+  .universe-official small{order:3;flex-basis:100%;text-align:center;font-size:9.5px;color:#6f706a}
+  .risk-chip{max-width:calc(100vw - 120px)}
+}
