@@ -7,7 +7,7 @@ import { toHex } from '../core/bytes.js';
 import { compactToTarget, targetZeroBits } from '../core/block.js';
 import { confirmationLabel } from './payment-record.js';
 import { scanMiningPanel } from './scan-mining-panel.js';
-import { scanBlockSignature } from './scan-mining.js';
+import { scanBlockSignature, scanPublicationKeys } from './scan-mining.js';
 import { scanPoolPanel } from './scan-pool.js';
 import { donationBox } from './donation.js';
 
@@ -36,6 +36,10 @@ function cubeIcon(gold = false) {
 // mostra como "app oficial" para ninguém achar que é um minerador só (nem o fundador).
 const sigLabel = (s) => s === 'Blokun' ? 'app oficial' : s;
 const sigTitle = (s) => s === 'Blokun' ? 'Minerado pelo app ou minerador oficial (qualquer pessoa)' : s === 'Pool Blokun' ? 'Minerado pela pool oficial (vários mineradores)' : 'Assinatura escrita pelo programa de quem minerou';
+// Quem minerou: a chave Nostr que anunciou o bloco primeiro (fica igual para o mesmo aparelho/programa).
+// Se a recompensa caiu nesta carteira, mostra "você".
+const chaves = new Map();
+let buscandoChaves = false;
 const duracao = (s) => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 
 function issued(height) {
@@ -114,7 +118,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     const more = h('button', { type: 'button', class: 'tp-more', onclick: () => { shown += 50; paint(); } });
     const paint = () => {
       statsHost.replaceChildren(stats(chain));
-      const rows = [];
+      const rows = [], faltam = [];
       const last = Math.max(0, chain.height - shown + 1);
       for (let i = chain.height; i >= last; i--) {
         const e = chain.entryAt(i); if (!e) continue;
@@ -122,15 +126,34 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
         const ant = i > 0 ? chain.entryAt(i - 1) : null;
         const intervalo = ant ? Math.max(0, e.header.time - ant.header.time) : null;
         const sig = i === 0 ? '—' : scanBlockSignature(e);
+        const meu = i > 0 && ctx.wallet?.isMine && e.txs[0].tx.outputs.some((o) => ctx.wallet.isMine(toHex(o.addr)));
+        const chave = chaves.get(e.hex);
+        const quem = i === 0 ? '—' : meu ? 'você' : sig === 'Pool Blokun' ? 'pool' : chave ? chave.slice(0, 6) : chaves.has(e.hex) ? '?' : '…';
+        if (i > 0 && !meu && sig !== 'Pool Blokun' && !chaves.has(e.hex)) faltam.push(e);
         rows.push(h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'block', hex: e.hex }) },
           cubeIcon(i === chain.height), h('b', {}, `#${n(i)}`),
           h('span', {}, i === 0 ? 'gênese' : txs ? `${txs} ${txs === 1 ? 'pagamento' : 'pagamentos'}` : 'recompensa'),
+          h('em', { class: 'tp-wide tp-who' + (meu ? ' me' : ''), title: meu ? 'A recompensa deste bloco caiu na sua carteira' : chave ? `Chave que anunciou o bloco: ${chave}` : 'Chave de quem anunciou o bloco' }, quem),
           h('em', { class: 'tp-wide tp-sig' + (sig === 'Pool Blokun' ? ' pool' : sig === 'Blokun' ? ' app' : ''), title: sigTitle(sig) }, sigLabel(sig)),
           h('em', { class: 'tp-wide', title: 'Tempo desde o bloco anterior' }, intervalo === null ? '—' : duracao(intervalo)),
           h('em', { class: 'tp-wide tp-num', title: 'Recompensa + taxas' }, i === 0 ? '—' : `${fmtLMN(sumOut(e.txs[0].tx), 2)} ${UNIT}`),
           h('code', {}, short(e.hex, 5)), h('small', {}, ago(e.header.time))));
       }
       list.replaceChildren(...rows);
+      if (faltam.length && !buscandoChaves && ctx.net?.connected && ctx.net.readBlockPublications) {
+        buscandoChaves = true;
+        (async () => {
+          try {
+            for (let k = 0; k < faltam.length; k += 24) {
+              const lote = faltam.slice(k, k + 24);
+              const evs = await ctx.net.readBlockPublications(lote);
+              const mapa = await scanPublicationKeys(evs, lote, chain.net.id);
+              for (const b of lote) chaves.set(b.hex, mapa.get(b.hex) || null);
+            }
+          } catch { /* sem relay: tenta de novo na próxima pintura */ }
+          finally { buscandoChaves = false; if (list.isConnected) paint(); }
+        })();
+      }
       more.hidden = last === 0;
       more.textContent = `Ver blocos anteriores · faltam ${n(last)} até a gênese`;
       const m = chain.mempool.size;
@@ -142,7 +165,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
       h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
       h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue),
-        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'programa'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
+        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'minerador'), h('span', {}, 'programa'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
         list, more, donate));
   }
 
