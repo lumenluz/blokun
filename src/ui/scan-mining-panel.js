@@ -7,7 +7,40 @@ const MAX_QUERIED = 288;
 const REFRESH_MS = 15_000;
 const pct = value => `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 
+// Medidor da concentração: o ponteiro marca a fatia da maior chave (risco de 51%).
+const FAIXAS = [[0, 25, '#3fcf8e', 'Saudável'], [25, 40, '#e8c547', 'Atenção'], [40, 50, '#f0883e', 'Alerta'], [50, 60, '#e5484d', 'Risco de 51%']];
+const ESCALA = 60; // acima de 60% o ponteiro encosta no fim do vermelho
+const ponto = (v, r) => { const a = Math.PI * (1 - Math.min(v, ESCALA) / ESCALA); return [100 + r * Math.cos(a), 100 - r * Math.sin(a)]; };
+const arco = (de, ate, r) => { const [x1, y1] = ponto(de, r), [x2, y2] = ponto(ate, r); return `M${x1.toFixed(2)} ${y1.toFixed(2)}A${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`; };
+function medidor() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  const svg = el('svg', { viewBox: '0 0 200 116', class: 'tp-gauge-svg', 'aria-hidden': 'true' });
+  svg.append(el('path', { d: arco(0, ESCALA, 80), stroke: '#ffffff0d', 'stroke-width': 18, fill: 'none' }));
+  for (const [de, ate, cor] of FAIXAS) svg.append(el('path', { d: arco(de + 0.6, ate - 0.6, 80), stroke: cor, 'stroke-width': 10, fill: 'none', opacity: 0.88 }));
+  for (const v of [25, 40, 50]) { const [x1, y1] = ponto(v, 66), [x2, y2] = ponto(v, 70); svg.append(el('line', { x1, y1, x2, y2, stroke: '#ffffff55', 'stroke-width': 1.2 })); }
+  const ponteiro = el('g', { class: 'tp-gauge-needle' });
+  ponteiro.append(el('path', { d: 'M100 31 L103.2 100 L96.8 100 Z', fill: '#ece9e2' }));
+  svg.append(ponteiro, el('circle', { cx: 100, cy: 100, r: 7, fill: '#14171b', stroke: '#ece9e2', 'stroke-width': 2 }));
+  const valor = h('b', {}, '—'), estado = h('span', { class: 'tp-gauge-state' }, ''), quem = h('small', {}, 'maior chave');
+  const box = h('div', { class: 'tp-gauge', role: 'img' }, svg, h('div', { class: 'tp-gauge-read' }, valor, estado, quem));
+  return {
+    box,
+    set(share, key) {
+      const v = Math.max(0, Math.min(100, share || 0));
+      ponteiro.style.transform = `rotate(${(-90 + Math.min(v, ESCALA) * 180 / ESCALA).toFixed(1)}deg)`;
+      const f = (v >= 50 ? FAIXAS[3] : FAIXAS.find(([de, ate]) => v >= de && v < ate));
+      valor.textContent = key ? pct(v) : '—';
+      estado.textContent = key ? f[3] : 'sem dados';
+      estado.style.color = key ? f[2] : '';
+      quem.textContent = key ? `maior chave · ${key.slice(0, 8)}…${key.slice(-6)}` : 'maior chave';
+      box.setAttribute('aria-label', key ? `Maior chave com ${pct(v)} do trabalho: ${f[3]}` : 'Sem dados de concentração');
+    },
+  };
+}
+
 export function scanMiningPanel(ctx, cleanup) {
+  const gauge = medidor();
   const { chain } = ctx;
   const cache = new Map();
   let period = 30, timer = null, request = null;
@@ -53,12 +86,13 @@ export function scanMiningPanel(ctx, cleanup) {
     const data = scanMiningDistribution(blocks, keys);
     const metric = (label, value) => h('div', {}, h('b', {}, data.attributed ? pct(value) : '—'), h('span', {}, label));
     const figures = h('div', { class: 'tp-mining-figures' },
-      metric('2 maiores chaves', data.top2), metric('3 maiores chaves', data.top3), metric('Trabalho atribuído', data.attributedShare));
+      metric('2 maiores', data.top2), metric('3 maiores', data.top3), metric('atribuído', data.attributedShare));
     const sources = data.sources.slice(0, 3).map(({ key, share }) => h('li', {},
       h('code', { title: key }, `${key.slice(0, 8)}…${key.slice(-6)}`),
       h('span', { class: 'tp-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${share}%` } })),
       h('b', {}, pct(share))));
-    results.replaceChildren(figures);
+    gauge.set(data.sources[0]?.share, data.attributed ? data.sources[0]?.key : null);
+    results.replaceChildren(gauge.box, figures);
     if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': 'Chaves com mais trabalho atribuído' }, sources));
     const status = request ? ' · conferindo anúncios…' : !ctx.net?.connected ? ' · sem conexão' : '';
     const message = blocks.length
