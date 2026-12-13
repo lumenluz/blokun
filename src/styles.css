@@ -1416,7 +1416,8 @@ body.single-return .top .net{font-size:10px}
 .tp-sig.pool{color:#e7c27f!important}
 .tp-num{text-align:right}
 @media (min-width:1100px){
-  .transparency{width:min(1240px,100%)}
+  #app:has(.transparency),.product-shell #app:has(.transparency),body.auth-shell #app:has(.transparency){max-width:1320px}
+  .transparency,.product-shell .screen.transparency{width:min(1240px,100%);max-width:1240px}
   .tp-home{grid-template-columns:minmax(0,1fr) 400px;column-gap:24px;row-gap:16px;align-items:start}
   .tp-home>.tp-search{grid-column:1/-1}
   .tp-side{grid-column:2;grid-row:2;position:sticky;top:18px;max-height:calc(100vh - 36px);overflow:auto;scrollbar-width:thin}
