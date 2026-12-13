@@ -263,20 +263,30 @@ export class CadeiaDePartes {
       memo.set(k, r);
       return r;
     };
-    let melhor = null, melhorR = { prof: 0, trabalho: 0n };
+    const candidatos = [];
     for (const k of [...this.orfas.keys()]) {
       if (this.partes.has(k) || this.listas.has(k)) continue;
       const r = await melhorRamo(k);
-      if (r.prof >= this.zona && r.trabalho > melhorR.trabalho) { melhor = k; melhorR = r; }
+      if (r.prof >= this.zona) candidatos.push({ k, prof: r.prof, trabalho: r.trabalho });
     }
-    if (!melhor) {
+    if (!candidatos.length) {
       let maior = 0; for (const k of this.orfas.keys()) maior = Math.max(maior, (await melhorRamo(k)).prof);
       return maior;
     }
-    const filhos = this.orfas.get(melhor);
-    this.orfas.delete(melhor); this.nOrfas -= filhos.length;
-    for (const b of filhos) await this.adicionar(b, { ancora: true });
-    return melhorR.prof;
+    // Testa em ordem decrescente de trabalho: se um candidato falso falhar na conferência real de PoW, cai para o próximo.
+    candidatos.sort((a, b) => (a.trabalho > b.trabalho ? -1 : a.trabalho < b.trabalho ? 1 : b.prof - a.prof));
+    for (const cand of candidatos) {
+      const filhos = this.orfas.get(cand.k);
+      if (!filhos) continue;
+      this.orfas.delete(cand.k); this.nOrfas -= filhos.length;
+      let aceitou = false;
+      for (const b of filhos) {
+        const res = await this.adicionar(b, { ancora: true });
+        if (res.status === 'aceita') aceitou = true;
+      }
+      if (aceitou) return cand.prof;
+    }
+    return 0;
   }
 
   async _conferir({ p, est, meta, header, ant, genesis }) {
