@@ -72,7 +72,7 @@ export function scanPoolPanel(ctx, cleanup) {
   const [blocos, cBlocos] = cel('blocos achados'), [miner, cMiner] = cel('pago aos mineradores');
   const [taxa, cTaxa] = cel('taxa de 2% (fundador)'), [pags, cPags] = cel('pagamentos feitos');
   const nota = h('p', { class: 'tp-mining-note' });
-  const details = h('details', { class: 'tp-mining tp-pool', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1100px)').matches ? '' : null },
+  const details = h('details', { class: 'tp-mining tp-pool', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1280px)').matches ? '' : null },
     h('summary', {}, h('span', {}, 'Pool Blokun')),
     h('div', { class: 'tp-mining-body' },
       h('div', { class: 'tp-mining-figures' }, cForca, cPart, cBlocos),

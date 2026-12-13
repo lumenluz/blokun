@@ -64,7 +64,7 @@ export function scanMiningPanel(ctx, cleanup) {
       update();
     },
   }, label));
-  const details = h('details', { class: 'tp-mining', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1100px)').matches ? '' : null }, summary,
+  const details = h('details', { class: 'tp-mining', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1280px)').matches ? '' : null }, summary,
     h('div', { class: 'tp-mining-body' },
       h('div', { class: 'tp-mining-controls', role: 'group', 'aria-label': 'Período da mineração' }, controls),
       results, sigNote, coverage, alerts,
