@@ -32,6 +32,10 @@ function cubeIcon(gold = false) {
     `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3 21 8 12 13 3 8Z" fill="${t}"/><path d="M3 8 12 13 12 22 3 17Z" fill="${l}"/><path d="M12 13 21 8 21 17 12 22Z" fill="${r}"/></svg>` });
 }
 
+// "Blokun" é o texto padrão que o app e o minerador oficial escrevem em todo bloco, de qualquer pessoa:
+// mostra como "app oficial" para ninguém achar que é um minerador só (nem o fundador).
+const sigLabel = (s) => s === 'Blokun' ? 'app oficial' : s;
+const sigTitle = (s) => s === 'Blokun' ? 'Minerado pelo app ou minerador oficial (qualquer pessoa)' : s === 'Pool Blokun' ? 'Minerado pela pool oficial (vários mineradores)' : 'Assinatura escrita pelo programa de quem minerou';
 const duracao = (s) => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 
 function issued(height) {
@@ -121,7 +125,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
         rows.push(h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'block', hex: e.hex }) },
           cubeIcon(i === chain.height), h('b', {}, `#${n(i)}`),
           h('span', {}, i === 0 ? 'gênese' : txs ? `${txs} ${txs === 1 ? 'pagamento' : 'pagamentos'}` : 'recompensa'),
-          h('em', { class: 'tp-wide tp-sig' + (sig === 'Pool Blokun' ? ' pool' : ''), title: 'Assinatura do minerador' }, sig),
+          h('em', { class: 'tp-wide tp-sig' + (sig === 'Pool Blokun' ? ' pool' : sig === 'Blokun' ? ' app' : ''), title: sigTitle(sig) }, sigLabel(sig)),
           h('em', { class: 'tp-wide', title: 'Tempo desde o bloco anterior' }, intervalo === null ? '—' : duracao(intervalo)),
           h('em', { class: 'tp-wide tp-num', title: 'Recompensa + taxas' }, i === 0 ? '—' : `${fmtLMN(sumOut(e.txs[0].tx), 2)} ${UNIT}`),
           h('code', {}, short(e.hex, 5)), h('small', {}, ago(e.header.time))));
@@ -138,7 +142,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
       h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
       h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue),
-        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'assinatura'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
+        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'programa'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
         list, more, donate));
   }
 
@@ -158,7 +162,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       h('div', { class: 'tp-title' }, cubeIcon(true), h('h2', {}, `Bloco #${n(e.height)}`),
         h('span', { class: 'tp-badge' }, inBest ? `${n(conf)} ${conf === 1 ? 'confirmação' : 'confirmações'}` : 'fora da cadeia principal')),
       kv(['Hash', codeCopy(e.hex)], ['Horário', new Date(e.header.time * 1000).toLocaleString('pt-BR')],
-        e.height > 0 ? ['Assinatura do minerador', scanBlockSignature(e)] : null,
+        e.height > 0 ? ['Assinatura do minerador', `${sigLabel(scanBlockSignature(e))}${scanBlockSignature(e) === 'Blokun' ? ' · texto padrão do app, usado por qualquer pessoa' : ''}`] : null,
         ['Recompensa + taxas', `${fmtLMN(reward, 8)} ${UNIT}`], ['Dificuldade', `${targetZeroBits(e.target)} bits zero`],
         ['Anterior', e.height > 0 ? link(`#${n(e.height - 1)} · ${short(e.prevHex, 5)}`, { kind: 'block', hex: e.prevHex }) : '—'],
         ['Raiz das transações', codeCopy(toHex(e.header.merkle))], ['Nonce', codeCopy(toHex(e.header.nonce))], ['Tamanho', `${n(e.bytes.length)} bytes`]),

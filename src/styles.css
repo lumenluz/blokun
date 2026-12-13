@@ -1485,3 +1485,5 @@ body.single-return .top .net{font-size:10px}
   .universe-official small{order:3;flex-basis:100%;text-align:center;font-size:9.5px;color:#6f706a}
   .risk-chip{max-width:calc(100vw - 120px)}
 }
+
+.tp-sig.app{color:#8e8f8c!important;font-style:italic!important;font-family:var(--sans)!important}
