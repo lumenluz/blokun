@@ -1,4 +1,4 @@
-import { t, applyDocumentLanguage } from './ui/i18n.js';
+import { language, t, applyDocumentLanguage } from './ui/i18n.js';
 import { NOBLE_ARGON2_SRC } from './vendor/noble-argon2-src.js';
 import {shouldLock,transferDeadline} from './ui/session-lock.js';
 // Blokun — ponto de entrada (protocolo P2P pós-quântico).
@@ -76,10 +76,10 @@ function updateHeader() {
   menuBtn.classList.add('hidden');
   const ns = ctx.netStatus;
   const on = ns?.running;
-  heightEl.replaceChildren(h('i'), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
+  heightEl.replaceChildren(h('i'), `#${chain.height.toLocaleString(language())}`, h('span', {}, on ? t(' · internet {connected}/{total}', { connected: ns.connected, total: ns.relays.length }) : t(' · offline')));
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
-  heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no Blokun — sem internet não há pagamentos nem blocos novos. Ligue para sincronizar.';
+  heightEl.title = on ? t('Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.') : t('Internet desligada no Blokun. Ative para buscar blocos e publicar pagamentos pela internet.');
 }
 
 function clearView() {
@@ -290,7 +290,7 @@ async function boot() {
       lastPhase = phase;
       lastProgress = now;
       const label = phase === 'storage' ? t('Lendo blocos salvos') : phase === 'blocks' ? t('Verificando blocos') : t('Verificando pagamentos');
-      const count = total ? ` · ${checked.toLocaleString('pt-BR')}/${total.toLocaleString('pt-BR')}` : '…';
+      const count = total ? ` · ${checked.toLocaleString(language())}/${total.toLocaleString(language())}` : '…';
       startupProgress(label + count);
     }
     if (phase !== 'storage' && now - lastYield >= 45) {
@@ -365,7 +365,7 @@ async function boot() {
           show('transacao');
         };
         if (announce && it.height != null && !pendingSeen.has(it.txid)) {
-          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: t('Recebido'), sub: `tx ${it.txid.slice(0, 16)}`, proof: `Confirmado no bloco #${it.height.toLocaleString('pt-BR')}`, onDetails: openTx });
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: t('Recebido'), sub: `tx ${it.txid.slice(0, 16)}`, proof: `Confirmado no bloco #${it.height.toLocaleString(language())}`, onDetails: openTx });
         } else if (announce && it.height == null) {
           celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: t('Pagamento chegando'), sub: `tx ${it.txid.slice(0, 16)}`, proof: t('Aguardando confirmação em bloco'), onDetails: openTx });
         }
@@ -380,7 +380,7 @@ async function boot() {
         amount: fmtLMN(it.value, 4),
         title: `${it.kind === 'enviado' ? t('Envio') : t('Recebimento')} confirmado`,
         sub: `tx ${txid.slice(0, 16)}`,
-        proof: `Bloco #${height.toLocaleString('pt-BR')}`,
+        proof: `Bloco #${height.toLocaleString(language())}`,
         onDetails: () => {
           ctx.transferRecord = { txid, value: it.value, kind: it.kind, receipt: 'history' };
           show('transacao');
@@ -468,16 +468,16 @@ function deviceCheckView() {
     try { persisted = await navigator.storage?.persisted?.(); if (!persisted) persisted = await navigator.storage?.persist?.(); } catch {}
     let wallet = false;
     try { wallet = !!localStorage.getItem('blokun.keys.' + NET.id); } catch {}
-    fact(standalone, standalone ? 'Aberto como app da Tela de Início' : 'Aberto no navegador (não como app da Tela de Início)');
-    fact(writable, writable ? 'O navegador deixa guardar a carteira' : 'O navegador está BLOQUEANDO guardar dados: no iPhone, Ajustes › Apps › Safari › desligue "Bloquear Todos os Cookies"');
-    if (persisted !== null && persisted !== undefined) fact(!!persisted, persisted ? 'Dados protegidos contra limpeza automática' : 'O navegador pode apagar os dados sozinho');
-    fact(wallet, wallet ? 'Há uma carteira guardada aqui' : 'Nenhuma carteira guardada aqui');
+    fact(standalone, standalone ? t('Aberto como app da Tela de Início') : t('Aberto no navegador (não como app da Tela de Início)'));
+    fact(writable, writable ? t('O navegador deixa guardar a carteira') : t('O navegador está BLOQUEANDO guardar dados: no iPhone, Ajustes › Apps › Safari › desligue "Bloquear Todos os Cookies"'));
+    if (persisted !== null && persisted !== undefined) fact(!!persisted, persisted ? t('Dados protegidos contra limpeza automática') : t('O navegador pode apagar os dados sozinho'));
+    fact(wallet, wallet ? t('Há uma carteira guardada aqui') : t('Nenhuma carteira guardada aqui'));
   })();
   const view = h('div', { class: 'screen genesis' },
     h('div', { class: 'brand-big', html: logoSVG(54) }),
     h('h1', { class: 'wordmark' }, 'Blokun'),
-    h('p', { class: 'tagline' }, 'teste deste aparelho'),
-    h('div', { class: 'universe-launch', style: 'position:static;transform:none;margin-top:28px' }, h('small', {}, 'tentativas por segundo'), speed, h('small', {}, 'mineração Argon2id · 4 MiB')),
+    h('p', { class: 'tagline' }, t('teste deste aparelho')),
+    h('div', { class: 'universe-launch', style: 'position:static;transform:none;margin-top:28px' }, h('small', {}, t('tentativas por segundo')), speed, h('small', {}, t('mineração Argon2id · 4 MiB'))),
     status, storageList,
     h('a', { class: 'link device-link', href: '#', onclick: (e) => { e.preventDefault(); location.hash = ''; location.reload(); } }, t('voltar')));
   const work = `${NOBLE_ARGON2_SRC};
@@ -495,11 +495,11 @@ function deviceCheckView() {
     w.onmessage = ({ data }) => {
       speed.textContent = data.rate.toFixed(0);
       const same = data.first === EXPECTED;
-      status.textContent = same ? '✓ Este aparelho calcula exatamente igual à rede. Pode minerar na abertura.' : '✗ Este aparelho calculou diferente da rede. Mande um print para o suporte.';
+      status.textContent = same ? t('✓ Este aparelho calcula exatamente igual à rede. Pode minerar na abertura.') : t('✗ Este aparelho calculou diferente da rede. Mande um print para o suporte.');
       status.style.color = same ? '#9fd8a8' : '#f09486';
       w.terminate(); URL.revokeObjectURL(url);
     };
-    w.onerror = (e) => { status.textContent = '✗ O minerador não abriu neste navegador: ' + (e.message || 'erro'); status.style.color = '#f09486'; };
+    w.onerror = (e) => { status.textContent = t('✗ O minerador não abriu neste navegador: {reason}', { reason: e.message || '—' }); status.style.color = '#f09486'; };
   } catch (e) { status.textContent = '✗ ' + e.message; }
   return view;
 }

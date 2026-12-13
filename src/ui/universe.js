@@ -60,7 +60,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},t('Minerar na pool'));
   const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':t('Pool de mineração')},
     h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':t('Fechar pool'),onclick:()=>togglePool(false)},'×')),
-    h('div',{class:'pool-estimate'},h('small',{},'se a pool achar o próximo bloco, você recebe ≈'),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
+    h('div',{class:'pool-estimate'},h('small',{},t('se a pool achar o próximo bloco, você recebe ≈')),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
     h('div',{class:'pool-grid'},
       h('div',{},h('small',{},t('sua força')),poolEl.eu),h('div',{},h('small',{},t('força da pool')),poolEl.pool),
       h('div',{},h('small',{},t('suas partes (6 h)')),poolEl.partes),h('div',{},h('small',{},t('sua fatia agora')),poolEl.fatia)),
@@ -87,7 +87,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(poolBusy)return false;
     if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return false;}
     if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return false;}
-    if(!POOL_LIGADA()){if(!silencioso)toast('A pool abre em instantes · atualize a página daqui a pouco','err');return false;}
+    if(!POOL_LIGADA()){if(!silencioso)toast(t('A pool abre em instantes · atualize a página daqui a pouco'),'err');return false;}
     poolBusy=true;miningError=t('Conectando à pool…');refresh();refreshPool();
     try{
       const s=await abrirSessao();
@@ -117,7 +117,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const s=ctx.pool,ativo=!!(miner.pool&&miner.running);
     poolGo.textContent=poolBusy?'Conectando…':ativo?t('Parar'):t('Minerar na pool');poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
     poolBtn.dataset.active=String(ativo);
-    if(!s){poolEl.status.textContent=POOL_LIGADA()?'Mineração em grupo, à prova de quem pula de pool (janela de 6 h).':'Abrindo em instantes.';return;}
+    if(!s){poolEl.status.textContent=POOL_LIGADA()?t('Mineração em grupo, à prova de quem pula de pool (janela de 6 h).'):t('Abrindo em instantes.');return;}
     const r=s.resumo();
     poolEl.eu.textContent=ativo?fmtRate(miner.hashrate||0):'—';
     poolEl.pool.textContent=r.forcaPool?fmtRate(r.forcaPool):'—';
@@ -127,7 +127,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const alvo=ativo&&r.forcaPool>0?Math.min(0.99,(miner.hashrate||0)/Math.max(r.forcaPool,miner.hashrate||0)):0;
     const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:v<0.1?1:0})+'%';
     poolEl.barra.style.width=alvo?Math.min(100,Math.round(100*r.fracao/alvo))+'%':'0%';
-    poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia cheia · ~${pct(alvo)}`:`fatia cheia em ~6 h · ~${pct(alvo)}`):'fatia cheia em ~6 h';
+    poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia cheia · ~${pct(alvo)}`:`fatia cheia em ~6 h · ~${pct(alvo)}`):t('fatia cheia em ~6 h');
     poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'estimativa';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
     poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
@@ -194,7 +194,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       finally{btn.disabled=false;btn.textContent=t('Baixar endereços (enderecos.txt)');}
     }},t('Baixar endereços (enderecos.txt)'));
     return h('details',{class:'wallet-history wallet-miner'},h('summary',{},t('Minerador do computador')),
-      h('p',{class:'wallet-miner-note'},'Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.'),btn);
+      h('p',{class:'wallet-miner-note'},t('Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.')),btn);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){
@@ -236,7 +236,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   // Contagem até a abertura da rede: a mineração só libera na hora marcada, sozinha.
   const launchTime=h('strong',{}),launchAt=new Date(chain.net.genesisTime*1000);
-  const launch=h('div',{class:'universe-launch',role:'timer','aria-live':'off',hidden:true},h('small',{},'a rede abre em'),launchTime,
+  const launch=h('div',{class:'universe-launch',role:'timer','aria-live':'off',hidden:true},h('small',{},t('a rede abre em')),launchTime,
     h('small',{},launchAt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' às '+launchAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})));
   const tickLaunch=()=>{const s=launchWait(chain.net);launch.hidden=!s;mine.disabled=!!s;root.classList.toggle('pre-launch',!!s);
     if(s){const p=n=>String(n).padStart(2,'0');launchTime.textContent=`${p(Math.floor(s/3600))}:${p(Math.floor(s/60)%60)}:${p(s%60)}`;}
@@ -288,7 +288,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?t('Pausar mineração'):t('Iniciar mineração');root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?(miner.pool?'Minerando na pool · ':'Minerando sozinho · ')+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?t('Preparando bloco…'):'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    const indication=miningError||(active?(miner.pool?t('Minerando na pool · '):t('Minerando sozinho · '))+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?t('Preparando bloco…'):'');if(mineState.textContent!==indication)mineState.textContent=indication;
   }
   function resize(){
     if(disposed)return;

@@ -1,4 +1,5 @@
 import { translations } from './language-catalog.js';
+import { guideTranslations } from './guide-catalog.js';
 
 export const DEFAULT_LANGUAGE = 'pt-BR';
 export const LANGUAGE_KEY = 'blokun.language';
@@ -38,7 +39,7 @@ export function applyDocumentLanguage(doc = document) {
     t('Blokun — blockchain pós-quântica. Assinaturas por hash, mineração no navegador e cadeia pública conferida em cada aparelho.'));
 }
 
-const catalog = new Map(translations.map(([source, en, es]) => [source, { en, es }]));
+const catalog = new Map([...translations, ...guideTranslations].map(([source, en, es]) => [source, { en, es }]));
 const placeholder = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
 
 // Interpola somente para exibição. Os valores nunca são interpretados como HTML.

@@ -172,7 +172,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   };
   const deliver=(bytes,origin,receivedProfile)=>{
     if(destroyed||(origin==='som'&&(ignoreSound?.()||repairPlayer)))return;
-    if(strictOfdm && origin==='som' && receivedProfile!=='ofdm-full'){setStatus('Sinal FSK ignorado no modo OFDM estrito','warn');return;}
+    if(strictOfdm && origin==='som' && receivedProfile!=='ofdm-full'){setStatus(t('Sinal FSK ignorado no modo OFDM estrito'),'warn');return;}
     diag('packet',{kind:packetKind(bytes),bytes:bytes.length,origin,codec:receivedProfile});
     const token=generation;
     queue=queue.then(async()=>{
@@ -202,7 +202,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
         suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
         onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
         onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
-        onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();onState?.('signal');setStatus(t('Sinal detectado'),'live');}if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
+        onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();onState?.('signal');setStatus(t('Sinal detectado'),'live');}if(s.state==='data'){setProg(s.progress);setStatus(t('Recebendo · {percent}', { percent: Math.round(s.progress*100) + '%' }),'live');}},
         onError:msg=>{if(token===generation){diag('decoder',{state:'error',reason:errorKind(msg)});setProg(0);setStatus(msg,'warn');}},
         onFatal:msg=>{if(token===generation){mic=null;spectrum?.destroy();spectrum=null;btn.classList.remove('live');btn.title=micLabel;btn.setAttribute('aria-label',micLabel);setStatus(msg,'err');setMicState('error');}},
         onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){measured.profile=p;measured.packets=(measured.packets||0)+1;setProg(1);setStatus(t('Dados recebidos · verificando'),'live');deliver(bytes,'som',p);}},
@@ -270,7 +270,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       let found = 0;
       try {
         const dur=await decodeAudioFile(f,{onPacket:bytes=>{if(!destroyed&&token===generation){found++;deliver(bytes,'arquivo');}}});
-        await queue;if(!destroyed&&token===generation)setStatus(found?found+' quadros lidos · '+dur.toFixed(1)+' s · verifique a validação':t('Nenhum sinal válido encontrado'),found?'ok':'warn');
+        await queue;if(!destroyed&&token===generation)setStatus(found?t('{count} quadros lidos · {seconds} s · verifique a validação', { count: found, seconds: dur.toFixed(1) }):t('Nenhum sinal válido encontrado'),found?'ok':'warn');
       } catch (e) { setStatus(e.message, 'err'); }
     };
     return btn;
@@ -303,7 +303,16 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   ], mode, (v) => { mode = v; render();onMode?.(v); });
   const reading=h('pre',{class:'audio-diagnostic-reading'});
   const snapshot=()=>({sampleRate:measured.sampleRate,samples:measured.samples,levelDbfs:measured.rms>0?Math.round(20*Math.log10(measured.rms)):null,toneFraction:performance.now()-lastTone<2500?Number(measured.toneFraction.toFixed(2)):null,profile:measured.profile||null,packets:measured.packets||0,settings:measured.settings||{},status:measured.status||'',lastError:measured.lastError||''});
-  const refreshDiagnostic=()=>{const d=snapshot();reading.textContent='Amostras: '+d.samples+' · '+d.sampleRate+' Hz\nNível: '+(d.levelDbfs===null?'sem sinal':d.levelDbfs+' dBFS')+'\nPerfil: '+(d.profile||'não detectado')+'\nPacotes válidos: '+d.packets+'\n'+(d.lastError||d.status);};
+  const refreshDiagnostic=()=>{
+    const d=snapshot();
+    reading.textContent=[
+      t('Amostras: {samples} · {rate} Hz', { samples: d.samples, rate: d.sampleRate }),
+      t('Nível: {level}', { level: d.levelDbfs===null ? t('sem sinal') : d.levelDbfs+' dBFS' }),
+      t('Perfil: {profile}', { profile: d.profile || t('não detectado') }),
+      t('Pacotes válidos: {packets}', { packets: d.packets }),
+      d.lastError || d.status,
+    ].join('\n');
+  };
   const diagnostic=h('details',{class:'audio-diagnostic',ontoggle:()=>{if(diagnostic.open)refreshDiagnostic();}},h('summary',{},t('Diagnóstico de áudio')),reading,h('button',{class:'link',onclick:refreshDiagnostic},t('Atualizar leitura')),h('button',{class:'link',onclick:()=>downloadBlob(new Blob([JSON.stringify({reading:snapshot(),journal:diagnosticSnapshot()},null,2)],{type:'application/json'}),'blokun-diagnostico.json')},t('Exportar diagnóstico')));
   const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, hidePicker?diagnostic:guided?h('details',{class:'channel-alternatives'},h('summary',{},t('Outros meios')),picker,diagnostic):picker);
   render();

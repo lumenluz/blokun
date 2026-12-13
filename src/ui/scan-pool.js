@@ -1,8 +1,8 @@
-import { t } from './i18n.js';
+import { language, t } from './i18n.js';
 // Pool Blokun na Transparência: blocos achados, quanto foi aos mineradores e quanto foi à taxa de 2%,
 // tudo lido da própria cadeia; força e participantes da última meia hora vêm do relay da pool.
 import { h } from './dom.js';
-import { fmtLMN } from '../core/params.js';
+import { formatPaymentAmount } from './payment-locale.js';
 import { toHex } from '../core/bytes.js';
 import { compactToTarget } from '../core/block.js';
 import { addressFromText } from '../core/address.js';
@@ -10,8 +10,8 @@ import { TAXA_LISTA } from '../pool/taxa.js';
 import { POOL_RELAYS, KIND_PARTE } from '../pool/transporte.js';
 
 const ZERO = '0'.repeat(64);
-const n = (v) => Number(v).toLocaleString('pt-BR');
-const rate = (v) => v >= 1e6 ? `${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MH/s` : v >= 1e3 ? `${(v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kH/s` : `${Math.round(v)} H/s`;
+const n = (v) => Number(v).toLocaleString(language());
+const rate = (v) => v >= 1e6 ? `${(v / 1e6).toLocaleString(language(), { maximumFractionDigits: 2 })} MH/s` : v >= 1e3 ? `${(v / 1e3).toLocaleString(language(), { maximumFractionDigits: 1 })} kH/s` : `${Math.round(v)} H/s`;
 let taxaSet = null;
 async function enderecosTaxa() {
   if (taxaSet) return taxaSet;
@@ -78,16 +78,17 @@ export function scanPoolPanel(ctx, cleanup) {
     h('div', { class: 'tp-mining-body' },
       h('div', { class: 'tp-mining-figures' }, cForca, cPart, cBlocos),
       h('div', { class: 'tp-mining-figures' }, cMiner, cTaxa, cPags), nota,
-      h('p', { class: 'tp-mining-note' }, 'Lido da própria cadeia: cada bloco da pool mostra quanto foi para cada minerador e quanto foi para a taxa. Força e mineradores ativos vêm do relay da pool.')));
+      h('p', { class: 'tp-mining-note' }, t('Lido da própria cadeia: cada bloco da pool mostra quanto foi para cada minerador e quanto foi para a taxa. Força e mineradores ativos vêm do relay da pool.'))));
   let vivo = 0, timer = null;
   async function pintar() {
     if (!details.isConnected) return;
     const r = resumoCadeia(chain, await enderecosTaxa());
     blocos.textContent = n(r.blocos);
-    miner.textContent = r.blocos ? `${fmtLMN(r.mineradores, 2)} BLUN` : '—';
-    taxa.textContent = r.blocos ? `${fmtLMN(r.taxaPaga, 2)} BLUN` : '—';
+    miner.textContent = r.blocos ? `${formatPaymentAmount(r.mineradores, 2)} BLUN` : '—';
+    taxa.textContent = r.blocos ? `${formatPaymentAmount(r.taxaPaga, 2)} BLUN` : '—';
     pags.textContent = n(r.pagamentos);
-    nota.textContent = r.blocos ? `Último bloco da pool: #${n(r.ultimo)}.${r.semDono ? ` ${fmtLMN(r.semDono, 4)} BLUN sem dono (sobras abaixo do mínimo).` : ''}` : t('A pool ainda não achou bloco.');
+    nota.textContent = r.blocos ? t('Último bloco da pool: #{height}.', { height: n(r.ultimo) }) +
+      (r.semDono ? ' ' + t('{amount} BLUN sem dono (sobras abaixo do mínimo).', { amount: formatPaymentAmount(r.semDono, 4) }) : '') : t('A pool ainda não achou bloco.');
     if (!details.open || document.hidden || Date.now() - vivo < 60_000) return;
     vivo = Date.now();
     const v = await forcaAoVivo(chain.net.id);

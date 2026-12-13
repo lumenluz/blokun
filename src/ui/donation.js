@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // "Apoie o Blokun": endereço de doação do projeto, copiado num clique.
 // Os endereços do Blokun são de uso único (assinatura pós-quântica W-OTS+): depois que um recebe,
 // o site passa a mostrar o próximo da lista, para nenhuma doação ficar presa num endereço já usado.
@@ -120,23 +121,23 @@ export async function proximoLivre(chain) {
 
 export function donationBox(chain, cleanup) {
   const addr = h('code', { class: 'donate-addr' }, '…');
-  const btn = h('button', { type: 'button', class: 'donate-copy', disabled: true }, svgIcon('copy', 16), h('span', {}, 'Copiar endereço'));
+  const btn = h('button', { type: 'button', class: 'donate-copy', disabled: true }, svgIcon('copy', 16), h('span', {}, t('Copiar endereço')));
   let atual = null;
   btn.addEventListener('click', async () => {
     if (!atual) return;
     await copyText(atual);
-    btn.classList.add('ok'); btn.lastChild.textContent = 'Copiado';
-    setTimeout(() => { btn.classList.remove('ok'); btn.lastChild.textContent = 'Copiar endereço'; }, 1800);
+    btn.classList.add('ok'); btn.lastChild.textContent = t('Copiado');
+    setTimeout(() => { btn.classList.remove('ok'); btn.lastChild.textContent = t('Copiar endereço'); }, 1800);
   });
-  const box = h('section', { class: 'donate', 'aria-label': 'Apoie o Blokun' },
+  const box = h('section', { class: 'donate', 'aria-label': t('Apoie o Blokun') },
     h('div', { class: 'donate-text' },
-      h('h2', {}, 'Apoie o Blokun'),
-      h('p', {}, 'Sem pré-mineração e sem reserva do fundador: o Blokun nasceu do zero, aberto para todos. O projeto se mantém com a taxa de 2% da pool e com o apoio de quem acredita nele.')),
+      h('h2', {}, t('Apoie o Blokun')),
+      h('p', {}, t('Sem pré-mineração e sem reserva do fundador: o Blokun nasceu do zero, aberto para todos. O projeto se mantém com a taxa de 2% da pool e com o apoio de quem acredita nele.'))),
     h('div', { class: 'donate-pay' }, addr, btn,
-      h('small', {}, 'Cada endereço vale para uma doação (segurança pós-quântica). Para doar de novo, copie sempre daqui: o endereço muda depois de usado.')));
+      h('small', {}, t('Cada endereço vale para uma doação (segurança pós-quântica). Para doar de novo, copie sempre daqui: o endereço muda depois de usado.'))));
   async function pintar() {
     atual = await proximoLivre(chain);
-    addr.textContent = atual ? `${atual.slice(0, 14)}…${atual.slice(-10)}` : 'Endereço novo em breve';
+    addr.textContent = atual ? `${atual.slice(0, 14)}…${atual.slice(-10)}` : t('Endereço novo em breve');
     addr.title = atual || '';
     btn.disabled = !atual;
   }

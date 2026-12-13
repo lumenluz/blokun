@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { translations } from '../src/ui/language-catalog.js';
+import { guideTranslations } from '../src/ui/guide-catalog.js';
 import { LANGUAGE_KEY, LANGUAGES, language, messageParts, readLanguage, setLanguage, t } from '../src/ui/i18n.js';
 import { formatPaymentAmount, formatPaymentInput, parsePaymentInput } from '../src/ui/payment-locale.js';
 import { addressToText } from '../src/core/address.js';
@@ -11,7 +12,7 @@ import { decodeTx } from '../src/core/tx.js';
 
 const keys = new Set();
 const fields = source => [...source.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/g)].map(match => match[1]).sort();
-for (const [source, ...variants] of translations) {
+for (const [source, ...variants] of [...translations, ...guideTranslations]) {
   assert.ok(!keys.has(source), 'Chave repetida: ' + source);
   keys.add(source);
   assert.equal(variants.length, LANGUAGES.length - 1);

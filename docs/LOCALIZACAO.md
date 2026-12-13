@@ -1,6 +1,6 @@
 # Localização da Blokun
 
-A primeira prévia inclui português, inglês e espanhol. O seletor fica na entrada. A preferência é local e os textos são empacotados com o aplicativo. Textos ainda ausentes de um catálogo aparecem em português.
+A primeira prévia inclui português, inglês e espanhol. O seletor fica na entrada. A preferência é local e os textos são empacotados com o aplicativo. O guia público também tem o seletor. Em português, inglês e espanhol, ele cobre a mineração, a recuperação, as confirmações e os seis cenários ilustrados. Textos ainda ausentes de um catálogo aparecem em português.
 
 ## Prévia e verificação
 
@@ -18,4 +18,4 @@ A primeira prévia inclui português, inglês e espanhol. O seletor fica na entr
 
 ## Próximas entregas
 
-Concluir os textos que ainda aparecem em português na primeira prévia e a revisão humana. Em seguida entram francês, chinês simplificado, hindi, bengali, russo, indonésio e alemão. Árabe e urdu passam pelos mesmos testes e por uma revisão adicional de leitura da direita para a esquerda. Os campos de frase, PIN, endereço e identificadores mantêm leitura da esquerda para a direita.
+Concluir a tradução das mensagens restantes do aplicativo e a revisão humana do primeiro lote. Em seguida entram francês, chinês simplificado, hindi, bengali, russo, indonésio e alemão. Árabe e urdu passam pelos mesmos testes e por uma revisão adicional de leitura da direita para a esquerda. Os campos de frase, PIN, endereço e identificadores mantêm leitura da esquerda para a direita.

@@ -35,7 +35,7 @@ function medidor() {
       estado.textContent = key ? t(f[3]) : t('sem dados');
       estado.style.color = key ? f[2] : '';
       quem.textContent = key ? `${label} · ${key.length > 20 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key}` : t('maior chave');
-      box.setAttribute('aria-label', key ? `${label} com ${pct(v)} do trabalho: ${t(f[3])}` : t('Sem dados de concentração'));
+      box.setAttribute('aria-label', key ? t('{label} com {percent} do trabalho: {level}', { label, percent: pct(v), level: t(f[3]) }) : t('Sem dados de concentração'));
     },
   };
 }
@@ -75,9 +75,11 @@ export function scanMiningPanel(ctx, cleanup) {
     const aged = scanDelayedPayments(chain);
     const minutes = Math.ceil(chain.net.blockTime * 2 / 60);
     reorg.textContent = reorgs
-      ? `${reorgs} ${reorgs === 1 ? 'reorganização' : 'reorganizações'} nesta sessão · ${lastReorg} ${lastReorg === 1 ? 'bloco substituído' : 'blocos substituídos'} na última`
+      ? t(reorgs === 1 ? '{count} reorganização nesta sessão' : '{count} reorganizações nesta sessão', { count: reorgs }) +
+        ' · ' + t(lastReorg === 1 ? '{count} bloco substituído na última' : '{count} blocos substituídos na última', { count: lastReorg })
       : t('0 reorganizações nesta sessão');
-    pending.textContent = `${aged} ${aged === 1 ? 'pagamento' : 'pagamentos'} em espera neste aparelho há ${minutes} min ou mais`;
+    pending.textContent = t(aged === 1 ? '{count} pagamento em espera neste aparelho há {minutes} min ou mais'
+      : '{count} pagamentos em espera neste aparelho há {minutes} min ou mais', { count: aged, minutes });
     const notice = [reorgs ? t('Reorganização observada') : '', aged ? t('Pagamentos em espera') : ''].filter(Boolean).join(' · ');
     if (badge.textContent !== notice) badge.textContent = notice;
     badge.hidden = !notice;
@@ -101,7 +103,8 @@ export function scanMiningPanel(ctx, cleanup) {
     const sigShare = sigTop ? sigTop.share : 0;
     if (sigTop && sigShare > (keyTop?.share || 0)) gauge.set(sigShare, sigTop.key, t('maior assinatura'));
     else gauge.set(keyTop?.share, keyTop?.key || null, t('maior chave'));
-    sigNote.textContent = sigTop ? `Por assinatura: ${sigTop.key} com ${pct(sigShare)} dos blocos do período · por chave: ${keyTop ? pct(keyTop.share) : '—'}. O medidor mostra o maior dos dois.` : '';
+    sigNote.textContent = sigTop ? t('Por assinatura: {label} com {percent} do trabalho do período · por chave: {keyPercent}. O medidor mostra o maior dos dois.',
+      { label: sigTop.key, percent: pct(sigShare), keyPercent: keyTop ? pct(keyTop.share) : '—' }) : '';
     results.replaceChildren(gauge.box, figures);
     if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': t('Chaves com mais trabalho atribuído') }, sources));
     const status = request ? t(' · conferindo anúncios…') : !ctx.net?.connected ? t(' · sem conexão') : '';
