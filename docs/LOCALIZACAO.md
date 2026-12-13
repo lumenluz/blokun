@@ -18,4 +18,8 @@ A primeira prévia inclui português, inglês e espanhol. O seletor fica na entr
 
 ## Próximas entregas
 
-Concluir a tradução das mensagens restantes do aplicativo e a revisão humana do primeiro lote. Em seguida entram francês, chinês simplificado, hindi, bengali, russo, indonésio e alemão. Árabe e urdu passam pelos mesmos testes e por uma revisão adicional de leitura da direita para a esquerda. Os campos de frase, PIN, endereço e identificadores mantêm leitura da esquerda para a direita.
+Completar as mensagens restantes do primeiro lote e registrar a revisão nativa e os testes em aparelhos físicos antes da publicação oficial. Os testes automatizados já cobrem a equivalência dos valores assinados, a recuperação da mesma carteira e o modo offline da PWA após a ativação da versão.
+
+O [rascunho do lote seguinte](localizacao/lote-2-rascunho.json) contém os textos iniciais de entrada, recuperação, PIN e pagamento em francês, chinês simplificado, hindi, bengali, russo, indonésio, alemão, árabe e urdu. Esses catálogos estão fora do aplicativo e aguardam tradução das telas restantes e revisão nativa.
+
+Na revisão, conferir a ordem das palavras e os avisos de exclusão. Nos pagamentos, conferir quem recebe, o valor, a taxa e o total. Manter a distinção entre a entrega do pacote e a confirmação do pagamento em bloco. Para árabe e urdu, conferir a leitura da direita para a esquerda nos textos e manter frase, PIN, endereços e identificadores em sua ordem canônica. O teste automatizado verifica a correspondência dos marcadores com o texto de origem e a separação dos rascunhos do seletor.

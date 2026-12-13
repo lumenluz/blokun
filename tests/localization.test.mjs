@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { translations } from '../src/ui/language-catalog.js';
 import { guideTranslations } from '../src/ui/guide-catalog.js';
 import { LANGUAGE_KEY, LANGUAGES, language, messageParts, readLanguage, setLanguage, t } from '../src/ui/i18n.js';
@@ -19,6 +20,25 @@ for (const [source, ...variants] of [...translations, ...guideTranslations]) {
   for (const variant of variants) {
     assert.ok(variant.trim());
     assert.deepEqual(fields(variant), fields(source), 'Marcadores de ' + source);
+  }
+}
+
+const draft = JSON.parse(readFileSync(new URL('../docs/localizacao/lote-2-rascunho.json', import.meta.url), 'utf8'));
+const draftCodes = draft.languages.map(({ code }) => code);
+assert.equal(new Set(draftCodes).size, draftCodes.length);
+assert.deepEqual(draft.languages.filter(({ dir }) => dir === 'rtl').map(({ code }) => code), ['ar', 'ur']);
+for (const code of draftCodes) assert.equal(setLanguage(code), false, 'Rascunho ainda indisponível no seletor: ' + code);
+const draftKeys = new Set();
+for (const { source, translations: variants } of draft.messages) {
+  assert.ok(keys.has(source), 'O texto em português precisa existir no app: ' + source);
+  assert.ok(!draftKeys.has(source), 'Texto duplicado no rascunho: ' + source);
+  draftKeys.add(source);
+  assert.deepEqual(Object.keys(variants).sort(), [...draftCodes].sort());
+  for (const [code, text] of Object.entries(variants)) {
+    assert.ok(text.trim(), code + ': ' + source);
+    assert.deepEqual(fields(text), fields(source), code + ': ' + source);
+    assert.doesNotMatch(text, /[\u202a-\u202e\u2066-\u2069]/u, 'Controle bidirecional deve ficar na interface: ' + code);
+    for (const token of source.match(/\bBLUN\b|W-OTS\+/g) ?? []) assert.ok(text.includes(token), code + ': ' + token);
   }
 }
 

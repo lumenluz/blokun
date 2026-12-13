@@ -85,11 +85,11 @@ export function describeOfflineBond(record, chain) {
   if (covered > 0n) {
     return {
       level: 'partial',
-      label: t('Caução parcial ({amount} BLUN) · aguarde 1 bloco para garantia total', { amount: formatPaymentAmount(covered, 4) }),
+      label: t('Caução parcial ({amount} BLUN) · confira a inclusão deste pagamento em bloco', { amount: formatPaymentAmount(covered, 4) }),
     };
   }
   return {
     level: 'none',
-    label: t('Recebimento offline sem caução · risco de gasto duplo até sincronizar 1 bloco'),
+    label: t('Recebimento offline sem caução · risco de gasto duplo. Confira a inclusão deste pagamento em bloco.'),
   };
 }
