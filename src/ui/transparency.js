@@ -139,8 +139,7 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
       h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
       h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, 'Todos os blocos'), queue),
         h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'bloco'), h('span', {}, 'conteúdo'), h('span', {}, 'assinatura'), h('span', {}, 'intervalo'), h('span', {}, 'recompensa'), h('span', {}, 'hash'), h('span', {}, 'quando')),
-        list, more),
-      donate);
+        list, more, donate));
   }
 
   const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));

@@ -8,6 +8,7 @@ import { copyText, downloadBlob, h, svgIcon } from './dom.js';
 import { buildAddressCardBlob } from './card.js';
 import { materialIcon } from './material-icon.js';
 import { confirmationLabel } from './payment-record.js';
+import { proximoLivre } from './donation.js';
 
 function internetReady(ctx) {
   return navigator.onLine && ctx.net.running && ctx.net.connected > 0;
@@ -260,5 +261,17 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     } catch (e) { error.textContent = e.message; }
     finally { busy = false; }
   };
-  return h('section', { class: 'online-payment', 'aria-label': 'Enviar pela internet' }, internetControl(ctx, cleanup), form, details);
+  // Doar ao projeto: preenche o destinatário com o próximo endereço de doação ainda não usado.
+  const donateBtn = h('button', { type: 'button', class: 'donate-copy', onclick: async () => {
+    const next = await proximoLivre(chain);
+    if (!alive) return;
+    if (!next) { error.textContent = 'Endereço de doação novo em breve.'; return; }
+    address.value = next; error.textContent = '';
+    amount.focus();
+  } }, materialIcon('send', 18), h('span', {}, 'Doar'));
+  const donate = h('div', { class: 'donate-mini' },
+    h('div', {}, h('b', {}, 'Apoie o Blokun'),
+      h('p', {}, 'Sem pré-mineração e sem reserva do fundador. O projeto se mantém com a taxa de 2% da pool e com o apoio de quem acredita nele.')),
+    donateBtn);
+  return h('section', { class: 'online-payment', 'aria-label': 'Enviar pela internet' }, internetControl(ctx, cleanup), form, details, donate);
 }

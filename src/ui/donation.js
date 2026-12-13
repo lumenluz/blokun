@@ -9,7 +9,7 @@ export const DOACAO_LISTA = [
   'blk1ae3swd3lb6g3fobxuq64gxi7jk5qk2rq5z5zu5v6pxexfkhfvumvp6zpyn2q',
 ];
 
-async function proximoLivre(chain) {
+export async function proximoLivre(chain) {
   const usados = new Set();
   for (const outs of chain.allOutputs.values()) for (const o of outs) usados.add(toHex(o.addr));
   for (const texto of DOACAO_LISTA) {
