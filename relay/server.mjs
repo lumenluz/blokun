@@ -13,7 +13,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 const PORT = Number(process.env.PORT || 7777);
 const DB = process.env.DB || '/var/lib/blokun-relay/relay.db';
 const NET_TAG = process.env.NET_TAG || 'blokun-1';
-const UPSTREAM = (process.env.UPSTREAM || 'wss://relay.blokun.org,wss://relay.primal.net,wss://nos.lol').split(',').filter(Boolean);
+const UPSTREAM = (process.env.UPSTREAM ?? 'wss://relay.blokun.org,wss://relay.primal.net,wss://nos.lol').split(',').filter(Boolean);
 const PUBLIC_URL = process.env.PUBLIC_URL || 'wss://relay2.blokun.org';
 
 // biblioteca Schnorr (a mesma que o app usa) como global, como no Worker
