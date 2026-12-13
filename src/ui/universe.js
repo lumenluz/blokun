@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob } from './dom.js';
 import { addressToText } from '../core/address.js';
@@ -30,14 +31,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const {chain,wallet}=ctx;
   // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
   miner.h={};
-  const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia Blokun'});
-  const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.'});
+  const root=h('section',{class:'universe-live','aria-label':t('Universo da cadeia Blokun')});
+  const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':t('Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.')});
   const g=canvas.getContext('2d');
-  const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
+  const back=h('button',{class:'universe-back material-command','aria-label':t('Carteira'),'aria-expanded':'false',title:t('Carteira'),onclick:()=>toggleWallet()},materialIcon('wallet',30));
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML=logoSVG(64,{id:'uvl'}).replace(/^<svg[^>]*>|<\/svg>$/g,'');
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
   const network=h('div',{class:'universe-network',hidden:true});
-  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
+  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': t('Internet do Blokun'),
     onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
   const verification = h('span', { class: 'universe-verification', role: 'status' });
   const balance=h('strong',{class:'universe-balance-value'},'—');
@@ -45,27 +46,27 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const list=h('div',{class:'universe-list'});
   const localBlocks=h('details',{class:'universe-local-blocks'},
-    h('summary',{class:'product-command'},svgIcon('chain',22),h('span',{},'Blocos locais')),list);
+    h('summary',{class:'product-command'},svgIcon('chain',22),h('span',{},t('Blocos locais'))),list);
   const commands=productCommands(true,localBlocks);
   let disposed=false,raf=0,dirty=true,last=0,w=1,hh=1,dpr=1,quality=1,slow=0,fast=0,zoom=0,target=0,px=0,py=0,gx=0,gy=0;
   let blocks=[],signature='',positions=[],selected=null,cubeBoundary=0;
   const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
-  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void minerar()},materialIcon('pickaxe',29));
+  const mine=h('button',{class:'material-command main-mine','aria-label':t('Mineração'),'aria-pressed':'false',title:t('Iniciar mineração'),onclick:()=>void minerar()},materialIcon('pickaxe',29));
   // ---------- Pool (beta) ----------
-  const poolBtn=h('button',{class:'material-command main-pool','aria-label':'Pool de mineração','aria-expanded':'false',title:'Pool de mineração',onclick:()=>togglePool()},materialIcon('pool',27));
+  const poolBtn=h('button',{class:'material-command main-pool','aria-label':t('Pool de mineração'),'aria-expanded':'false',title:t('Pool de mineração'),onclick:()=>togglePool()},materialIcon('pool',27));
   const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},''),barra:h('i',{}),meta:h('small',{},'')};
-  const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},'Minerar na pool');
-  const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':'Pool de mineração'},
-    h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':'Fechar pool',onclick:()=>togglePool(false)},'×')),
+  const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},t('Minerar na pool'));
+  const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':t('Pool de mineração')},
+    h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':t('Fechar pool'),onclick:()=>togglePool(false)},'×')),
     h('div',{class:'pool-estimate'},h('small',{},'se a pool achar o próximo bloco, você recebe ≈'),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
     h('div',{class:'pool-grid'},
-      h('div',{},h('small',{},'sua força'),poolEl.eu),h('div',{},h('small',{},'força da pool'),poolEl.pool),
-      h('div',{},h('small',{},'suas partes (6 h)'),poolEl.partes),h('div',{},h('small',{},'sua fatia agora'),poolEl.fatia)),
+      h('div',{},h('small',{},t('sua força')),poolEl.eu),h('div',{},h('small',{},t('força da pool')),poolEl.pool),
+      h('div',{},h('small',{},t('suas partes (6 h)')),poolEl.partes),h('div',{},h('small',{},t('sua fatia agora')),poolEl.fatia)),
     h('div',{class:'pool-janela'},h('div',{class:'pool-barra'},poolEl.barra),poolEl.meta),
     poolGo,poolEl.status,
-    h('p',{class:'pool-note'},'Pagamento direto na carteira · taxa 2%'));
+    h('p',{class:'pool-note'},t('Pagamento direto na carteira · taxa 2%')));
   let poolOpen=false,poolBusy=false,poolTimer=0;
   function togglePool(open=!poolOpen){
     poolOpen=open;poolCard.hidden=!open;poolBtn.setAttribute('aria-expanded',String(open));
@@ -85,13 +86,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   async function togglePoolMining(silencioso=false){
     if(poolBusy)return false;
     if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return false;}
-    if(wallet.locked){toast('Destrave a carteira primeiro','err');return false;}
+    if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return false;}
     if(!POOL_LIGADA()){if(!silencioso)toast('A pool abre em instantes · atualize a página daqui a pouco','err');return false;}
-    poolBusy=true;miningError='Conectando à pool…';refresh();refreshPool();
+    poolBusy=true;miningError=t('Conectando à pool…');refresh();refreshPool();
     try{
       const s=await abrirSessao();
       for(let i=0;i<45&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
-      if(!s.pronta)throw Error('A pool não respondeu a tempo');
+      if(!s.pronta)throw Error(t('A pool não respondeu a tempo'));
       if(miner.running)miner.stop();
       miner.usarPool(s);
       miningError='';
@@ -108,13 +109,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(wallet.locked||document.hidden)return toggleMining();
     if(await togglePoolMining(true))return;
     if(disposed||miner.running||miningBusy)return;
-    if(POOL_LIGADA())toast('Pool indisponível agora · minerando sozinho');
+    if(POOL_LIGADA())toast(t('Pool indisponível agora · minerando sozinho'));
     return toggleMining();
   }
   function refreshPool(){
     if(!poolOpen)return;
     const s=ctx.pool,ativo=!!(miner.pool&&miner.running);
-    poolGo.textContent=poolBusy?'Conectando…':ativo?'Parar':'Minerar na pool';poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
+    poolGo.textContent=poolBusy?'Conectando…':ativo?t('Parar'):t('Minerar na pool');poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
     poolBtn.dataset.active=String(ativo);
     if(!s){poolEl.status.textContent=POOL_LIGADA()?'Mineração em grupo, à prova de quem pula de pool (janela de 6 h).':'Abrindo em instantes.';return;}
     const r=s.resumo();
@@ -131,13 +132,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
     poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
-  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,commands,mine,poolBtn);
+  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
-  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do Blokun'},h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
+  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':t('Comandos do Blokun')},h('div',{class:'analog-pair'},primary('enviar',t('Transferir'),'send'),primary('receber',t('Receber'),'receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
-  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
+  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent);
   const walletCleanup=new Set();
   function closeWallet(){
     for(const fn of walletCleanup){try{fn();}catch{}}walletCleanup.clear();
@@ -150,8 +151,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
     const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
     let historyTab='transferencias', historyPage=25, previous='';
-    const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},'Transferências');
-    const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},'Mineração');
+    const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},t('Transferências'));
+    const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},t('Mineração'));
     const historyTabs=h('div',{class:'wallet-history-tabs',role:'tablist'},tabTransfers,tabMining);
     function paintWallet(){
       const b=wallet.balance(chain),allRows=wallet.history(chain,Infinity,{includeUnverified:true});
@@ -171,10 +172,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(filtered.length>visible.length){
         nodes.push(h('button',{type:'button',class:'wallet-load-more',onclick:()=>{historyPage+=40;previous='';paintWallet();}},`Mostrar mais (${number(filtered.length-visible.length)} restantes)`));
       }
-      if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?'Nenhuma transferência ainda':'Nenhum bloco minerado ainda'));
+      if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity),pcMinerOn()?pcMinerPanel():'');paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerOn()?pcMinerPanel():'');paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   // Minerador nativo do computador: a carteira gera endereços novos (um por bloco) e o programa só recebe a lista.
   // As palavras nunca saem do app; os endereços ficam registrados aqui, então o saldo minerado aparece nesta carteira.
@@ -182,17 +183,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function pcMinerOn(){try{if(/[?&]minerador\b/.test(location.search))localStorage.setItem('blokun.pcMiner','1');return localStorage.getItem('blokun.pcMiner')==='1';}catch{return false;}}
   function pcMinerPanel(){
     const btn=h('button',{type:'button',class:'wallet-miner-btn',onclick:async()=>{
-      if(wallet.locked){toast('Destrave a carteira primeiro','err');return;}
-      btn.disabled=true;btn.textContent='Gerando endereços…';
+      if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return;}
+      btn.disabled=true;btn.textContent=t('Gerando endereços…');
       try{
         const lines=['# Blokun · endereços de mineração para o minerador do computador','# Gerados em '+new Date().toLocaleString('pt-BR')+' · um endereço por bloco achado','# Não contém as palavras da carteira. Salve como enderecos.txt na pasta do minerador.'];
         for(let i=0;i<100;i++)lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
         downloadBlob(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/plain'}),'enderecos.txt');
-        toast('100 endereços prontos · salve na pasta do minerador','ok');
+        toast(t('100 endereços prontos · salve na pasta do minerador'),'ok');
       }catch(e){toast(e.message,'err');}
-      finally{btn.disabled=false;btn.textContent='Baixar endereços (enderecos.txt)';}
-    }},'Baixar endereços (enderecos.txt)');
-    return h('details',{class:'wallet-history wallet-miner'},h('summary',{},'Minerador do computador'),
+      finally{btn.disabled=false;btn.textContent=t('Baixar endereços (enderecos.txt)');}
+    }},t('Baixar endereços (enderecos.txt)'));
+    return h('details',{class:'wallet-history wallet-miner'},h('summary',{},t('Minerador do computador')),
       h('p',{class:'wallet-miner-note'},'Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.'),btn);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
@@ -206,7 +207,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     try{
       if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
         for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
-        if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
+        if(!ctx.net.synced)throw Error(t('Sincronize a cadeia antes de minerar'));
       }
       // Cadeia incompleta (ponta local com mais de 1 h e relays anunciando altura maior): minerar
       // agora seria trabalhar em cima de um bloco velho. Espera chegar.
@@ -222,7 +223,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
-  const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},'protocolo monetário pós-quântico'));
+  const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},t('protocolo monetário pós-quântico')));
   // O bloco zero da rede oficial é fechado minutos antes da abertura (com o último bloco do Bitcoin,
   // que ninguém sabe antes): quem abriu o app mais cedo recarrega sozinho para pegar essa versão.
   async function reloadIfNewBuild(){
@@ -250,29 +251,29 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
-    const message = overInternet ? 'Verificado via internet' : 'Sincronização pendente';
+    const message = overInternet ? t('Verificado via internet') : t('Sincronização pendente');
     if (verification.textContent !== message) verification.textContent = message;
     verification.dataset.verified = String(overInternet);
     internet.dataset.verified = verification.dataset.verified;
     const enabled = ctx.net.running;
     internet.setAttribute('aria-checked', String(enabled));
-    internet.title = enabled ? 'Desligar a internet do Blokun' : 'Ligar a internet do Blokun';
+    internet.title = enabled ? t('Desligar a internet do Blokun') : t('Ligar a internet do Blokun');
   }
   refreshConnection();
   for (const event of ['online', 'offline', 'blokun:net']) {
     addEventListener(event, refreshConnection);
     cleanup.add(() => removeEventListener(event, refreshConnection));
   }
-  if(!g){root.classList.add('no-canvas');details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
+  if(!g){root.classList.add('no-canvas');details.textContent=t('Visualização indisponível. Use Carteira ou Operações.');return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
-  tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Fundo de blocos indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
+  tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent=t('Fundo de blocos indisponível. A carteira e os blocos continuam acessíveis.');invalidate();};
   const blockNet=new BlockNetwork(innerWidth<768?28:46);
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
   const show=b=>{
     selected=b.id;
     const material=surface(192,192);material.className='universe-material';material.setAttribute('aria-hidden','true');
     material.getContext('2d').drawImage(cached(tiles,b.id,k=>texture(k,b.candidate),24),0,0);
-    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>{ctx.scanBlock=b.hash;onNavigate('cadeia');}},'Abrir no Scan ›'):null),h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
+    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?t('Candidato local · ainda não minerado'):t('Validado na cadeia local')),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>{ctx.scanBlock=b.hash;onNavigate('cadeia');}},t('Abrir no Scan ›')):null),h('button',{class:'universe-detail-close','aria-label':t('Fechar detalhes'),onclick:()=>{selected=null;details.replaceChildren();}},'×'));
   };
   function refresh(){
     if(disposed||document.hidden)return;
@@ -282,12 +283,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' BLUN pendentes':'',bal.immature?number(bal.immature/100000000)+' BLUN em maturação':''].filter(Boolean).join(' · ');
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
-      list.replaceChildren(...blocks.filter(b=>!b.candidate).map(b=>h('button',{onclick:()=>{commands.open=false;show(b);}},'#'+number(b.height),h('span',{},b.height===0?'Gênese':'Validado'))));
+      list.replaceChildren(...blocks.filter(b=>!b.candidate).map(b=>h('button',{onclick:()=>{commands.open=false;show(b);}},'#'+number(b.height),h('span',{},b.height===0?t('Gênese'):t('Validado')))));
       invalidate();
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
-    const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?(miner.pool?'Minerando na pool · ':'Minerando sozinho · ')+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?t('Pausar mineração'):t('Iniciar mineração');root.classList.toggle('mining-active',active);
+    const indication=miningError||(active?(miner.pool?'Minerando na pool · ':'Minerando sozinho · ')+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?t('Preparando bloco…'):'');if(mineState.textContent!==indication)mineState.textContent=indication;
   }
   function resize(){
     if(disposed)return;
@@ -470,7 +471,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
   miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();refreshPool();},
-    onShare:(res)=>{if(res.bloco){foundAt=performance.now();rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'A pool achou um bloco!'));toast('Bloco da pool! Seu pagamento entra em maturação','ok');}
+    onShare:(res)=>{if(res.bloco){foundAt=performance.now();rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},t('A pool achou um bloco!')));toast(t('Bloco da pool! Seu pagamento entra em maturação'),'ok');}
       else if(!res.parte&&res.motivo)console.warn('[Blokun/pool] parte recusada:',res.motivo);refreshPool();refresh();},
     onError:(e)=>{toast(e.message,'err');refreshPool();}};
   cleanup.add(()=>{miner.h={};});

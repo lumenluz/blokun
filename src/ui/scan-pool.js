@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // Pool Blokun na Transparência: blocos achados, quanto foi aos mineradores e quanto foi à taxa de 2%,
 // tudo lido da própria cadeia; força e participantes da última meia hora vêm do relay da pool.
 import { h } from './dom.js';
@@ -68,9 +69,9 @@ function forcaAoVivo(tag) {
 export function scanPoolPanel(ctx, cleanup) {
   const { chain } = ctx;
   const cel = (label) => { const b = h('b', {}, '—'); return [b, h('div', {}, b, h('span', {}, label))]; };
-  const [forca, cForca] = cel('força agora (30 min)'), [part, cPart] = cel('mineradores ativos');
-  const [blocos, cBlocos] = cel('blocos achados'), [miner, cMiner] = cel('pago aos mineradores');
-  const [taxa, cTaxa] = cel('taxa de 2% (fundador)'), [pags, cPags] = cel('pagamentos feitos');
+  const [forca, cForca] = cel(t('força agora (30 min)')), [part, cPart] = cel(t('mineradores ativos'));
+  const [blocos, cBlocos] = cel(t('blocos achados')), [miner, cMiner] = cel(t('pago aos mineradores'));
+  const [taxa, cTaxa] = cel(t('taxa de 2% (fundador)')), [pags, cPags] = cel(t('pagamentos feitos'));
   const nota = h('p', { class: 'tp-mining-note' });
   const details = h('details', { class: 'tp-mining tp-pool', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1280px)').matches ? '' : null },
     h('summary', {}, h('span', {}, 'Pool Blokun')),
@@ -86,11 +87,11 @@ export function scanPoolPanel(ctx, cleanup) {
     miner.textContent = r.blocos ? `${fmtLMN(r.mineradores, 2)} BLUN` : '—';
     taxa.textContent = r.blocos ? `${fmtLMN(r.taxaPaga, 2)} BLUN` : '—';
     pags.textContent = n(r.pagamentos);
-    nota.textContent = r.blocos ? `Último bloco da pool: #${n(r.ultimo)}.${r.semDono ? ` ${fmtLMN(r.semDono, 4)} BLUN sem dono (sobras abaixo do mínimo).` : ''}` : 'A pool ainda não achou bloco.';
+    nota.textContent = r.blocos ? `Último bloco da pool: #${n(r.ultimo)}.${r.semDono ? ` ${fmtLMN(r.semDono, 4)} BLUN sem dono (sobras abaixo do mínimo).` : ''}` : t('A pool ainda não achou bloco.');
     if (!details.open || document.hidden || Date.now() - vivo < 60_000) return;
     vivo = Date.now();
     const v = await forcaAoVivo(chain.net.id);
-    forca.textContent = v ? rate(v.forca) : 'sem conexão';
+    forca.textContent = v ? rate(v.forca) : t('sem conexão');
     part.textContent = v ? n(v.participantes) : '—';
   }
   details.addEventListener('toggle', () => void pintar());

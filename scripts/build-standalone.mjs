@@ -3,6 +3,7 @@
 // Sem bundler externo, sem dependências: um mini-empacotador de módulos ES (~80 linhas).
 //
 //   node scripts/build-standalone.mjs
+//   node scripts/build-standalone.mjs --testnet  (prévia separada em sim/www/localization)
 //
 // Como funciona: cada módulo vira uma função registrada num mapa; `import { a } from './x.js'`
 // vira `const { a } = __require('src/x.js')`; `export function a` vira `function a` + retorno.
@@ -15,7 +16,9 @@ import { createHash } from 'node:crypto';
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const ENTRY = 'src/main.js';
-const OUT = join(ROOT, 'dist', 'blokun.html');
+const testnet = process.argv.includes('--testnet');
+const DIST = join(ROOT, testnet ? 'sim/www/localization' : 'dist');
+const OUT = join(DIST, 'blokun.html');
 
 const modules = new Map(); // caminho → código transformado
 const { logoSVG } = await import('../src/ui/brand.js');
@@ -58,6 +61,7 @@ function __require(p) {
   return __cache.get(p);
 }
 ${[...modules.values()].join('\n\n')}
+${testnet ? "globalThis.BLOKUN_TEST_NET = 'teste';" : ''}
 __require(${JSON.stringify(ENTRY)});
 })();`;
 
@@ -81,8 +85,8 @@ writeFileSync(OUT, html);
 const sha = createHash('sha256').update(html).digest('hex');
 writeFileSync(OUT + '.sha256', `${sha}  blokun.html\n`);
 // Versão PWA para hospedar (GitHub Pages): index.html + service worker + manifest.
-writeFileSync(join(ROOT, 'dist', 'index.html'), html);
-writeFileSync(join(ROOT, 'dist', 'sw.js'), `// Blokun service worker — guarda o app para abrir rápido e consultar sem internet.
+writeFileSync(join(DIST, 'index.html'), html);
+writeFileSync(join(DIST, 'sw.js'), `// Blokun service worker — guarda o app para abrir rápido e consultar sem internet.
 const CACHE = 'blokun-${sha.slice(0, 12)}';
 const BUILD = '${buildId}';
 const SCOPE = self.registration.scope;
@@ -138,14 +142,14 @@ self.addEventListener('fetch', (e) => {
   else if (url.href === INDEX || ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
 });
 `);
-writeFileSync(join(ROOT, 'dist', 'icon.svg'), ICON);
-writeFileSync(join(ROOT, 'dist', 'CNAME'), 'blokun.org\n');
-writeFileSync(join(ROOT, 'dist', 'manifest.webmanifest'), JSON.stringify({
-  name: 'Blokun', short_name: 'Blokun', description: 'Dinheiro pós-quântico, bloco a bloco',
+writeFileSync(join(DIST, 'icon.svg'), ICON);
+if (!testnet) writeFileSync(join(DIST, 'CNAME'), 'blokun.org\n');
+writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify({
+  name: testnet ? 'Blokun · Testnet' : 'Blokun', short_name: testnet ? 'Blokun Testnet' : 'Blokun', description: 'Dinheiro pós-quântico, bloco a bloco',
   start_url: './', display: 'standalone', background_color: '#07080b', theme_color: '#07080b',
   icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
 }, null, 2));
 
 console.log(`✓ ${relative(ROOT, OUT)} — ${(statSync(OUT).size / 1024).toFixed(0)} KB, ${modules.size} módulos`);
 console.log(`  SHA-256: ${sha}`);
-console.log('✓ dist/index.html + sw.js + manifest + CNAME blokun.org');
+console.log('✓ ' + relative(ROOT, DIST) + '/index.html + sw.js + manifest' + (testnet ? ' · testnet' : ' + CNAME blokun.org'));

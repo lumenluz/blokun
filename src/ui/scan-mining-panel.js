@@ -1,3 +1,4 @@
+import { language, t } from './i18n.js';
 import { h } from './dom.js';
 import { scanMiningWindow, scanPublicationKeys, scanMiningDistribution, scanReplacedBlocks, scanDelayedPayments, scanBlockSignature, SHARED_SIGNATURES } from './scan-mining.js';
 
@@ -5,7 +6,7 @@ const WINDOWS = [[30, '30 blocos'], [100, '100 blocos'], ['day', '24 h']];
 const QUERY_BATCH = 24;
 const MAX_QUERIED = 288;
 const REFRESH_MS = 15_000;
-const pct = value => `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
+const pct = value => `${value.toLocaleString(language(), { maximumFractionDigits: 1 })}%`;
 
 // Medidor da concentração: o ponteiro marca a fatia da maior chave (risco de 51%).
 const FAIXAS = [[0, 25, '#3fcf8e', 'Saudável'], [25, 40, '#e8c547', 'Atenção'], [40, 50, '#f0883e', 'Alerta'], [50, 60, '#e5484d', 'Risco de 51%']];
@@ -22,19 +23,19 @@ function medidor() {
   const ponteiro = el('g', { class: 'tp-gauge-needle' });
   ponteiro.append(el('path', { d: 'M100 31 L103.2 100 L96.8 100 Z', fill: '#ece9e2' }));
   svg.append(ponteiro, el('circle', { cx: 100, cy: 100, r: 7, fill: '#14171b', stroke: '#ece9e2', 'stroke-width': 2 }));
-  const valor = h('b', {}, '—'), estado = h('span', { class: 'tp-gauge-state' }, ''), quem = h('small', {}, 'maior chave');
+  const valor = h('b', {}, '—'), estado = h('span', { class: 'tp-gauge-state' }, ''), quem = h('small', {}, t('maior chave'));
   const box = h('div', { class: 'tp-gauge', role: 'img' }, svg, h('div', { class: 'tp-gauge-read' }, valor, estado, quem));
   return {
     box,
-    set(share, key, label = 'maior chave') {
+    set(share, key, label = t('maior chave')) {
       const v = Math.max(0, Math.min(100, share || 0));
       ponteiro.style.transform = `rotate(${(-90 + Math.min(v, ESCALA) * 180 / ESCALA).toFixed(1)}deg)`;
       const f = (v >= 50 ? FAIXAS[3] : FAIXAS.find(([de, ate]) => v >= de && v < ate));
       valor.textContent = key ? pct(v) : '—';
-      estado.textContent = key ? f[3] : 'sem dados';
+      estado.textContent = key ? t(f[3]) : t('sem dados');
       estado.style.color = key ? f[2] : '';
-      quem.textContent = key ? `${label} · ${key.length > 20 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key}` : 'maior chave';
-      box.setAttribute('aria-label', key ? `${label} com ${pct(v)} do trabalho: ${f[3]}` : 'Sem dados de concentração');
+      quem.textContent = key ? `${label} · ${key.length > 20 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key}` : t('maior chave');
+      box.setAttribute('aria-label', key ? `${label} com ${pct(v)} do trabalho: ${t(f[3])}` : t('Sem dados de concentração'));
     },
   };
 }
@@ -47,7 +48,7 @@ export function scanMiningPanel(ctx, cleanup) {
   let tip = chain.tip, lastReorg = 0, reorgs = 0;
 
   const badge = h('span', { class: 'tp-mining-alert', role: 'status', hidden: true });
-  const summary = h('summary', {}, h('span', {}, 'Distribuição da mineração'), badge);
+  const summary = h('summary', {}, h('span', {}, t('Distribuição da mineração')), badge);
   const results = h('div', { class: 'tp-mining-results' });
   const coverage = h('p', { class: 'tp-mining-note', role: 'status' });
   const sigNote = h('p', { class: 'tp-mining-note' });
@@ -63,21 +64,21 @@ export function scanMiningPanel(ctx, cleanup) {
       cancel();
       update();
     },
-  }, label));
+  }, t(label)));
   const details = h('details', { class: 'tp-mining', open: typeof matchMedia === 'function' && matchMedia('(min-width: 1280px)').matches ? '' : null }, summary,
     h('div', { class: 'tp-mining-body' },
-      h('div', { class: 'tp-mining-controls', role: 'group', 'aria-label': 'Período da mineração' }, controls),
+      h('div', { class: 'tp-mining-controls', role: 'group', 'aria-label': t('Período da mineração') }, controls),
       results, sigNote, coverage, alerts,
-      h('p', { class: 'tp-mining-note' }, 'Origem estimada por chaves de anúncios Nostr assinados e pela assinatura escrita em cada bloco. As assinaturas comuns (Blokun, Pool Blokun) são de muitos mineradores e não entram na conta.')));
+      h('p', { class: 'tp-mining-note' }, t('Origem estimada por chaves de anúncios Nostr assinados e pela assinatura escrita em cada bloco. As assinaturas comuns (Blokun, Pool Blokun) são de muitos mineradores e não entram na conta.'))));
 
   function paintAlerts() {
     const aged = scanDelayedPayments(chain);
     const minutes = Math.ceil(chain.net.blockTime * 2 / 60);
     reorg.textContent = reorgs
       ? `${reorgs} ${reorgs === 1 ? 'reorganização' : 'reorganizações'} nesta sessão · ${lastReorg} ${lastReorg === 1 ? 'bloco substituído' : 'blocos substituídos'} na última`
-      : '0 reorganizações nesta sessão';
+      : t('0 reorganizações nesta sessão');
     pending.textContent = `${aged} ${aged === 1 ? 'pagamento' : 'pagamentos'} em espera neste aparelho há ${minutes} min ou mais`;
-    const notice = [reorgs ? 'Reorganização observada' : '', aged ? 'Pagamentos em espera' : ''].filter(Boolean).join(' · ');
+    const notice = [reorgs ? t('Reorganização observada') : '', aged ? t('Pagamentos em espera') : ''].filter(Boolean).join(' · ');
     if (badge.textContent !== notice) badge.textContent = notice;
     badge.hidden = !notice;
   }
@@ -85,9 +86,9 @@ export function scanMiningPanel(ctx, cleanup) {
   function paint(blocks) {
     const keys = new Map(blocks.map(block => [block.hex, cache.get(block.hex)?.key]));
     const data = scanMiningDistribution(blocks, keys);
-    const metric = (label, value) => h('div', {}, h('b', {}, data.attributed ? pct(value) : '—'), h('span', {}, label));
+    const metric = (label, value) => h('div', {}, h('b', {}, data.attributed ? pct(value) : '—'), h('span', {}, t(label)));
     const figures = h('div', { class: 'tp-mining-figures' },
-      metric('2 maiores', data.top2), metric('3 maiores', data.top3), metric('atribuído', data.attributedShare));
+      metric(t('2 maiores'), data.top2), metric(t('3 maiores'), data.top3), metric(t('atribuído'), data.attributedShare));
     const sources = data.sources.slice(0, 3).map(({ key, share }) => h('li', {},
       h('code', { title: key }, `${key.slice(0, 8)}…${key.slice(-6)}`),
       h('span', { class: 'tp-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${share}%` } })),
@@ -98,15 +99,15 @@ export function scanMiningPanel(ctx, cleanup) {
     const bySig = scanMiningDistribution(blocks, sigs);
     const sigTop = bySig.sources[0], keyTop = data.attributed ? data.sources[0] : null;
     const sigShare = sigTop ? sigTop.share : 0;
-    if (sigTop && sigShare > (keyTop?.share || 0)) gauge.set(sigShare, sigTop.key, 'maior assinatura');
-    else gauge.set(keyTop?.share, keyTop?.key || null, 'maior chave');
+    if (sigTop && sigShare > (keyTop?.share || 0)) gauge.set(sigShare, sigTop.key, t('maior assinatura'));
+    else gauge.set(keyTop?.share, keyTop?.key || null, t('maior chave'));
     sigNote.textContent = sigTop ? `Por assinatura: ${sigTop.key} com ${pct(sigShare)} dos blocos do período · por chave: ${keyTop ? pct(keyTop.share) : '—'}. O medidor mostra o maior dos dois.` : '';
     results.replaceChildren(gauge.box, figures);
-    if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': 'Chaves com mais trabalho atribuído' }, sources));
-    const status = request ? ' · conferindo anúncios…' : !ctx.net?.connected ? ' · sem conexão' : '';
+    if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': t('Chaves com mais trabalho atribuído') }, sources));
+    const status = request ? t(' · conferindo anúncios…') : !ctx.net?.connected ? t(' · sem conexão') : '';
     const message = blocks.length
-      ? `${data.attributed} de ${blocks.length} blocos atribuídos${status}`
-      : 'Sem blocos no período';
+      ? t('{attributed} de {total} blocos atribuídos', { attributed: data.attributed, total: blocks.length }) + status
+      : t('Sem blocos no período');
     if (coverage.textContent !== message) coverage.textContent = message;
   }
 

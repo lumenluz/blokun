@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import {h,svgIcon} from './dom.js';
 import {materialIcon} from './material-icon.js';
 import {chime} from './visual.js';
@@ -14,12 +15,12 @@ const go=id=>dispatchEvent(new CustomEvent('blokun:go',{detail:id}));
 export function productNav(active){
   const route=(id,label,icon)=>h('button',{class:'dock-btn material-command'+(active===id?' on':''),'aria-label':label,title:label,'aria-current':active===id?'page':null,onclick:()=>go(id)},materialIcon(icon,27));
   const details=productCommands();
-  const nav=h('nav',{class:'dock product-dock','aria-label':'Navegação principal'},route('luz','Carteira','wallet'),route('universo','Universo','universe'),details);
+  const nav=h('nav',{class:'dock product-dock','aria-label':t('Navegação principal')},route('luz',t('Carteira'),'wallet'),route('universo',t('Universo'),'universe'),details);
   return nav;
 }
 export function productCommands(compact=false, extra){
-  const commands=[['cadeia','Transparência · blocos públicos','audit'],['guia','Como funciona · Mapa visual','star'],['trancar','Trancar','shield']];
-  const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':'Operações',title:'Operações'},materialIcon('menu',compact?24:27));
+  const commands=[['cadeia',t('Transparência · blocos públicos'),'audit'],['guia',t('Como funciona · Mapa visual'),'star'],['trancar',t('Trancar'),'shield']];
+  const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':t('Operações'),title:t('Operações')},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   if(extra)panel.children[0].after(extra);
   // Diagnóstico do antigo modo offline (som/rádio) saiu do menu: na rede pela internet ele não registra nada útil.
@@ -27,16 +28,16 @@ export function productCommands(compact=false, extra){
   return details;
 }
 export function productActions(){
-  return h('section',{class:'product-actions','aria-label':'Operações da carteira'},...[
-    ['enviar','Transferir','send'],['receber','Receber','receive']
+  return h('section',{class:'product-actions','aria-label':t('Operações da carteira')},...[
+    ['enviar',t('Transferir'),'send'],['receber',t('Receber'),'receive']
   ].map(([id,label,icon])=>h('button',{class:'product-tile material-command','aria-label':label,title:label,onclick:()=>go(id)},materialIcon(icon,38))));
 }
 export function connectTab(){
   // Illustration only. Neither animation nor a symbol implies a successful handshake.
   const action=(id,label,glyph)=>h('button',{class:'material-command connection-action','aria-label':label,title:label,onclick:()=>go(id)},materialIcon(glyph,48));
-  return h('section',{class:'screen product-connect'},h('h2',{class:'product-heading'},'Conectar'),
+  return h('section',{class:'screen product-connect'},h('h2',{class:'product-heading'},t('Conectar')),
     h('div',{class:'product-sonic-art','aria-hidden':'true'},materialIcon('wallet',64),materialIcon('sound',36),materialIcon('wallet',64)),
-    h('div',{class:'connection-actions'},action('enviar','Quero enviar','send'),action('receber','Quero receber','receive')));
+    h('div',{class:'connection-actions'},action('enviar',t('Quero enviar'),'send'),action('receber',t('Quero receber'),'receive')));
 }
 export function confirmationsTab(ctx,refresh,cleanup){
   const list=h('div',{class:'product-history'});
@@ -46,13 +47,13 @@ export function confirmationsTab(ctx,refresh,cleanup){
     const next=JSON.stringify(rows.map(x=>[x.txid,x.height,x.value,x.kind,x.validation,x.confirmations]));if(sig===next)return;sig=next;
     list.replaceChildren(...(rows.length?rows.map(it=>{
       const included=it.height!=null;
-      const status=it.validation==='waiting'?'Aguardando validação':it.validation==='rejected'?'Fora da cadeia atual':confirmationLabel(ctx.chain,it.txid);
-      const title=it.kind==='enviado'?'Pagamento enviado':it.validation?'Pagamento guardado':'Pagamento recebido';
+      const status=it.validation==='waiting'?t('Aguardando validação'):it.validation==='rejected'?t('Fora da cadeia atual'):confirmationLabel(ctx.chain,it.txid);
+      const title=it.kind==='enviado'?t('Pagamento enviado'):it.validation?t('Pagamento guardado'):t('Pagamento recebido');
       return h('details',{class:'product-confirmation'},h('summary',{},materialIcon(included?'check':'mine',28),h('span',{},h('b',{},title),h('small',{},status)),h('strong',{},(it.kind==='enviado'?'−':'+')+fmtLMN(it.value,4)+' LMN')),h('div',{class:'product-proof'},included?'Bloco #'+it.height:status,h('code',{},it.txid)));
-    }):[h('p',{class:'product-empty'},'Ainda não há transferências nesta carteira.')]));
+    }):[h('p',{class:'product-empty'},t('Ainda não há transferências nesta carteira.'))]));
   };
   update();cleanup.add(ctx.chain.onChange(update));
-  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},'Confirmações'),list);
+  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},t('Confirmações')),list);
 }
 
 
@@ -60,7 +61,7 @@ export function confirmationsTab(ctx,refresh,cleanup){
 export function transactionRecordTab(ctx,refresh,cleanup){
   const r=ctx.transferRecord;
   const root=h('section',{class:'screen transaction-record'});
-  if(!r){root.append(h('p',{},'Nenhuma transferência selecionada.'));return root;}
+  if(!r){root.append(h('p',{},t('Nenhuma transferência selecionada.')));return root;}
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
   if (r.receipt !== 'history') {
     root.classList.add('record-fresh');
@@ -73,10 +74,10 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   const bondBadge = h('div', {class:'record-bond-badge', hidden:true, role:'status'});
   const evidence = h('p');
   const ledger = h('p');
-  const details = h('details', {class:'record-proof'}, h('summary',{}, 'Detalhes da transação'),
+  const details = h('details', {class:'record-proof'}, h('summary',{}, t('Detalhes da transação')),
     h('div', {class:'transaction-record-state'}, evidence, ledger, h('code',{}, r.txid)));
   root.append(mark, heading, amount, confirmations, bondBadge, details,
-    h('button',{class:'material-command confirmation-action','aria-label':'Voltar ao saldo',title:'Voltar ao saldo',onclick:()=>go('universo')},materialIcon('wallet',32)));
+    h('button',{class:'material-command confirmation-action','aria-label':t('Voltar ao saldo'),title:t('Voltar ao saldo'),onclick:()=>go('universo')},materialIcon('wallet',32)));
 
   const update = () => {
     const next = describePaymentRecord(r, ctx.chain, ctx.net?.published.has(r.txid));
