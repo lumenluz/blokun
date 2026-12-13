@@ -431,7 +431,8 @@ async function boot() {
   }, 5000);
 }
 
-boot().catch(() => {
+boot().catch((error) => {
+  console.error('[Blokun] falha ao abrir:', error);
   bootWallet?.closeSession();
   clearView();
   ctx = null;
