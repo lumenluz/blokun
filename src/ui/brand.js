@@ -1,18 +1,20 @@
 import { LOGO_OPEN, LOGO_CLOSED, LOGO_CORE } from './logo-paths.js';
-// Blokun — identidade visual: a marca (bloco isométrico de 3 camadas) e o fundo vivo
+// Blokun — identidade visual: a marca Núcleo e o fundo vivo
 // (os blocos reais da cadeia enfileirados em perspectiva).
 
-/**
- * Marca: o bloco 3×3×3 do Universo aberto num canto, com o cubo dourado de dentro à mostra —
- * o mesmo bloco que pulsa e revela o cubo quando minera.
- * core: 'open' (marca) · 'closed' (bloco fechado, cubo escondido) · glow: halo dourado.
- */
-export function logoSVG(size = 40, { id = 'bk' + Math.random().toString(36).slice(2, 7), core = 'open', glow = false } = {}) {
-  const open = core !== 'closed';
-  const halo = glow || open
-    ? `<radialGradient id="${id}h"><stop offset="0" stop-color="#ffcf7a" stop-opacity="${open ? '.38' : '.16'}"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>` : '';
-  const ring = halo ? `<circle cx="${LOGO_CORE[0]}" cy="${LOGO_CORE[1]}" r="${open ? 15 : 31}" fill="url(#${id}h)"/>` : '';
-  return `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Blokun" xmlns="http://www.w3.org/2000/svg"><defs>${halo}</defs>${open ? '' : ring}${open ? LOGO_OPEN : LOGO_CLOSED}${open ? ring : ''}</svg>`;
+/** A marca Núcleo, ou o bloco fechado usado como cenário. */
+export function logoSVG(size = 40, { id = 'bk' + Math.random().toString(36).slice(2, 7), core = 'open', glow = false, tile = false } = {}) {
+  const svg = `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Blokun" xmlns="http://www.w3.org/2000/svg">`;
+  if (core !== 'closed') {
+    const mark = tile
+      ? `<path fill="#07080b" d="M0 0h64v64H0Z"/><g transform="translate(6.4 6.4) scale(.8)">${LOGO_OPEN}</g>`
+      : LOGO_OPEN;
+    return `${svg}${mark}</svg>`;
+  }
+  const halo = glow
+    ? `<defs><radialGradient id="${id}h"><stop offset="0" stop-color="#ffcf7a" stop-opacity=".16"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient></defs><circle cx="${LOGO_CORE[0]}" cy="${LOGO_CORE[1]}" r="31" fill="url(#${id}h)"/>`
+    : '';
+  return `${svg}${halo}${LOGO_CLOSED}</svg>`;
 }
 
 /** Imagem do bloco fechado (cubo escondido) como data URL, para fundos em CSS. */

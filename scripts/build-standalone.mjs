@@ -22,7 +22,14 @@ const OUT = join(DIST, 'blokun.html');
 
 const modules = new Map(); // caminho → código transformado
 const { logoSVG } = await import('../src/ui/brand.js');
-const ICON = logoSVG(512, { id: 'i' }).replace('</defs>', '</defs><rect width="64" height="64" fill="#07080b"/>');
+const ICON = logoSVG(512);
+const INSTALL_ICONS = [
+  { src: 'nucleo-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+  { src: 'nucleo.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+  { src: 'icon-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
+];
+const PNG_ICONS = ['apple-touch-icon.png', ...INSTALL_ICONS.filter(icon => icon.type === 'image/png').map(icon => icon.src)];
+const APP_ASSETS = ['manifest.webmanifest', 'icon.svg', 'icon-maskable.svg', ...PNG_ICONS];
 
 const IMPORT_RE = /import\s*\{([\s\S]*?)\}\s*from\s*['"](.+?)['"];?/g;
 const EXPORT_DECL_RE = /^export\s+(async\s+function|function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
@@ -68,6 +75,8 @@ __require(${JSON.stringify(ENTRY)});
 const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
 let html = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const css = readFileSync(join(ROOT, 'src/styles.css'), 'utf8');
+// O favicon também está no HTML que abre direto do arquivo baixado.
+html = html.replace('href="icon.svg"', `href="data:image/svg+xml,${encodeURIComponent(ICON)}"`);
 html = html.replace(/<link rel="stylesheet" href="src\/styles.css" \/>/, () => `<style>\n${css}\n</style>`);
 html = html.replace(/<script src="(src\/vendor\/[^"]+)"><\/script>/g, (_, p) => `<script>\n${esc(readFileSync(join(ROOT, p), 'utf8'))}\n</script>`);
 html = html.replace(/<script type="module" src="src\/main.js"><\/script>/, () => `<script>\n${esc(runtime)}\n</script>`);
@@ -91,7 +100,7 @@ const CACHE = 'blokun-${sha.slice(0, 12)}';
 const BUILD = '${buildId}';
 const SCOPE = self.registration.scope;
 const INDEX = new URL('index.html', SCOPE).href;
-const ASSETS = ['manifest.webmanifest', 'icon.svg'].map(name => new URL(name, SCOPE).href);
+const ASSETS = ${JSON.stringify(APP_ASSETS)}.map(name => new URL(name, SCOPE).href);
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const files = await Promise.all([INDEX, ...ASSETS].map(async url => {
     const source = new URL(url);
@@ -143,11 +152,15 @@ self.addEventListener('fetch', (e) => {
 });
 `);
 writeFileSync(join(DIST, 'icon.svg'), ICON);
+writeFileSync(join(DIST, 'icon-maskable.svg'), logoSVG(512, { tile: true }));
+for (const name of PNG_ICONS) {
+  writeFileSync(join(DIST, name), readFileSync(join(ROOT, 'src/assets', name)));
+}
 if (!testnet) writeFileSync(join(DIST, 'CNAME'), 'blokun.org\n');
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify({
   name: testnet ? 'Blokun · Testnet' : 'Blokun', short_name: testnet ? 'Blokun Testnet' : 'Blokun', description: 'Dinheiro pós-quântico, bloco a bloco',
   start_url: './', display: 'standalone', background_color: '#07080b', theme_color: '#07080b',
-  icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
+  icons: INSTALL_ICONS,
 }, null, 2));
 
 console.log(`✓ ${relative(ROOT, OUT)} — ${(statSync(OUT).size / 1024).toFixed(0)} KB, ${modules.size} módulos`);
