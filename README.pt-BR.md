@@ -35,6 +35,12 @@
 
 Especificação completa em [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## Minerador da Pool Blokun para Windows
+
+Na carteira do [site oficial](https://blokun.org), abra **Minerador do computador** e baixe
+o ZIP com os 100 endereços públicos da sua carteira. Extraia o ZIP e abra **minerar-pool.cmd**.
+O programa usa a CPU e o Node.js portátil incluído no pacote.
+
 ## Minerar
 
 1. Abra **https://blokun.org** e crie uma carteira. Anote as 17 palavras **no papel**.

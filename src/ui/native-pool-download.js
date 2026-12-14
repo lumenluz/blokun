@@ -1,0 +1,73 @@
+const ZIP_NAME = 'blokun-minerador-pool-windows-x64.zip';
+export const MINING_ADDRESS_COUNT = 100;
+
+export function poolZipChecksum() {
+  const hash = document.querySelector('meta[name="blokun-pool-zip-sha256"]')?.content;
+  return location.protocol !== 'file:' && /^[a-f0-9]{64}$/.test(hash ?? '') ? hash : null;
+}
+
+export async function downloadPoolBase(checksum) {
+  const response = await fetch(new URL(ZIP_NAME, document.baseURI), { cache: 'no-store' });
+  if (!response.ok) throw new Error('Download do minerador indisponível. Tente novamente.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const actual = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (actual !== checksum) throw new Error('A versão do minerador mudou. Recarregue a página e tente novamente.');
+  return bytes;
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Appends the one local address file to the standard ZIP produced by the release builder. */
+export function poolZipWithAddresses(base, lines) {
+  const view = new DataView(base.buffer, base.byteOffset, base.byteLength);
+  const end = base.length - 22;
+  if (end < 0 || view.getUint32(end, true) !== 0x06054b50 || view.getUint32(end + 4, true) !== 0
+    || view.getUint16(end + 20, true) !== 0) throw new Error('Pacote do minerador inválido.');
+  const count = view.getUint16(end + 10, true);
+  const directorySize = view.getUint32(end + 12, true);
+  const directoryOffset = view.getUint32(end + 16, true);
+  if (count >= 65534 || count !== view.getUint16(end + 8, true) || directoryOffset + directorySize !== end) {
+    throw new Error('Índice do pacote do minerador inválido.');
+  }
+
+  const encoder = new TextEncoder();
+  const name = encoder.encode('miner/enderecos.txt');
+  const data = encoder.encode(lines.join('\r\n') + '\r\n');
+  const crc = crc32(data);
+
+  const local = new Uint8Array(30 + name.length);
+  const localView = new DataView(local.buffer);
+  localView.setUint32(0, 0x04034b50, true);
+  localView.setUint16(4, 20, true);
+  localView.setUint16(12, 33, true);
+  localView.setUint32(14, crc, true);
+  localView.setUint32(18, data.length, true);
+  localView.setUint32(22, data.length, true);
+  localView.setUint16(26, name.length, true);
+  local.set(name, 30);
+
+  const central = new Uint8Array(46 + name.length);
+  const centralView = new DataView(central.buffer);
+  centralView.setUint32(0, 0x02014b50, true);
+  centralView.setUint16(4, 20, true);
+  central.set(local.subarray(4, 30), 6);
+  centralView.setUint32(42, directoryOffset, true);
+  central.set(name, 46);
+
+  const footer = base.slice(end);
+  const footerView = new DataView(footer.buffer);
+  footerView.setUint16(8, count + 1, true);
+  footerView.setUint16(10, count + 1, true);
+  footerView.setUint32(12, directorySize + central.length, true);
+  footerView.setUint32(16, directoryOffset + local.length + data.length, true);
+  return new Blob([base.subarray(0, directoryOffset), local, data, base.subarray(directoryOffset, end), central, footer],
+    { type: 'application/zip' });
+}

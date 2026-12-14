@@ -14,6 +14,7 @@ import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
+import { downloadPoolBase, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses } from './native-pool-download.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -177,26 +178,54 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerOn()?pcMinerPanel():'');paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
-  // Minerador nativo do computador: a carteira gera endereços novos (um por bloco) e o programa só recebe a lista.
-  // As palavras nunca saem do app; os endereços ficam registrados aqui, então o saldo minerado aparece nesta carteira.
-  // Painel do minerador nativo aberto para todos na carteira (enderecos.txt sem expor as 17 palavras).
-  function pcMinerOn(){return true;}
-  function pcMinerPanel(){
-    const btn=h('button',{type:'button',class:'wallet-miner-btn',onclick:async()=>{
-      if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return;}
-      btn.disabled=true;btn.textContent=t('Gerando endereços…');
-      try{
-        const lines=['# Blokun · endereços de mineração para o minerador do computador','# Gerados em '+new Date().toLocaleString('pt-BR')+' · um endereço por bloco achado','# Não contém as palavras da carteira. Salve como enderecos.txt na pasta do minerador.'];
-        for(let i=0;i<100;i++)lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
-        downloadBlob(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/plain'}),'enderecos.txt');
-        toast(t('100 endereços prontos · salve na pasta do minerador'),'ok');
-      }catch(e){toast(e.message,'err');}
-      finally{btn.disabled=false;btn.textContent=t('Baixar endereços (enderecos.txt)');}
-    }},t('Baixar endereços (enderecos.txt)'));
-    return h('details',{class:'wallet-history wallet-miner'},h('summary',{},t('Minerador do computador')),
-      h('p',{class:'wallet-miner-note'},t('Para minerar com o programa nativo no PC. Baixe a lista e coloque na pasta do minerador. Cada bloco usa um endereço novo; as palavras da carteira não saem daqui e o que for minerado aparece nesta carteira.')),btn);
+  let pcMinerBusy = false;
+  function pcMinerPanel() {
+    const checksum = poolZipChecksum();
+    const installLabel = t('Baixar minerador da pool (Windows)');
+    const addressesLabel = t('Baixar endereços (enderecos.txt)');
+    const install = h('button', { type: 'button', class: 'wallet-miner-btn' }, installLabel);
+    const addresses = h('button', { type: 'button', class: 'link' }, addressesLabel);
+
+    async function download(button, withProgram) {
+      if (pcMinerBusy) return;
+      if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
+      const owner = wallet.state;
+      pcMinerBusy = true;
+      install.disabled = addresses.disabled = true;
+      button.textContent = t(withProgram ? 'Preparando download…' : 'Gerando endereços…');
+      try {
+        const base = withProgram ? await downloadPoolBase(checksum) : null;
+        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+        let lines = owner.pcMiningAddresses;
+        if (!base || !Array.isArray(lines) || lines.length !== MINING_ADDRESS_COUNT) {
+          lines = [];
+          for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
+            lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
+          }
+          owner.pcMiningAddresses = lines;
+          wallet.save();
+        }
+        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+        const file = ['# Blokun · endereços públicos de mineração', ...lines];
+        if (base) downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
+        else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
+      } catch (error) {
+        toast(t(error.message), 'err');
+      } finally {
+        pcMinerBusy = false;
+        install.disabled = addresses.disabled = false;
+        install.textContent = installLabel;
+        addresses.textContent = addressesLabel;
+      }
+    }
+
+    install.addEventListener('click', () => download(install, true));
+    addresses.addEventListener('click', () => download(addresses, false));
+    return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
+      checksum ? h('p', { class: 'wallet-miner-note' }, t('Extraia o ZIP e abra minerar-pool.cmd. Já inclui 100 endereços desta carteira.')) : '',
+      checksum ? install : '', addresses);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){

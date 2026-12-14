@@ -10,7 +10,7 @@
 // CSS e bibliotecas vendorizadas são embutidos inline. A política de segurança (CSP) só permite
 // os scripts deste build (por impressão digital SHA-256) e só os relays do Blokun.
 
-import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -85,6 +85,12 @@ if (/src="src\/|href="src\//.test(html)) throw new Error('Sobrou referência a a
 const relays = [...readFileSync(join(ROOT, 'src/transport/nostr.js'), 'utf8').match(/export const RELAYS = \[([^\]]*)\]/)[1].matchAll(/'(wss:\/\/[^']+)'/g)].map((m) => m[1]);
 const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
 html = html.replace('__SCRIPT_HASHES__', hashes.join(' ')).replace('__RELAYS__', relays.join(' '));
+
+const poolZip = join(DIST, 'blokun-minerador-pool-windows-x64.zip');
+if (!testnet && existsSync(poolZip)) {
+  const poolHash = createHash('sha256').update(readFileSync(poolZip)).digest('hex');
+  html = html.replace('</head>', '<meta name="blokun-pool-zip-sha256" content="' + poolHash + '" />\n</head>');
+}
 
 // Deterministic source/build fingerprint; not the final self-referential file hash.
 const buildId=createHash('sha256').update(html).digest('hex').slice(0,16);
