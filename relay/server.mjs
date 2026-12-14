@@ -11,10 +11,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT || 7777);
+const HOST = process.env.HOST || undefined;
 const DB = process.env.DB || '/var/lib/blokun-relay/relay.db';
 const NET_TAG = process.env.NET_TAG || 'blokun-1';
 const UPSTREAM = (process.env.UPSTREAM ?? 'wss://relay.blokun.org,wss://relay.primal.net,wss://nos.lol').split(',').filter(Boolean);
 const PUBLIC_URL = process.env.PUBLIC_URL || 'wss://relay2.blokun.org';
+const POOL = process.env.POOL ?? '1';
 
 // biblioteca Schnorr (a mesma que o app usa) como global, como no Worker
 const libUrl = [new URL('./noble-schnorr.js', import.meta.url), new URL('../src/vendor/noble-schnorr.js', import.meta.url)].find((u) => existsSync(u));
@@ -86,7 +88,7 @@ async function verificarParte(b) {
 }
 
 const sockets = new Set();
-const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, { POOL: process.env.POOL ?? '1', verificarParte }); // relay próprio: aceita as partes da pool, conferindo a prova de trabalho
+const relay = new Relay({ storage: { sql }, acceptWebSocket: () => {}, getWebSockets: () => [...sockets] }, { POOL, verificarParte });
 // Pré-carrega o trabalho recente do banco ao reiniciar, para o filtro anti-spam já começar ativo.
 try {
   const antigas = sql.exec('SELECT json FROM events WHERE kind = 4749 AND t = ? ORDER BY created_at DESC LIMIT 200', NET_TAG).toArray().reverse();
@@ -106,8 +108,14 @@ const server = http.createServer((req, res) => {
   }
   if (req.url === '/saude') {
     const n = sql.exec('SELECT COUNT(*) AS n, MAX(h) AS h FROM events WHERE kind = 4747').toArray()[0];
+    const partes = sql.exec('SELECT COUNT(*) AS n, MAX(h) AS h FROM events WHERE kind = 4749 AND t = ?', NET_TAG).toArray()[0];
+    const listas = sql.exec('SELECT COUNT(*) AS n FROM events WHERE kind = 4750 AND t = ?', NET_TAG).toArray()[0];
     res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, blocos: n.n, altura: n.h, conexoes: sockets.size, espelhos: [...mirrors.values()].map((m) => m.state) }));
+    return res.end(JSON.stringify({
+      ok: true, rede: NET_TAG, blocos: n.n, altura: n.h, conexoes: sockets.size,
+      pool: { ativa: POOL === '1', verificaPoW: !!argon2, partes: partes.n, altura: partes.h, listas: listas.n },
+      espelhos: [...mirrors.values()].map((m) => m.state),
+    }));
   }
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
   res.end(`Blokun relay · ${PUBLIC_URL} · arquivo público da rede Blokun\n`);
@@ -162,4 +170,4 @@ function mirror(url) {
 }
 for (const u of UPSTREAM) mirror(u.trim());
 
-server.listen(PORT, () => console.log(`Blokun relay em :${PORT} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));
+server.listen(PORT, HOST, () => console.log(`Blokun relay em ${HOST || '*'}:${PORT} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));
