@@ -226,8 +226,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
   const heroBrand = h('div', { class: 'universe-hero-brand', 'aria-hidden': 'true' },
-    h('div', { class: 'universe-hero-name' },
-      h('span', { class: 'universe-hero-logo', html: logoSVG(36) }), h('strong', {}, 'Blokun')),
+    h('strong', {}, h('span', { class: 'universe-hero-logo', html: logoSVG(36) }), 'Blokun'),
     h('small', {}, t('protocolo monetário pós-quântico')));
   // O bloco zero da rede oficial é fechado minutos antes da abertura (com o último bloco do Bitcoin,
   // que ninguém sabe antes): quem abriu o app mais cedo recarrega sozinho para pegar essa versão.

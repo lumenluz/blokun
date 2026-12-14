@@ -1253,9 +1253,9 @@ body.single-return .top .net{font-size:10px}
 @media(max-height:650px){.pin-key{height:40px}.pin-keys{gap:6px}}
 /* tela principal: marca centralizada */
 .universe-hero-brand{position:absolute;z-index:3;top:max(18px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:grid;justify-items:center;gap:6px;pointer-events:none;text-align:center;white-space:nowrap}
-.universe-hero-name{display:flex;align-items:center;gap:clamp(5px,1vw,10px)}
+.universe-hero-logo{position:absolute;top:50%;right:calc(100% + clamp(5px,1vw,10px));transform:translateY(-50%)}
 .universe-hero-logo .logo{display:block;width:clamp(24px,3.2vw,36px);height:auto}
-.universe-hero-brand strong{font:300 clamp(26px,3.4vw,40px)/1 var(--sans);letter-spacing:.32em;margin-right:-.32em;color:#ece9e2;text-shadow:0 2px 18px #000}
+.universe-hero-brand strong{position:relative;font:300 clamp(26px,3.4vw,40px)/1 var(--sans);letter-spacing:.32em;margin-right:-.32em;color:#ece9e2;text-shadow:0 2px 18px #000}
 .universe-hero-brand small{font:500 10px/1 var(--sans);letter-spacing:.24em;text-transform:uppercase;color:#a9aaa6}
 @media(max-width:640px){.universe-hero-brand strong{font-size:24px}.universe-hero-brand small{font-size:8.5px;letter-spacing:.18em}.universe-live .universe-top{top:calc(var(--universe-top) + 62px)}}
 /* transparência */
