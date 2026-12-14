@@ -185,16 +185,23 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const checksum = poolZipChecksum();
     const installLabel = t('Baixar minerador da pool (Windows)');
     const addressesLabel = t('Baixar endereços (enderecos.txt)');
-    const install = h('button', { type: 'button', class: 'wallet-miner-btn' }, installLabel);
+    const install = h('button', {
+      type: 'button', class: 'material-command wallet-miner-download', title: installLabel, 'aria-label': installLabel,
+    }, materialIcon('pickaxe', 27), h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', 12)));
+    const caption = t('Windows · ZIP com 100 endereços');
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, caption);
     const addresses = h('button', { type: 'button', class: 'link' }, addressesLabel);
 
-    async function download(button, withProgram) {
+    async function download(withProgram) {
       if (pcMinerBusy) return;
       if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
       const owner = wallet.state;
       pcMinerBusy = true;
       install.disabled = addresses.disabled = true;
-      button.textContent = t(withProgram ? 'Preparando download…' : 'Gerando endereços…');
+      if (withProgram) {
+        install.setAttribute('aria-busy', 'true');
+        note.textContent = t('Preparando download…');
+      } else addresses.textContent = t('Gerando endereços…');
       try {
         const base = withProgram ? await downloadPoolBase(checksum) : null;
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
@@ -209,23 +216,25 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         }
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
         const file = ['# Blokun · endereços públicos de mineração', ...lines];
-        if (base) downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
-        else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
+        if (base) {
+          downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
+          note.textContent = t('Extraia o ZIP e abra minerar-pool.cmd.');
+        } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
       } catch (error) {
+        if (withProgram) note.textContent = caption;
         toast(t(error.message), 'err');
       } finally {
         pcMinerBusy = false;
         install.disabled = addresses.disabled = false;
-        install.textContent = installLabel;
+        install.removeAttribute('aria-busy');
         addresses.textContent = addressesLabel;
       }
     }
 
-    install.addEventListener('click', () => download(install, true));
-    addresses.addEventListener('click', () => download(addresses, false));
+    install.addEventListener('click', () => download(true));
+    addresses.addEventListener('click', () => download(false));
     return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
-      checksum ? h('p', { class: 'wallet-miner-note' }, t('Extraia o ZIP e abra minerar-pool.cmd. Já inclui 100 endereços desta carteira.')) : '',
-      checksum ? install : '', addresses);
+      checksum ? h('div', { class: 'wallet-miner-download-row' }, install, note) : '', addresses);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){
