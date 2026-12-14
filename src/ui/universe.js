@@ -136,7 +136,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
   const poolDownloadHash = poolZipChecksum();
-  const poolDownloadShortcut = poolDownloadHash ? createPoolDownloadButton('universe-pool-download-shortcut') : null;
+  const poolDownloadShortcut = poolDownloadHash ? createPoolDownloadButton(true) : null;
   const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, poolDownloadShortcut);
 
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
@@ -185,11 +185,19 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   let pcMinerBusy = false;
-  function createPoolDownloadButton(extraClass = '', note = null) {
+  function createPoolDownloadButton(shortcut = false, note = null) {
     const label = t('Baixar minerador da pool (Windows)');
+    const icon = [
+      materialIcon('pickaxe', shortcut ? 20 : 27),
+      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', shortcut ? 10 : 12)),
+    ];
     const button = h('button', {
-      type: 'button', class: 'material-command wallet-miner-download ' + extraClass, title: label, 'aria-label': label,
-    }, materialIcon('pickaxe', 27), h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', 12)));
+      type: 'button', title: label, 'aria-label': label,
+      class: shortcut ? 'universe-pool-download-shortcut' : 'material-command wallet-miner-download',
+    }, shortcut ? [
+      h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, icon),
+      h('span', { class: 'universe-pool-download-caption' }, t('Baixar minerador')),
+    ] : icon);
     button.addEventListener('click', () => downloadPcMiner(button, true, note));
     return button;
   }
@@ -240,7 +248,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
     return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
-      poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton('', note), note) : '',
+      poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton(false, note), note) : '',
       addresses);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
@@ -472,7 +480,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     {const below=oy+holeSize*(w<768?.068:.085)*2.3+8;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
-        const fits = ox > 36 && ox < w - 36 && below >= 0 && below + 105 < hh - (side ? 16 : 100);
+        const fits = ox > 36 && ox < w - 36 && below >= 0 && below + (rewardState.childElementCount ? 138 : 114) < hh - (side ? 16 : 100);
         if(poolDownloadShortcut.hidden === fits) poolDownloadShortcut.hidden = !fits;
       }
       if(active){const dt=msUltimo?Math.min(1000,now-msUltimo):0;msTentativas+=(miner.hashrate||0)*dt/1000;if(now-msPintado>120){msPintado=now;msNums.textContent=Math.floor(msTentativas).toString().padStart(7,'0');}}
