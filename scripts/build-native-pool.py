@@ -12,7 +12,10 @@ VERSION = "22.24.0"
 NODE_ZIP = f"node-v{VERSION}-win-x64.zip"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 PACKAGE = "blokun-minerador-pool-windows-x64.zip"
-MINER_FILES = ("iniciar.mjs", "minerador.mjs", "package.json", "package-lock.json")
+MINER_FILES = (
+    "iniciar.mjs", "minerador.mjs", "chain-bootstrap.mjs", "relay-history.mjs",
+    "cadeia-inicial.bin", "package.json", "package-lock.json",
+)
 
 
 def checksum(path):

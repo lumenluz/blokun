@@ -10,6 +10,7 @@ on:
       - 'src/transport/**'
       - 'src/ui/native-pool-download.js'
       - 'tests/native-pool-package.test.mjs'
+      - 'tests/native-pool-bootstrap.test.mjs'
       - '.github/workflows/native-pool-miner.yml'
   workflow_dispatch:
 
@@ -30,6 +31,7 @@ jobs:
       - run: npm ci --prefix miner --omit=dev --ignore-scripts --no-audit --no-fund
       - run: python scripts/build-native-pool.py
       - run: node tests/native-pool-package.test.mjs
+      - run: node tests/native-pool-bootstrap.test.mjs
       - name: Conferir o ZIP extraído e o Argon2id nativo
         shell: pwsh
         run: |

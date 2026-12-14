@@ -7,7 +7,7 @@ Blokun · Minerador da pool para Windows 64 bits
 Quem baixou o ZIP genérico no GitHub pode baixar enderecos.txt na mesma
 seção da carteira e colocá-lo na subpasta miner antes de abrir.
 
-O minerador usa a CPU. A taxa da pool é de 2%. Se a pool achar um bloco,
+O pacote inclui uma cópia pública da cadeia. O minerador confere essa cópia\ne baixa os blocos mais novos antes de começar. O minerador usa a CPU. A taxa da pool é de 2%. Se a pool achar um bloco,
 a recompensa dos participantes vai para seus endereços, com 100 confirmações
 até poder gastar. As 17 palavras ficam na sua carteira.
 

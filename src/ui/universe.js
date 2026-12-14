@@ -1,7 +1,8 @@
 import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob } from './dom.js';
-import { addressToText } from '../core/address.js';
+import { addressFromText, addressToText } from '../core/address.js';
+import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { BlockNetwork } from './block-network.js';
@@ -188,15 +189,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function createPoolDownloadButton(shortcut = false, note = null) {
     const label = t('Baixar minerador da pool (Windows)');
     const icon = [
-      materialIcon('pickaxe', shortcut ? 20 : 27),
-      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', shortcut ? 10 : 12)),
+      materialIcon('pickaxe', shortcut ? 14 : 27),
+      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', shortcut ? 8 : 12)),
     ];
     const button = h('button', {
       type: 'button', title: label, 'aria-label': label,
       class: shortcut ? 'universe-pool-download-shortcut' : 'material-command wallet-miner-download',
     }, shortcut ? [
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, icon),
-      h('span', { class: 'universe-pool-download-caption' }, t('Baixar minerador')),
+      h('span', { class: 'universe-pool-download-caption' }, t('Baixar Minerador')),
     ] : icon);
     button.addEventListener('click', () => downloadPcMiner(button, true, note));
     return button;
@@ -216,7 +217,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const base = withProgram ? await downloadPoolBase(poolDownloadHash) : null;
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       let lines = owner.pcMiningAddresses;
-      if (!base || !Array.isArray(lines) || lines.length !== MINING_ADDRESS_COUNT) {
+      const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
+        && new Set(lines).size === MINING_ADDRESS_COUNT;
+      const belongsToWallet = base && validShape && (await Promise.all(lines.map(async line => {
+        try { return wallet.isMine(toHex(await addressFromText(line))); } catch { return false; }
+      }))).every(Boolean);
+      if (!belongsToWallet) {
         lines = [];
         for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
           lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
