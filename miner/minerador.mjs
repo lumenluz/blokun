@@ -14,6 +14,7 @@ import { hashMeetsTarget, HEADER_BYTES, POW_SALT, powHash } from '../src/core/bl
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NET } from '../src/core/params.js';
+import { decodeLista } from '../src/pool/parte.js';
 import { PoolSessao } from '../src/pool/sessao.js';
 import { NostrSync } from '../src/transport/nostr.js';
 
@@ -165,12 +166,9 @@ async function mine(addresses) {
     get(key) {
       const saved = store.get('pool.' + key);
       if (!saved || key !== 'pool.lista') return saved;
-      const bytes = fromHex(saved);
+      const entries = decodeLista(fromHex(saved));
       // Uma lista importada de outra instalação nunca substitui os endereços deste arquivo.
-      for (let i = 0; i < bytes[1]; i++) {
-        if (!addresses.has(toHex(bytes.slice(3 + i * 33, 36 + i * 33)))) return null;
-      }
-      return saved;
+      return entries.every(({ addr }) => addresses.has(toHex(addr))) ? saved : null;
     },
     set(key, value) {
       if (key === 'pool.lista' && pendingReservations.length) {
@@ -235,7 +233,7 @@ async function mine(addresses) {
       template = null;
       try {
         const result = await pool.entregar(candidate, header, hash);
-        if (result.parte) log('Parte validada neste PC e enviada ao relay da pool.');
+        if (result.parte) log('Parte validada · aguardando confirmação do relay.');
         else log('Parte recusada · ' + result.motivo);
         if (result.bloco) log('Bloco encontrado pela pool #' + candidate.altura);
       } finally { submitting = false; }
@@ -249,7 +247,7 @@ async function mine(addresses) {
     const now = Date.now();
     const rate = Math.round((hashes - sample.hashes) * 1000 / (now - sample.at));
     sample = { at: now, hashes };
-    const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.minhas + ' partes validadas';
+    const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.relay.confirmadas + ' partes confirmadas pelo relay';
     log(line);
   }, 15_000);
   await refresh();
