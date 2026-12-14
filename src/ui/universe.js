@@ -135,6 +135,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
+  const poolDownloadHash = poolZipChecksum();
+  const poolDownloadShortcut = poolDownloadHash ? createPoolDownloadButton('universe-pool-download-shortcut') : null;
+  const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, poolDownloadShortcut);
+
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
   const msNums=h('code',{class:'ms-nums'},'0'),msLabel=h('span',{class:'ms-label'});
   const msChip=h('span',{class:'ms-chip'},h('i',{class:'ms-cube','aria-hidden':'true'}),msNums,msLabel);
@@ -181,60 +185,63 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   let pcMinerBusy = false;
-  function pcMinerPanel() {
-    const checksum = poolZipChecksum();
-    const installLabel = t('Baixar minerador da pool (Windows)');
-    const addressesLabel = t('Baixar endereços (enderecos.txt)');
-    const install = h('button', {
-      type: 'button', class: 'material-command wallet-miner-download', title: installLabel, 'aria-label': installLabel,
+  function createPoolDownloadButton(extraClass = '', note = null) {
+    const label = t('Baixar minerador da pool (Windows)');
+    const button = h('button', {
+      type: 'button', class: 'material-command wallet-miner-download ' + extraClass, title: label, 'aria-label': label,
     }, materialIcon('pickaxe', 27), h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('download', 12)));
-    const caption = t('Windows · ZIP com 100 endereços');
-    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, caption);
-    const addresses = h('button', { type: 'button', class: 'link' }, addressesLabel);
+    button.addEventListener('click', () => downloadPcMiner(button, true, note));
+    return button;
+  }
 
-    async function download(withProgram) {
-      if (pcMinerBusy) return;
-      if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
-      const owner = wallet.state;
-      pcMinerBusy = true;
-      install.disabled = addresses.disabled = true;
-      if (withProgram) {
-        install.setAttribute('aria-busy', 'true');
-        note.textContent = t('Preparando download…');
-      } else addresses.textContent = t('Gerando endereços…');
-      try {
-        const base = withProgram ? await downloadPoolBase(checksum) : null;
-        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-        let lines = owner.pcMiningAddresses;
-        if (!base || !Array.isArray(lines) || lines.length !== MINING_ADDRESS_COUNT) {
-          lines = [];
-          for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
-            lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
-          }
-          owner.pcMiningAddresses = lines;
-          wallet.save();
+  async function downloadPcMiner(button, withProgram, note = null) {
+    if (pcMinerBusy) return;
+    if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
+    const owner = wallet.state;
+    pcMinerBusy = true;
+    button.disabled = true;
+    if (withProgram) {
+      button.setAttribute('aria-busy', 'true');
+      if (note) note.textContent = t('Preparando download…');
+    } else button.textContent = t('Gerando endereços…');
+    try {
+      const base = withProgram ? await downloadPoolBase(poolDownloadHash) : null;
+      if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+      let lines = owner.pcMiningAddresses;
+      if (!base || !Array.isArray(lines) || lines.length !== MINING_ADDRESS_COUNT) {
+        lines = [];
+        for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
+          lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
         }
-        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-        const file = ['# Blokun · endereços públicos de mineração', ...lines];
-        if (base) {
-          downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
-          note.textContent = t('Extraia o ZIP e abra minerar-pool.cmd.');
-        } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
-      } catch (error) {
-        if (withProgram) note.textContent = caption;
-        toast(t(error.message), 'err');
-      } finally {
-        pcMinerBusy = false;
-        install.disabled = addresses.disabled = false;
-        install.removeAttribute('aria-busy');
-        addresses.textContent = addressesLabel;
+        owner.pcMiningAddresses = lines;
+        wallet.save();
       }
+      if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+      const file = ['# Blokun · endereços públicos de mineração', ...lines];
+      if (base) {
+        downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
+        const nextStep = t('Extraia o ZIP e abra minerar-pool.cmd.');
+        if (note) note.textContent = nextStep;
+        else toast(nextStep, 'ok');
+      } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
+    } catch (error) {
+      if (note) note.textContent = t('Windows · ZIP com 100 endereços');
+      toast(t(error.message), 'err');
+    } finally {
+      pcMinerBusy = false;
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (!withProgram) button.textContent = t('Baixar endereços (enderecos.txt)');
     }
+  }
 
-    install.addEventListener('click', () => download(true));
-    addresses.addEventListener('click', () => download(false));
+  function pcMinerPanel() {
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 100 endereços'));
+    const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
+    addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
     return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
-      checksum ? h('div', { class: 'wallet-miner-download-row' }, install, note) : '', addresses);
+      poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton('', note), note) : '',
+      addresses);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){
@@ -289,7 +296,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const foot=h('div',{class:'universe-foot'},
     riskChip(ctx,()=>{ctx.openMiningDistribution=true;onNavigate('cadeia');},cleanup),
     h('div',{class:'universe-official'},officialLinks(),h('small',{},AVISO_LISTAGEM)));
-  root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,foot,dock,walletPanel,poolCard);
+  root.append(canvas,heroBrand,launch,top,details,miningActions,foot,dock,walletPanel,poolCard);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
@@ -463,7 +470,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const holeSize=extent*(.85+.24*Math.sin(f*Math.PI));
     g.save();drawHole(ox,oy,holeSize,-.32+Math.sin(index*.7)*.22,now,active);g.restore();
     {const below=oy+holeSize*(w<768?.068:.085)*2.3+8;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
-      if(mineState.style.top!==T||mineState.style.left!==L){mineState.style.left=L;mineState.style.top=T;rewardState.style.left=L;rewardState.style.top=Math.round(below+26)+'px';}
+      if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
+      if(poolDownloadShortcut) {
+        const fits = ox > 36 && ox < w - 36 && below >= 0 && below + 105 < hh - (side ? 16 : 100);
+        if(poolDownloadShortcut.hidden === fits) poolDownloadShortcut.hidden = !fits;
+      }
       if(active){const dt=msUltimo?Math.min(1000,now-msUltimo):0;msTentativas+=(miner.hashrate||0)*dt/1000;if(now-msPintado>120){msPintado=now;msNums.textContent=Math.floor(msTentativas).toString().padStart(7,'0');}}
       msUltimo=active?now:0;}
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
