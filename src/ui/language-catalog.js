@@ -576,6 +576,7 @@ export const translations = [
   ["Último bloco da pool: #{height}.", "Latest pool block: #{height}.", "Último bloque del pool: #{height}."],
   ["{amount} BLUN sem dono (sobras abaixo do mínimo).", "{amount} unclaimed BLUN (remainder below the minimum).", "{amount} BLUN sin reclamar (remanente inferior al mínimo)."],
   ["concentração da mineração", "mining concentration", "concentración de la minería"],
+  ["Concentração", "Concentration", "Concentración"],
   ["Ver distribuição da mineração na Transparência", "View mining distribution in Transparency", "Ver distribución de la minería en Transparencia"],
   ["Rede em risco · {label} {percent}", "Network warning · {label} {percent}", "Alerta de red · {label} {percent}"],
   ["Concentração alta · {label} {percent}", "High concentration · {label} {percent}", "Alta concentración · {label} {percent}"],
