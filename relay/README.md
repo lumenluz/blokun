@@ -30,6 +30,17 @@ consegue chegar ao mesmo relay. O erro 1033 indica que a Cloudflare está sem um
 conector saudável para o túnel. Se o teste local falhar, leia o primeiro erro
 na janela do Node e confira a instalação das dependências.
 
+Se o relay local responder e o log do túnel mostrar quedas em `protocol=quic`, o
+lançador acima força HTTP/2. Com o relay aberto, também é possível reiniciar só
+o túnel a partir da pasta que contém `tunel.yml`:
+
+```cmd
+cloudflared tunnel --config tunel.yml --protocol http2 run blokun-relay2
+```
+
+O log de conexão deve indicar `protocol=http2`. Se o teste externo ainda falhar,
+confira se a rede permite a saída TCP 7844 para a Cloudflare.
+
 O campo `pool` mostra `ativa`, `verificaPoW`, `partes`, a maior altura de parte
 guardada e `listas`. A resposta informa disponibilidade e inventário do banco.
 O aplicativo ainda confere se as partes conseguem formar uma cadeia válida.
