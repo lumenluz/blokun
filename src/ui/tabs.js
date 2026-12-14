@@ -207,12 +207,14 @@ export function walletTab(ctx,refresh){return onboarding(ctx,refresh);}
 // ================================================================= COFRE (frase e backup)
 
 export function vaultTab(ctx, refresh, cleanup=new Set()) {
-  const {chain,wallet}=ctx;if(!wallet.ready)return needWallet();
+  const {wallet}=ctx;if(!wallet.ready)return needWallet();
   let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true,dir:'ltr',translate:'no'});
   const downloadCard=async()=>{
+    const recoveryPhrase = wallet.phrase;
+    if (closed || wallet.locked || !recoveryPhrase) return;
     try{
-      const [addr]=await wallet.receiveAddresses(chain,1);
-      const blob=await buildBackupCardBlob(wallet.phrase||'',await addressToText(addr));
+      const blob = await buildBackupCardBlob(recoveryPhrase);
+      if (closed || wallet.locked || wallet.phrase !== recoveryPhrase) return;
       downloadBlob(blob,'blokun-cartao-backup.png');
       toast(t('Cartão de backup salvo (PNG)'),'ok');
     }catch(e){toast(e.message||t('Não foi possível gerar o cartão'),'err');}

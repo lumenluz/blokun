@@ -1,7 +1,6 @@
 import { t } from './i18n.js';
-// Blokun — cartões em PNG no formato de cartão de crédito (85,6 × 54 mm), black, com a marca
-// do bloco aberto e a rede de blocos ao fundo. Dois modelos:
-//  · backup: as palavras secretas + endereço e QR (guardar em segredo)
+// Blokun — cartões em PNG no formato de cartão de crédito (85,6 × 54 mm), com a marca Núcleo.
+//  · backup: as palavras secretas (guardar em segredo)
 //  · endereço: só o endereço e o QR (pode compartilhar para receber)
 import { drawQR } from '../transport/optical.js';
 import { logoSVG } from './brand.js';
@@ -85,20 +84,23 @@ function addressLines(g, address, x, y, width, font, lh = 46) {
   return lines.length;
 }
 
-/** Cartão de backup: as palavras (como os números de um cartão) + endereço e QR. */
-export async function buildBackupCardBlob(phrase, address) {
+/** Cartão de backup: as palavras de recuperação na ordem original. */
+export async function buildBackupCardBlob(phrase) {
   const { c, g } = await base(t('CARTÃO DE BACKUP'));
-  const words = (phrase || '').trim().split(/\s+/).filter(Boolean);
-  const many = words.length > 9;
-  const x0 = 96, y0 = many ? 318 : 340, colW = many ? 360 : 340, rowH = many ? 96 : 132, size = many ? 42 : 50;
-  words.forEach((w, i) => {
-    const x = x0 + (i % 3) * colW, y = y0 + Math.floor(i / 3) * rowH;
-    g.fillStyle = 'rgba(217,176,106,0.85)'; g.font = `600 24px ${MONO}`; g.fillText(String(i + 1).padStart(2, '0'), x, y);
-    g.fillStyle = silver(g, y + 8, y + 62); g.font = `600 ${size}px ${MONO}`; g.fillText(w.toUpperCase(), x, y + size + 8);
+  const words = phrase.trim().split(/\s+/);
+  const margin = 96;
+  const columns = 3;
+  const columnWidth = (W - margin * 2) / columns;
+  words.forEach((word, i) => {
+    const x = margin + (i % columns) * columnWidth;
+    const y = 340 + Math.floor(i / columns) * 100;
+    g.fillStyle = 'rgba(217,176,106,0.85)';
+    g.font = `600 27px ${MONO}`;
+    g.fillText(String(i + 1).padStart(2, '0'), x, y - 9);
+    g.fillStyle = silver(g, y - 52, y + 6);
+    g.font = `600 54px ${MONO}`;
+    g.fillText(word.toUpperCase(), x + 72, y);
   });
-  qrPanel(g, address, W - 84 - 380, 300, 380);
-  g.fillStyle = 'rgba(220,224,230,0.6)'; g.font = `500 22px ${MONO}`; g.fillText(t('ENDEREÇO'), W - 84 - 380, 724);
-  g.fillStyle = '#e8d3a8'; addressLines(g, address, W - 84 - 380, 764, 380, `500 26px ${MONO}`, 36);
   g.fillStyle = '#ff9ba5'; g.font = `600 26px ${SANS}`;
   g.fillText(t('SECRETO · QUEM TEM ESTAS {count} PALAVRAS CONTROLA O SALDO', { count: words.length }), 96, H - 128);
   g.fillStyle = 'rgba(220,224,230,0.5)'; g.font = `400 24px ${SANS}`;
