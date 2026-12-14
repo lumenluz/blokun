@@ -35,8 +35,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':t('Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.')});
   const g=canvas.getContext('2d');
   const back=h('button',{class:'universe-back material-command','aria-label':t('Carteira'),'aria-expanded':'false',title:t('Carteira'),onclick:()=>toggleWallet()},materialIcon('wallet',30));
-  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML=logoSVG(64,{id:'uvl'}).replace(/^<svg[^>]*>|<\/svg>$/g,'');
-  const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
   const network=h('div',{class:'universe-network',hidden:true});
   const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': t('Internet do Blokun'),
     onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
@@ -133,7 +131,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
   const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn);
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
@@ -227,7 +225,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
-  const heroBrand=h('div',{class:'universe-hero-brand','aria-hidden':'true'},h('strong',{},'Blokun'),h('small',{},t('protocolo monetário pós-quântico')));
+  const heroBrand = h('div', { class: 'universe-hero-brand', 'aria-hidden': 'true' },
+    h('div', { class: 'universe-hero-name' },
+      h('span', { class: 'universe-hero-logo', html: logoSVG(36) }), h('strong', {}, 'Blokun')),
+    h('small', {}, t('protocolo monetário pós-quântico')));
   // O bloco zero da rede oficial é fechado minutos antes da abertura (com o último bloco do Bitcoin,
   // que ninguém sabe antes): quem abriu o app mais cedo recarrega sozinho para pegar essa versão.
   async function reloadIfNewBuild(){
