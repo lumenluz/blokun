@@ -284,8 +284,10 @@ export function welcomeScreen(start, restoreWallet = null) {
     h('div', { class: 'brand-big', html: logoSVG(64) }),
     h('h1', { class: 'wordmark' }, 'Blokun'),
     h('p', { class: 'tagline' }, t('protocolo monetário pós-quântico')),
-    NET.hrp !== 'blk1' ? h('p', { class: 'net-reset-note' }, t('Rede de testes · BLUN sem valor')) : null,
   ];
+  if (NET.hrp !== 'blk1') {
+    brand.push(h('p', { class: 'net-reset-note' }, t('Rede de testes · BLUN sem valor')));
+  }
   const keepTip = storageTip();
 
   // Já existe carteira neste aparelho: só entrar (PIN).
