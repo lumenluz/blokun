@@ -9,6 +9,7 @@ const CLOSE_PUBLICATIONS = 60;
 
 export const MINING_PERIODS = [[30, '30 blocos'], [100, '100 blocos'], ['day', '24 h']];
 export const DEFAULT_MINING_PERIOD = MINING_PERIODS[0][0];
+export const shortMiningKey = key => `${key.slice(0, 8)}…${key.slice(-6)}`;
 
 export function scanMiningWindow(chain, period, now = Math.floor(Date.now() / 1000)) {
   const blocks = [];

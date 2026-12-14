@@ -1,10 +1,10 @@
 import { language } from './i18n.js';
 
 const bands = [
-  { to: 25, color: '#3fcf8e', level: 'ok', label: 'Concentração observada baixa' },
+  { to: 25, color: '#3fcf8e', level: 'ok', label: 'Saudável' },
   { to: 40, color: '#e8c547', level: 'atencao', label: 'Atenção' },
   { to: 50, color: '#f0883e', level: 'alerta', label: 'Alerta' },
-  { to: 60, color: '#e5484d', level: 'risco', label: 'Alerta' },
+  { to: 60, color: '#e5484d', level: 'risco', label: 'Risco de 51%' },
 ];
 const scale = bands.at(-1).to;
 const point = (value, radius) => {

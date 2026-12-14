@@ -1,11 +1,10 @@
 import { t } from './i18n.js';
 import { h } from './dom.js';
-import { DEFAULT_MINING_PERIOD, MINING_PERIODS, leadingMiningSignature, scanMiningWindow, scanPublicationKeys, scanMiningDistribution, scanReplacedBlocks, scanDelayedPayments } from './scan-mining.js';
+import { DEFAULT_MINING_PERIOD, MINING_PERIODS, leadingMiningSignature, shortMiningKey, scanReplacedBlocks, scanDelayedPayments } from './scan-mining.js';
 import { miningGauge, miningPercent as pct } from './mining-gauge.js';
+import { watchMiningDistribution } from './mining-distribution.js';
 
-const QUERY_BATCH = 24;
-const MAX_QUERIED = 288;
-const REFRESH_MS = 15_000;
+const ALERT_REFRESH_MS = 15_000;
 
 export function scanMiningPanel(ctx, cleanup) {
   const gauge = miningGauge();
@@ -16,9 +15,8 @@ export function scanMiningPanel(ctx, cleanup) {
   const gaugeBox = h('div', { class: 'tp-gauge', role: 'img' }, gauge.svg,
     h('div', { class: 'tp-gauge-read' }, gaugeValue, gaugeState, gaugeLabel));
   const { chain } = ctx;
-  const cache = new Map();
   let period = ctx.miningPeriod ?? DEFAULT_MINING_PERIOD;
-  let timer = null, request = null;
+  let alertTimer = null;
   const initiallyOpen = ctx.openMiningDistribution || globalThis.matchMedia?.('(min-width: 1280px)').matches;
   ctx.openMiningDistribution = false;
   let tip = chain.tip, lastReorg = 0, reorgs = 0;
@@ -27,6 +25,7 @@ export function scanMiningPanel(ctx, cleanup) {
   const summary = h('summary', {}, h('span', {}, t('Distribuição da mineração')), badge);
   const results = h('div', { class: 'tp-mining-results' });
   const coverage = h('p', { class: 'tp-mining-note', role: 'status' });
+  const sigNote = h('p', { class: 'tp-mining-note', hidden: true });
   const reorg = h('span', {});
   const pending = h('span', {});
   const alerts = h('div', { class: 'tp-mining-alerts' }, reorg, pending);
@@ -37,14 +36,13 @@ export function scanMiningPanel(ctx, cleanup) {
       period = value;
       ctx.miningPeriod = value;
       controls.forEach((control, index) => control.setAttribute('aria-pressed', String(MINING_PERIODS[index][0] === period)));
-      cancel();
-      update();
+      distribution.changePeriod();
     },
   }, t(label)));
   const details = h('details', { class: 'tp-mining', open: initiallyOpen ? '' : null }, summary,
     h('div', { class: 'tp-mining-body' },
       h('div', { class: 'tp-mining-controls', role: 'group', 'aria-label': t('Período da mineração') }, controls),
-      gaugeBox, results, coverage, alerts,
+      gaugeBox, results, sigNote, coverage, alerts,
       h('p', { class: 'tp-mining-note' }, t('Origem estimada por chaves de anúncios Nostr assinados e pela assinatura escrita em cada bloco. As assinaturas comuns (Blokun, Pool Blokun) são de muitos mineradores e não entram na conta.'))));
 
   function paintAlerts() {
@@ -61,103 +59,62 @@ export function scanMiningPanel(ctx, cleanup) {
     badge.hidden = !notice;
   }
 
-  function paint(blocks) {
-    const keys = new Map(blocks.map(block => [block.hex, cache.get(block.hex)?.key]));
-    const data = scanMiningDistribution(blocks, keys);
+  function paint(blocks, data, loading) {
     const metric = (label, value) => h('div', {}, h('b', {}, data.attributed ? pct(value) : '—'), h('span', {}, t(label)));
     const figures = h('div', { class: 'tp-mining-figures' },
       metric(t('2 maiores'), data.top2), metric(t('3 maiores'), data.top3), metric(t('atribuído'), data.attributedShare));
     const sources = data.sources.slice(0, 3).map(({ key, share }) => h('li', {},
-      h('code', { title: key }, `${key.slice(0, 8)}…${key.slice(-6)}`),
+      h('code', { title: key }, shortMiningKey(key)),
       h('span', { class: 'tp-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `${share}%` } })),
       h('b', {}, pct(share))));
-    const top = leadingMiningSignature(blocks);
+    const top = data.sources[0];
     const band = gauge.set(top?.share);
     gaugeValue.textContent = top ? pct(top.share) : '—';
     gaugeState.textContent = top ? t(band.label) : t('sem dados');
     gaugeState.style.color = top ? band.color : '';
-    gaugeLabel.textContent = top ? `${t('maior assinatura')} · ${top.key}` : t('maior assinatura');
-    gaugeBox.setAttribute('aria-label', top ? t('Assinatura na coinbase: {label} em {percent} do trabalho do período (pode ser um único operador ou vários usando o mesmo minerador).',
-      { label: top.key, percent: pct(top.share) }) : t('Sem dados de concentração'));
+    const label = t('maior chave');
+    gaugeLabel.textContent = top ? `${label} · ${shortMiningKey(top.key)}` : label;
+    gaugeBox.setAttribute('aria-label', top ? t('{label} com {percent} do trabalho: {level}', {
+      label, percent: pct(top.share), level: t(band.label),
+    }) : t('Sem dados de concentração'));
 
-    results.replaceChildren(h('div', { class: 'tp-mining-key-label' }, t('Chaves com mais trabalho atribuído')), figures);
+    const sig = leadingMiningSignature(blocks);
+    sigNote.hidden = !sig;
+    sigNote.textContent = sig ? t('Assinatura na coinbase: {label} em {percent} do trabalho do período (pode ser um único operador ou vários usando o mesmo minerador).',
+      { label: sig.key, percent: pct(sig.share) }) : '';
+    results.replaceChildren(figures);
     if (sources.length) results.append(h('ol', { class: 'tp-mining-sources', 'aria-label': t('Chaves com mais trabalho atribuído') }, sources));
-    const status = request ? t(' · conferindo anúncios…') : !ctx.net?.connected ? t(' · sem conexão') : '';
+    const status = loading ? t(' · conferindo anúncios…') : !ctx.net?.connected ? t(' · sem conexão') : '';
     const message = blocks.length
       ? t('{attributed} de {total} blocos atribuídos', { attributed: data.attributed, total: blocks.length }) + status
       : t('Sem blocos no período');
     if (coverage.textContent !== message) coverage.textContent = message;
   }
 
-  function cancel() {
-    request?.abort();
-    request = null;
-  }
-
-  async function load(blocks, net) {
-    const controller = new AbortController();
-    request = controller;
-    try {
-      for (let i = 0; i < blocks.length; i += QUERY_BATCH) {
-        if (!net.connected) break;
-        const batch = blocks.slice(i, i + QUERY_BATCH);
-        const events = await net.readBlockPublications(batch, controller.signal);
-        const keys = await scanPublicationKeys(events, batch, chain.net.id, controller.signal);
-        if (controller.signal.aborted) return;
-        for (const block of batch) {
-          cache.delete(block.hex);
-          cache.set(block.hex, { key: keys.get(block.hex), at: Date.now() });
-        }
-        while (cache.size > MAX_QUERIED * 2) cache.delete(cache.keys().next().value);
-        paint(scanMiningWindow(chain, period));
-      }
-    } finally {
-      if (request === controller) {
-        request = null;
-        paint(scanMiningWindow(chain, period));
-      }
-    }
-  }
-
-  function update() {
-    if (!details.isConnected) return;
-    paintAlerts();
-    if (!details.open || document.hidden) return;
-    const blocks = scanMiningWindow(chain, period);
-    const net = ctx.net;
-    if (!request && net?.connected) {
-      const now = Date.now();
-      const needed = blocks.slice(0, MAX_QUERIED).filter(block => {
-        const old = cache.get(block.hex);
-        return !old || now - old.at >= (old.key ? 10 * 60_000 : 2 * 60_000);
-      });
-      if (needed.length) void load(needed, net).catch(() => {});
-    }
-    paint(blocks);
-  }
-
+  const distribution = watchMiningDistribution(ctx, () => period, paint, cleanup);
   details.addEventListener('toggle', () => {
-    if (!details.open) cancel();
-    update();
+    if (alertTimer === null) return;
+    if (details.open) distribution.resume();
+    else distribution.pause();
   });
-  const wake = () => {
-    if (document.hidden) cancel();
-    else update();
-  };
-  document.addEventListener('visibilitychange', wake);
   cleanup.add(chain.onChange(() => {
     const replaced = scanReplacedBlocks(chain, tip);
     tip = chain.tip;
     if (replaced) { reorgs++; lastReorg = replaced; }
-    update();
+    if (alertTimer !== null) paintAlerts();
   }));
-  const pause = () => { clearInterval(timer); timer = null; cancel(); };
-  cleanup.add(() => { pause(); document.removeEventListener('visibilitychange', wake); });
+  const pause = () => {
+    clearInterval(alertTimer);
+    alertTimer = null;
+    distribution.pause();
+  };
+  cleanup.add(pause);
   return {
     element: details,
     resume() {
-      if (timer === null) timer = setInterval(update, REFRESH_MS);
-      update();
+      if (alertTimer === null) alertTimer = setInterval(paintAlerts, ALERT_REFRESH_MS);
+      paintAlerts();
+      if (details.open) distribution.resume();
     },
     pause,
   };
