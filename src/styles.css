@@ -1360,9 +1360,17 @@ body.single-return .top .net{font-size:10px}
 .genesis .device-link{font-size:12px;color:#8d8576;margin-top:6px}
 .tp-more{display:block;width:100%;margin-top:10px;padding:13px 14px;border:1px solid #e6b25f33;border-radius:14px;background:#e6b25f0d;color:#e6b25f;font:500 13px var(--sans);letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s}
 .tp-more:hover{background:#e6b25f1a;border-color:#e6b25f66}
-.wallet-miner-note{margin:8px 0 12px;font:400 12.5px/1.5 var(--sans);color:#a9aaa6}
-.wallet-miner-btn{width:100%;padding:12px 14px;border:1px solid #e6b25f40;border-radius:14px;background:#e6b25f12;color:#e6b25f;font:500 13px var(--sans);cursor:pointer}
-.wallet-miner-btn:disabled{opacity:.6;cursor:wait}
+.wallet-miner-download-row{display:flex;align-items:center;gap:12px;margin:10px 0}
+.wallet-miner-note{margin:0;font:400 12.5px/1.5 var(--sans);color:#bcb8b0}
+.wallet-miner-download.material-command{
+  position:relative;width:52px;height:52px;min-width:52px;min-height:52px;flex:none;
+  padding:0;display:grid;place-items:center;border-radius:16px;
+}
+.wallet-miner-download[aria-busy=true]{opacity:.65;cursor:wait}
+.wallet-miner-arrow{
+  position:absolute;right:3px;bottom:3px;display:grid;place-items:center;
+  width:18px;height:18px;border-radius:6px;color:#ede1c5;background:#272723;border:1px solid #c2ad7d52;
+}
 /* ---------- Pool (beta) ---------- */
 .universe-live .universe-pool[hidden]{display:none}
 .universe-live .universe-tools .main-pool[data-active=true]{background:linear-gradient(145deg,#635c4c,#282a29);box-shadow:inset 0 1px 0 #e0cba94a,0 0 20px #d2b7842b}

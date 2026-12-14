@@ -1,0 +1,48 @@
+name: Minerador da pool para Windows
+
+on:
+  pull_request:
+    paths:
+      - 'miner/**'
+      - 'scripts/build-native-pool.py'
+      - 'src/core/**'
+      - 'src/pool/**'
+      - 'src/transport/**'
+      - 'src/ui/native-pool-download.js'
+      - 'tests/native-pool-package.test.mjs'
+      - '.github/workflows/native-pool-miner.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix miner --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: python scripts/build-native-pool.py
+      - run: node tests/native-pool-package.test.mjs
+      - name: Conferir o ZIP extraído e o Argon2id nativo
+        shell: pwsh
+        run: |
+          Expand-Archive dist/blokun-minerador-pool-teste.zip .\pool-smoke
+          $addresses = Get-Content .\pool-smoke\miner\enderecos.txt
+          if ($addresses.Count -ne 100 -or ($addresses | Sort-Object -Unique).Count -ne 100) { throw 'Os 100 endereços não conferem' }
+          $files = @(Get-ChildItem .\pool-smoke -Recurse -File)
+          if ($files.Name -match '^(estado\.json|minerador-estado\.json|cadeia\.bin|wallet\.json)$') { throw 'Dados locais no pacote' }
+          & .\pool-smoke\minerar-pool.cmd --verificar
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou a verificação no Windows' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blokun-minerador-pool-windows-x64
+          path: |
+            dist/blokun-minerador-pool-windows-x64.zip
+            dist/blokun-minerador-pool-windows-x64.zip.sha256

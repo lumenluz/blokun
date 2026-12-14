@@ -1,0 +1,16 @@
+Blokun · Minerador da pool para Windows 64 bits
+
+1. Em blokun.org, abra sua carteira e vá a Minerador do computador.
+2. Baixe o ZIP com os endereços de mineração e extraia todos os arquivos.
+3. Abra minerar-pool.cmd. Feche a janela ou pressione Ctrl+C para parar.
+
+Quem baixou o ZIP genérico no GitHub pode baixar enderecos.txt na mesma
+seção da carteira e colocá-lo na subpasta miner antes de abrir.
+
+O minerador usa a CPU. A taxa da pool é de 2%. Se a pool achar um bloco,
+a recompensa dos participantes vai para seus endereços, com 100 confirmações
+até poder gastar. As 17 palavras ficam na sua carteira.
+
+Para renovar os endereços, pare o minerador, substitua miner/enderecos.txt por
+uma lista nova da mesma carteira e inicie novamente. Guarde os arquivos da
+pasta dados para retomar o histórico e a lista da pool desta instalação.
