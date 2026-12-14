@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toBase64 } from '../src/core/bytes.js';
 import { KIND_BLOCK, KIND_TX, NostrSync, makeEvent } from '../src/transport/nostr.js';
-import { scanMiningWindow, scanPublicationKeys, scanMiningDistribution, scanReplacedBlocks, scanDelayedPayments } from '../src/ui/scan-mining.js';
+import { scanMiningWindow, scanPublicationKeys, scanMiningDistribution, scanReplacedBlocks, scanDelayedPayments, leadingMiningSignature } from '../src/ui/scan-mining.js';
 
 const vendor = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
 globalThis.nobleSchnorr = new Function(`${vendor}; return nobleSchnorr;`)();
@@ -35,6 +35,14 @@ chain.height = 3;
 assert.equal(scanReplacedBlocks(chain, d), 2);
 assert.equal(scanReplacedBlocks(chain, fork), 0);
 assert.equal(scanDelayedPayments(chain, 1_201_000), 1);
+
+const labeled = (row, label) => ({
+  ...row, txs: [{ tx: { coinbase: { extra: new TextEncoder().encode(label) } } }],
+});
+const tagged = [labeled(a, 'BlunMiner'), labeled(b, 'BlunMiner'), labeled(c, 'BKP1'), labeled(d, 'Blokun')];
+assert.deepEqual(leadingMiningSignature(tagged), { key: 'BlunMiner', share: 30 });
+assert.equal(leadingMiningSignature(tagged.slice(2)), undefined);
+assert.equal(leadingMiningSignature([]), undefined);
 
 const secret = value => Uint8Array.from({ length: 32 }, () => value);
 const sign = (row, who, delay, content = toBase64(row.bytes), network = 'test') =>

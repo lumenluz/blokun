@@ -249,7 +249,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let launchTimer=launchWait(chain.net)?setInterval(tickLaunch,1000):0;tickLaunch();
   cleanup.add(()=>{if(launchTimer)clearInterval(launchTimer);});
   const foot=h('div',{class:'universe-foot'},
-    riskChip(chain,()=>onNavigate('cadeia'),cleanup),
+    riskChip(ctx,()=>{ctx.openMiningDistribution=true;onNavigate('cadeia');},cleanup),
     h('div',{class:'universe-official'},officialLinks(),h('small',{},AVISO_LISTAGEM)));
   root.append(canvas,heroBrand,launch,top,details,mineState,rewardState,foot,dock,walletPanel,poolCard);
   cleanup.add(()=>{miningIntent++;closeWallet();});
