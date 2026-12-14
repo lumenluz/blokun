@@ -236,7 +236,7 @@ export const translations = [
   ["100 endereços prontos · salve na pasta do minerador", "100 addresses ready · save them in the miner folder", "100 direcciones listas · guárdalas en la carpeta del minero"],
   ["Baixar endereços (enderecos.txt)", "Download addresses (enderecos.txt)", "Descargar direcciones (enderecos.txt)"],
   ["Baixar minerador da pool (Windows)", "Download pool miner (Windows)", "Descargar minero de la pool (Windows)"],
-  ["Baixar minerador", "Download miner", "Descargar minero"],
+  ["Baixar Minerador", "Download miner", "Descargar minero"],
   ["Preparando download…", "Preparing download…", "Preparando descarga…"],
   ["Windows · ZIP com 100 endereços", "Windows · ZIP with 100 addresses", "Windows · ZIP con 100 direcciones"],
   ["Extraia o ZIP e abra minerar-pool.cmd.", "Extract the ZIP and open minerar-pool.cmd.", "Extrae el ZIP y abre minerar-pool.cmd."],

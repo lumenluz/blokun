@@ -16,7 +16,9 @@ import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NET } from '../src/core/params.js';
 import { decodeLista } from '../src/pool/parte.js';
 import { PoolSessao } from '../src/pool/sessao.js';
-import { NostrSync } from '../src/transport/nostr.js';
+import { NostrSync, RELAYS } from '../src/transport/nostr.js';
+import { blockRecord, readBlockRecords, verifyBootstrap } from './chain-bootstrap.mjs';
+import { applyRelayHistory, readRelayHistory } from './relay-history.mjs';
 
 const dir = fileURLToPath(new URL('./', import.meta.url));
 const args = process.argv.slice(2);
@@ -32,6 +34,7 @@ const addrFile = join(dir, 'enderecos.txt');
 const stateDir = join(dir, 'dados');
 const stateFile = join(stateDir, 'estado.json');
 const chainFile = join(stateDir, 'cadeia.bin');
+const bootstrapFile = join(dir, 'cadeia-inicial.bin');
 const lockFile = join(stateDir, 'minerador.lock');
 
 function log(text) {
@@ -99,29 +102,25 @@ function takeLock() {
 
 function loadChain() {
   const cache = existsSync(chainFile) ? readFileSync(chainFile) : Buffer.alloc(0);
-  const blocks = [];
-  let offset = 0;
-  while (offset + 8 <= cache.length) {
-    const size = cache.readUInt32BE(offset + 4);
-    if (size < HEADER_BYTES || size > NET.maxBlockBytes || offset + 8 + size > cache.length) break;
-    blocks.push({ height: cache.readUInt32BE(offset), bytes: new Uint8Array(cache.subarray(offset + 8, offset + 8 + size)) });
-    offset += 8 + size;
-  }
-  if (offset !== cache.length) writeFileSync(chainFile, cache.subarray(0, offset));
-  return blocks.sort((a, b) => a.height - b.height).map(block => block.bytes);
+  const { records, consumed } = readBlockRecords(cache, NET.maxBlockBytes);
+  if (consumed !== cache.length) writeFileSync(chainFile, cache.subarray(0, consumed));
+  return records.sort((a, b) => a.height - b.height).map(block => block.bytes);
 }
 
 function openChain() {
   return new Chain({
     ...memoryChainStore(),
     async loadBlocks() { return loadChain(); },
-    async saveBlock(_hex, bytes, height) {
-      const head = Buffer.alloc(8);
-      head.writeUInt32BE(height);
-      head.writeUInt32BE(bytes.length, 4);
-      appendFileSync(chainFile, Buffer.concat([head, Buffer.from(bytes)]));
-    },
+    async saveBlock(_hex, bytes, height) { appendFileSync(chainFile, blockRecord(height, bytes)); },
   });
+}
+
+async function loadBootstrap(chain) {
+  if (!existsSync(bootstrapFile)) return;
+  await verifyBootstrap(chain, readFileSync(bootstrapFile), (height, total) => {
+    log('Conferindo a cópia inicial · #' + height + ' de #' + total);
+  });
+  log('Cadeia inicial em dia até o bloco #' + chain.height);
 }
 
 async function mine(addresses) {
@@ -140,8 +139,13 @@ async function mine(addresses) {
 
   const schnorr = new URL('../src/vendor/noble-schnorr.js', import.meta.url);
   globalThis.nobleSchnorr = runInThisContext(readFileSync(schnorr, 'utf8') + '\n;nobleSchnorr;');
+  log('Pool Blokun · taxa de 2% · rede ' + NET.id);
   const chain = openChain();
   await chain.init();
+  try { await loadBootstrap(chain); } catch (error) {
+    log('Cópia inicial indisponível · sincronizando pelos relays.');
+    log(error.message);
+  }
   const sync = new NostrSync(chain, { store });
   sync.start();
   let lastStatus = 0;
@@ -152,13 +156,46 @@ async function mine(addresses) {
     return sync.connected > 0 && sync.synced && chain.height >= sync.reportedHeight;
   }
 
-  log('Pool Blokun · taxa de 2% · rede ' + NET.id);
-  for (let stable = 0, lastHeight = -1; stable < 4;) {
+  let lastHeight = chain.height;
+  let lastProgress = Date.now();
+  let recovering = false;
+  async function recoverStalledHistory() {
+    if (chain.height !== lastHeight || ready()) {
+      lastHeight = chain.height;
+      lastProgress = Date.now();
+    }
+    if (recovering || !sync.connected || Date.now() - lastProgress < 30_000) return;
+    recovering = true;
+    lastProgress = Date.now();
+    status('Buscando na rede o trecho que falta da cadeia…');
+    try {
+      const before = chain.height;
+      const anchor = chain.entryAt(Math.max(0, before - 144));
+      const since = anchor.height > 0 ? anchor.header.time - 3600 : undefined;
+      const relays = [...new Set([RELAYS[1], ...sync.relays])];
+      for (const relay of relays) {
+        try {
+          const events = await readRelayHistory(relay, NET.id, since);
+          const height = await applyRelayHistory(chain, events);
+          if (height > before) break;
+        } catch { /* tenta outro relay público */ }
+      }
+    } finally {
+      recovering = false;
+      lastHeight = chain.height;
+      lastProgress = Date.now();
+    }
+  }
+
+  for (let stable = 0, previousHeight = -1; stable < 4;) {
     await wait(1000);
     const height = chain.height;
-    stable = ready() && height === lastHeight ? stable + 1 : 0;
-    lastHeight = height;
-    if (!stable) status('Sincronizando blocos · #' + height + ' de #' + (sync.reportedHeight || '…'));
+    stable = ready() && height === previousHeight ? stable + 1 : 0;
+    previousHeight = height;
+    void recoverStalledHistory();
+    if (!stable) status(sync.connected
+      ? 'Sincronizando blocos · #' + height + ' de #' + (sync.reportedHeight || '…')
+      : 'Aguardando conexão com os relays…');
   }
 
   let pendingReservations = [];
@@ -201,6 +238,7 @@ async function mine(addresses) {
 
   async function refresh() {
     if (updating || submitting) return;
+    void recoverStalledHistory();
     if (!ready() || !pool.pronta || !pool.relay.conectado) {
       template = null;
       status(ready() ? 'Aguardando sincronização da pool…' : 'Aguardando sincronização dos blocos…');
@@ -257,8 +295,10 @@ async function mine(addresses) {
 try {
   await verifyHash();
   const addresses = await readAddresses();
-  if (checking) log('Argon2id conferido · ' + addresses.size + ' endereços válidos');
-  else await mine(addresses);
+  if (checking) {
+    await loadBootstrap(await new Chain().init());
+    log('Argon2id conferido · ' + addresses.size + ' endereços válidos');
+  } else await mine(addresses);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
