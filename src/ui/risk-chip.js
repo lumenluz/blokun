@@ -8,8 +8,10 @@ export function riskChip(ctx, onOpen, cleanup) {
   const period = ctx.miningPeriod ?? DEFAULT_MINING_PERIOD;
   const periodLabel = MINING_PERIODS.find(([value]) => value === period)[1];
   const gauge = miningGauge();
-  const line1 = h('b', {});
-  const line2 = h('small', {}, t(periodLabel));
+  const signature = h('span', { class: 'risk-signature' });
+  const percent = h('span', { class: 'risk-percent' });
+  const line1 = h('b', {}, signature, ' ', percent);
+  const line2 = h('small', {}, `${t('maior assinatura')} · ${t(periodLabel)}`);
   const chip = h('button', {
     type: 'button', class: 'risk-chip', title: t('Ver distribuição da mineração na Transparência'),
     onclick: onOpen,
@@ -19,9 +21,8 @@ export function riskChip(ctx, onOpen, cleanup) {
     const top = leadingMiningSignature(scanMiningWindow(chain, period));
     const { level } = gauge.set(top?.share);
     chip.dataset.level = level;
-    line1.textContent = top
-      ? t('Assinatura predominante · {label} {percent}', { label: top.key, percent: miningPercent(top.share) })
-      : t('Sem dados de concentração');
+    signature.textContent = top?.key ?? t('Sem dados de concentração');
+    percent.textContent = top ? miningPercent(top.share) : '';
   }
 
   cleanup.add(chain.onChange(paint));
