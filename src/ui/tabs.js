@@ -229,12 +229,34 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),t('Baixar cartão de backup ({count} palavras)', { count: WORD_COUNT }));
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent=t('Frase secreta');hide();toast(t('Frase guardada'),'ok');}},t('Anotei no papel'));
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
+  const rescanLabel=h('span',{},t('Procurar moedas na cadeia (re-escanear)'));
+  const rescanBtn=h('button',{class:'link',type:'button',onclick:async()=>{
+    if(closed||wallet.locked||rescanBtn.disabled)return;
+    if(!ctx.chain||ctx.chain.height===0){toast(t('Aguarde a cadeia sincronizar antes de procurar moedas'),'err');return;}
+    rescanBtn.disabled=true;
+    rescanLabel.textContent=t('Procurando moedas na cadeia…');
+    try{
+      const beforeCount=Object.keys(wallet.state.keys).length;
+      const synced=!ctx.net?.reportedHeight||ctx.chain.height>=ctx.net.reportedHeight;
+      await wallet.rescan(ctx.chain,4000,400,{markSynced:synced});
+      if(closed||wallet.locked)return;
+      const added=Object.keys(wallet.state.keys).length-beforeCount;
+      const bal=wallet.balance(ctx.chain);
+      const total=bal.spendable+bal.immature+bal.incoming;
+      toast(added>0
+        ? t('Busca concluída · {count} endereço(s) recuperado(s) · {amount} BLUN',{count:added,amount:formatPaymentAmount(total)})
+        : t('Busca concluída · {amount} BLUN na carteira',{amount:formatPaymentAmount(total)}),'ok');
+      refresh();
+    }catch(e){if(!closed)toast(e.message||t('Não foi possível procurar moedas'),'err');}
+    finally{if(!closed){rescanBtn.disabled=false;rescanLabel.textContent=t('Procurar moedas na cadeia (re-escanear)');}}
+  }},svgIcon('chain',16),' ',rescanLabel);
   const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':t('Opções de segurança'),title:t('Opções de segurança')},materialIcon('menu',22)),
     h('div',{class:'row center wrap'},
       h('button',{class:'icon-btn',title:t('Copiar frase'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para copiar as palavras'),cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),
       h('button',{class:'icon-btn',title:t('Baixar cartão de backup (PNG)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para gerar o cartão de backup'),cleanup)&&!closed&&!wallet.locked)await downloadCard();}},svgIcon('light',18)),
       h('button',{class:'icon-btn',title:t('Exportar chaves (backup)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para exportar chaves'),cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'blokun-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
       h('button',{class:'icon-btn',title:t('Importar chaves'),onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,t('senha para importar chaves'),cleanup))||closed)return;wallet.importBackup(await f.text());toast(t('Chaves restauradas'),'ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
+    rescanBtn,
     h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,t('senha para sair da carteira'),cleanup))||closed)return;if(!confirm(t('Sair apaga as chaves DESTE aparelho. Sem as {count} palavras, você pode perder acesso às moedas. Continuar?', { count: WORD_COUNT })))return;wallet.wipe();go('luz');}},t('Remover carteira deste aparelho')));
   cleanup.add(()=>{closed=true;hide();});
   // Carteira recém-criada (a senha acabou de ser definida): já abre as palavras e o botão do cartão.
@@ -254,6 +276,7 @@ function onboarding(ctx, refresh) {
     await wallet.restore(phrase, chain);
     wallet.state.backedUp = true;
     wallet.save();
+    ctx.scheduleAutoRescan?.();
     refresh();
   });
 }
