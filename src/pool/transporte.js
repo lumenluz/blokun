@@ -10,8 +10,11 @@ export const KIND_PARTE = 4749;
 export const KIND_LISTA = 4750;
 export const POOL_RELAYS = ['wss://relay2.blokun.org'];
 const PAGINA = 1000;
-// Partes a baixar ao entrar: o dobro da zona de âncora (janela de 720 + ajuste + folga), por quantidade e não por tempo.
+// Começa com aproximadamente duas zonas de âncora; busca mais apenas se faltar encadeamento.
 const HISTORICO_PARTES = 1600;
+const HISTORICO_MAXIMO = 4800;
+const REANCORAR_INTERVALO = 10_000;
+const novoCursor = () => ({ vistos: new Set(), ate: undefined, terminou: false, fila: [] });
 
 export class PoolRelay {
   /**
@@ -24,17 +27,19 @@ export class PoolRelay {
     Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar });
     this.conns = new Map();
     this.fila = [];                 // eventos esperando conexão
-    this.pronto = false;            // histórico carregado
     this.recebidas = 0;
     this.rodando = false;
     this.pendentes = new Map(); // partes minhas esperando o "guardei" do relay: id → { ev, tentativas, em }
     this.confirmadas = 0;
     this.recusadas = 0;
+    this.ultimaAncoragem = -Infinity;
   }
 
   get conectado() { return [...this.conns.values()].some((c) => c.ws.readyState === 1); }
+  get pronto() { return [...this.conns.values()].some(c => c.sincronizada && this._ativa(c)); }
 
   start() {
+    if (this.rodando) return;
     this.rodando = true;
     // reenvia o que o relay não confirmou (queda de conexão, relay reiniciando)
     this.timerReenvio = setInterval(() => {
@@ -51,17 +56,24 @@ export class PoolRelay {
   stop() {
     this.rodando = false;
     clearInterval(this.timerReenvio);
-    for (const c of this.conns.values()) try { c.ws.close(); } catch { /* já fechada */ }
+    for (const c of this.conns.values()) {
+      clearTimeout(c.timerVivo);
+      for (const pedido of c.pedidos.values()) pedido.falhar(new Error('Sincronização da pool encerrada.'));
+      try { c.ws.close(); } catch { /* já fechada */ }
+    }
     this.conns.clear();
   }
 
+  _ativa(c) { return this.rodando && this.conns.get(c.url) === c && c.ws.readyState === 1; }
+
   _conectar(url, tentativa) {
-    if (!this.rodando) return;
+    if (!this.rodando || this.conns.has(url)) return;
     let ws;
     try { ws = new this.WS(url); } catch { return this._denovo(url, tentativa); }
     const c = { ws, url, pedidos: new Map(), fila: Promise.resolve() };
     this.conns.set(url, c);
     ws.onopen = () => {
+      if (!this._ativa(c)) return;
       tentativa = 0;
       for (const ev of this.fila.splice(0)) this._enviar(ev);
       void this._sincronizar(c).catch(() => { try { ws.close(); } catch { /* */ } });
@@ -69,7 +81,14 @@ export class PoolRelay {
     };
     // mensagens processadas uma de cada vez, na ordem em que chegaram (auditoria A1)
     ws.onmessage = (m) => { c.fila = c.fila.then(() => this._mensagem(c, m.data)).catch(() => {}); };
-    ws.onclose = () => { this.conns.delete(url); for (const p of c.pedidos.values()) p.res(p.evs); this.aoMudar(); this._denovo(url, tentativa + 1); };
+    ws.onclose = () => {
+      if (this.conns.get(url) !== c) return;
+      clearTimeout(c.timerVivo);
+      this.conns.delete(url);
+      for (const pedido of c.pedidos.values()) pedido.falhar(new Error('O relay da pool desconectou.'));
+      this.aoMudar();
+      this._denovo(url, tentativa + 1);
+    };
     ws.onerror = () => { try { ws.close(); } catch { /* */ } };
   }
 
@@ -78,61 +97,114 @@ export class PoolRelay {
     setTimeout(() => this._conectar(url, tentativa), Math.min(60_000, 2000 * 2 ** tentativa));
   }
 
-  /** Um pedido ao relay; devolve os eventos quando ele avisa que terminou (EOSE). */
+  /** Uma página concluída por EOSE. Uma conexão interrompida deve tentar de novo. */
   _req(c, filtro) {
     const id = 'q' + (this.seq = (this.seq || 0) + 1);
-    return new Promise((res) => {
-      c.pedidos.set(id, { evs: [], res });
-      try { c.ws.send(JSON.stringify(['REQ', id, filtro])); } catch { res([]); }
-      setTimeout(() => { const p = c.pedidos.get(id); if (p) { c.pedidos.delete(id); res(p.evs); } }, 30_000);
+    return new Promise((resolve, reject) => {
+      const finish = (fn, value) => {
+        clearTimeout(timer);
+        c.pedidos.delete(id);
+        fn(value);
+      };
+      const pedido = { evs: [], limite: filtro.limit, pronto: () => finish(resolve, pedido.evs), falhar: err => finish(reject, err) };
+      const timer = setTimeout(() => pedido.falhar(new Error('O relay da pool não completou a consulta.')), 30_000);
+      c.pedidos.set(id, pedido);
+      try { c.ws.send(JSON.stringify(['REQ', id, filtro])); } catch (error) { pedido.falhar(error); }
     });
   }
 
-  /** Busca paginada (o relay devolve no máximo 1000 por vez, das mais novas para as mais velhas). */
-  async _paginar(c, base, max) {
-    const vistos = new Map();
-    let ate;
-    for (let pagina = 0; pagina < 200; pagina++) {
+  /** Reutiliza o cursor quando é preciso buscar partes mais antigas. */
+  async _paginar(c, base, max, cursor = novoCursor()) {
+    const consumir = () => {
+      const eventos = cursor.fila.splice(0, max - cursor.vistos.size);
+      for (const evento of eventos) cursor.vistos.add(evento.id);
+      return eventos;
+    };
+    const novos = consumir();
+    for (let pagina = 0; pagina < 200 && !cursor.terminou && cursor.vistos.size < max && this._ativa(c); pagina++) {
       const f = { ...base, limit: PAGINA };
-      if (ate !== undefined) f.until = ate;
+      if (cursor.ate !== undefined) f.until = cursor.ate;
       const evs = await this._req(c, f);
-      let novos = 0, min = Infinity;
-      for (const e of evs) { min = Math.min(min, e.created_at); if (!vistos.has(e.id)) { vistos.set(e.id, e); novos++; } }
-      if (evs.length < PAGINA || vistos.size >= max) break;
-      // sem nada novo (muitos com o mesmo horário): pula para o segundo anterior, senão travaria
-      ate = novos ? min : min - 1;
+      let min = Infinity;
+      const ids = new Set();
+      for (const e of evs) {
+        if (!Number.isSafeInteger(e.created_at) || typeof e.id !== 'string') continue;
+        min = Math.min(min, e.created_at);
+        if (cursor.vistos.has(e.id) || ids.has(e.id)) continue;
+        ids.add(e.id);
+        cursor.fila.push(e);
+      }
+      cursor.terminou = evs.length < PAGINA || !Number.isFinite(min);
+      if (!cursor.terminou) cursor.ate = ids.size ? min : min - 1;
+      novos.push(...consumir());
     }
-    return [...vistos.values()];
+    return novos;
   }
 
-  /** Ao conectar: primeiro TODAS as listas, depois as partes recentes, depois ao vivo. */
-  async _sincronizar(c) {
-    const listas = await this._paginar(c, { kinds: [KIND_LISTA], '#t': [this.tag] }, 100_000);
-    await this._aplicar(listas);
-    const partes = await this._paginar(c, { kinds: [KIND_PARTE], '#t': [this.tag] }, HISTORICO_PARTES);
-    this.historicoVisto = Math.max(this.historicoVisto || 0, partes.length);
-    partes.sort((a, b) => Number(tagDe(a, 'h')) - Number(tagDe(b, 'h')));
-    await this._aplicar(partes);
-    // o relay não tem mais as partes mais antigas: parte de um ponto verificável (ver CadeiaDePartes.ancorar)
-    if (this.cadeia.nOrfas > 0) await this.cadeia.ancorar();
-    c.ws.send(JSON.stringify(['REQ', 'vivo', { kinds: [KIND_PARTE, KIND_LISTA], '#t': [this.tag], since: Math.floor(Date.now() / 1000) - 600 }]));
-    this.pronto = true;
+  async _ancorar() {
+    this.ultimaAncoragem = Date.now();
+    await this.cadeia.ancorar();
     this.aoMudar();
   }
 
+  /** Primeiro as listas, depois as partes em ordem e, por fim, as atualizações ao vivo. */
+  async _sincronizar(c) {
+    const filtro = { kinds: [KIND_PARTE], '#t': [this.tag] };
+    const cursor = novoCursor();
+    const listas = await this._paginar(c, { kinds: [KIND_LISTA], '#t': [this.tag] }, 100_000);
+    await this._aplicar(listas, c);
+    const aplicarHistorico = async limite => {
+      const partes = await this._paginar(c, filtro, limite, cursor);
+      this.historicoVisto = Math.max(this.historicoVisto || 0, cursor.vistos.size);
+      partes.sort((a, b) => Number(tagDe(a, 'h')) - Number(tagDe(b, 'h')));
+      await this._aplicar(partes, c);
+      if (this._ativa(c) && this.cadeia.nOrfas > 0) await this._ancorar();
+    };
+    await aplicarHistorico(HISTORICO_PARTES);
+    if (this._ativa(c) && !this.cadeia.ponta && this.cadeia.nOrfas > 0 && (!cursor.terminou || cursor.fila.length)) {
+      await aplicarHistorico(HISTORICO_MAXIMO);
+    }
+    if (!this._ativa(c)) return;
+    c.orfasAoInscrever = this.cadeia.nOrfas;
+    c.timerVivo = setTimeout(() => c.ws.close(), 30_000);
+    c.ws.send(JSON.stringify(['REQ', 'vivo', { kinds: [KIND_PARTE, KIND_LISTA], '#t': [this.tag], since: Math.floor(Date.now() / 1000) - 600 }]));
+  }
+
   async _mensagem(c, data) {
+    if (!this._ativa(c)) return;
     let msg; try { msg = JSON.parse(data); } catch { return; }
     if (!Array.isArray(msg)) return;
     const [tipo, sub, ev] = msg;
     const pedido = c.pedidos.get(sub);
     if (tipo === 'EVENT' && ev && typeof ev.content === 'string') {
-      if (pedido) return void pedido.evs.push(ev);
-      return this._aplicar([ev]); // ao vivo
+      if (pedido) {
+        if (pedido.evs.length < pedido.limite) pedido.evs.push(ev);
+        return;
+      }
+      if (sub !== 'vivo') return;
+      if (ev.kind === KIND_PARTE && !this.historicoVisto) this.historicoVisto = 1;
+      await this._aplicar([ev], c);
+      if (c.sincronizada && this._ativa(c) && !this.cadeia.ponta && this.cadeia.nOrfas >= this.cadeia.zona &&
+        Date.now() - this.ultimaAncoragem >= REANCORAR_INTERVALO) await this._ancorar();
+      return;
     }
     if (tipo === 'EOSE' && pedido) {
-      c.pedidos.delete(sub);
       try { c.ws.send(JSON.stringify(['CLOSE', sub])); } catch { /* */ }
-      pedido.res(pedido.evs);
+      pedido.pronto();
+      return;
+    }
+    if (tipo === 'EOSE' && sub === 'vivo' && c.orfasAoInscrever !== undefined && !c.sincronizada) {
+      clearTimeout(c.timerVivo);
+      if (!this.cadeia.ponta && this.cadeia.nOrfas >= this.cadeia.zona && this.cadeia.nOrfas > c.orfasAoInscrever) {
+        await this._ancorar();
+      }
+      c.sincronizada = this._ativa(c);
+      this.aoMudar();
+      return;
+    }
+    if (tipo === 'CLOSED') {
+      if (pedido) pedido.falhar(new Error('O relay da pool encerrou a consulta.'));
+      else if (sub === 'vivo') c.ws.close();
       return;
     }
     if (tipo === 'OK' && this.pendentes.has(sub)) {
@@ -144,8 +216,10 @@ export class PoolRelay {
     }
   }
 
-  async _aplicar(eventos) {
-    for (const ev of eventos) {
+  async _aplicar(eventos, c) {
+    for (const [index, ev] of eventos.entries()) {
+      if (index > 0 && index % 48 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      if (!this._ativa(c)) return;
       let bytes; try { bytes = fromBase64(ev.content); } catch { continue; }
       if (ev.kind === KIND_LISTA) await this.cadeia.adicionarLista(bytes);
       else if (ev.kind === KIND_PARTE) {

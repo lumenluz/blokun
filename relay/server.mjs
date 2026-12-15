@@ -181,4 +181,4 @@ function mirror(url) {
 }
 for (const u of UPSTREAM) mirror(u.trim());
 
-server.listen(PORT, HOST, () => console.log(`Blokun relay em ${HOST || ''}:${PORT} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));
+server.listen(PORT, HOST, () => console.log(`Blokun relay em ${HOST || ''}:${server.address().port} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));

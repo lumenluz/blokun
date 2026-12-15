@@ -41,6 +41,10 @@ Na carteira do [site oficial](https://blokun.org), abra **Minerador do computado
 o ZIP com os 100 endereços públicos da sua carteira. Extraia o ZIP e abra **minerar-pool.cmd**.
 O programa usa a CPU e o Node.js portátil incluído no pacote.
 
+Os novos releases do minerador trazem o ZIP genérico e seu SHA-256 como
+arquivos da própria versão. Uma tag `minerador-pool-v*` dispara a validação
+no Windows e só publica os arquivos depois de passar. [Releases do Blokun](https://github.com/lumenluz/blokun/releases)
+
 ## Minerar
 
 1. Abra **https://blokun.org** e crie uma carteira. Anote as 17 palavras **no papel**.

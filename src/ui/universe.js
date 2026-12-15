@@ -117,7 +117,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       s=await abrirSessao();
       for(let i=0;i<90&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
       if(!s.pronta){s.parar();if(ctx.pool===s)ctx.pool=null;throw Error(t('A pool não respondeu a tempo'));}
-      if(!s.cadeia.ponta&&s.relay.historicoVisto>0){s.parar();if(ctx.pool===s)ctx.pool=null;throw Error(t('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.'));}
+      if(!s.cadeia.ponta&&s.relay.historicoVisto>0)throw Error(t('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.'));
       if(miner.running)miner.stop();
       miner.usarPool(s);
       miningError='';
@@ -155,7 +155,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia cheia · ~${pct(alvo)}`:`fatia cheia em ~6 h · ~${pct(alvo)}`):t('fatia cheia em ~6 h');
     poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'estimativa';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
-    poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
+    const faltaHistorico=!s.cadeia.ponta&&s.relay.historicoVisto>0;
+    poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta||faltaHistorico?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
   const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);

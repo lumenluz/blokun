@@ -1,6 +1,6 @@
 # Pool Blokun — especificação (v0.3)
 
-> **Rascunho em desenvolvimento.** Nada aqui está ativo. A pool só abre ao público depois de passar por todas as fases de teste descritas no fim deste documento.
+> **Pool pública em beta.** Este documento registra as regras em uso e o histórico de testes. Os itens planejados estão indicados ao longo do texto.
 
 ## Objetivo
 
@@ -27,8 +27,8 @@ A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criad
 
 - **Cálculo:** taxa = 2% do valor total do bloco (recompensa + taxas das transações), em kostab, arredondado para baixo. O restante é dividido entre os mineradores (ver "Divisão da recompensa").
 - **Faz parte da regra 6:** a coinbase de toda parte precisa trazer a saída da taxa exatamente como calculada. Uma parte sem ela, ou com valor ou endereço diferente, é **inválida**. Ninguém consegue tirar a taxa sem sair da pool.
-- **Endereços da taxa:** cada endereço do Blokun só gasta uma vez (W-OTS+), então a taxa não pode cair sempre no mesmo endereço. O criador publica uma **lista de endereços** (arquivo `pool-taxa-enderecos.txt`, gerado pela carteira dele). A impressão digital SHA-256 da lista fica gravada no software da pool. Em cada bloco, o endereço da taxa é **o primeiro da lista que ainda não recebeu nenhuma saída na cadeia principal** até o bloco `prev`. Qualquer participante calcula o mesmo endereço.
-- **Lista acabando:** quando faltarem menos de 100 endereços livres, o software avisa. A lista nova chega numa nova versão do software da pool, com nova impressão digital, anunciada publicamente.
+- **Endereços da taxa.** Cada chave de gasto do Blokun é de uso único (W-OTS+). O software da pool registra a lista pública de 100 endereços da taxa e seu SHA-256. O endereço da taxa é o primeiro da lista que ainda não recebeu uma saída de recompensa de pelo menos 0,1 BLUN até o bloco `prev`. Qualquer participante calcula o mesmo endereço.
+- **Rotação da lista.** A rotação por altura e o aviso de saldo de endereços ainda estão planejados. A nova lista precisa estar pronta antes de a atual se esgotar.
 
 ## Lista de endereços do minerador (v0.3)
 
@@ -115,7 +115,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 
 - Partes viajam como eventos Nostr **kind 4749**, com tags `t` (rede), `x` (hash da parte) e `h` (altura na cadeia de partes).
 - O relay da pool confere formato, assinatura do evento, limite por IP e, no relay próprio (relay2), **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
-- **Relay da pool:** com 1 parte a cada 30 segundos, são ~2.880 eventos por dia só de partes, mais as leituras. Isso não cabe na cota gratuita da Cloudflare junto com o resto, então as partes vão para o relay próprio **wss://relay2.blokun.org** (sem cota). Antes da abertura ao público, o ideal é ter um segundo relay próprio em outro lugar, para a pool não depender de uma única máquina.
+- **Relay da pool.** O tráfego de partes e listas vai para **wss://relay2.blokun.org**. No ritmo alvo de uma parte a cada 30 segundos, são cerca de 2.880 partes por dia, além das listas e das consultas. Um segundo relay independente está planejado para redundância.
 
 ## Ataques considerados e defesas
 
@@ -134,8 +134,8 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 | Sorteio da poeira manipulado | Semente = bloco anterior da rede + parte anterior, fixa antes de minerar e fora do controle de quem minera. |
 | Partes atrasadas perdidas por internet lenta | Tios (regra 8). |
 | Partes recebidas fora de ordem, repetidas ou perdidas | Desempate fixo entre ramos de mesmo trabalho (menor hash) e espera por parte anterior ou tio que ainda não chegou. Testado: 900 partes embaralhadas, repetidas e com 20% de perdas levam todos à mesma ponta e à mesma coinbase. |
-| Inundação de partes órfãs falsas | Fila de espera limitada (3.000). Quem ficar com a fila cheia recarrega as partes que faltam dos relays. |
-| Isolar um participante (*eclipse*) | Vários relays, e a parte só vale se a cadeia principal dela tiver o trabalho esperado. |
+| Inundação de partes órfãs falsas | Fila de espera limitada a 6.000. |
+| Isolar um participante (*eclipse*) | Validação local das partes contra a cadeia principal. A pool usa um relay próprio. A redundância está planejada. |
 
 ## Fases até o lançamento
 
@@ -165,7 +165,7 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 | --- | --- |
 | **C1** Queimar endereços da taxa ou de um minerador com 1 kostab | **Corrigido.** Só conta como "já pago" uma saída de recompensa de bloco com pelo menos 0,1 BLUN; poeira abaixo de 0,1 BLUN não é sorteada; o peso de lista sem endereço livre fica sem dono (não vai para os outros, então esgotar a lista alheia não dá lucro). Testado. |
 | **C2** Ponto de partida escolhido por quantidade de partes | **Corrigido.** Escolhido pelo trabalho acumulado. Testado com 400 partes falsas mais fundas. |
-| **C3** Relay sem prova de trabalho; histórico empurrado por lixo; teto de 1.000 listas; paginação travando | **Corrigido.** Relay próprio confere Argon2id e recusa alvo 50× mais fácil que as partes recentes; listas e partes paginadas sem teto fixo; paginação não trava com horários repetidos. Testado. |
+| **C3** Relay sem prova de trabalho; histórico empurrado por lixo; teto de 1.000 listas; paginação travando | **Corrigido.** Relay próprio confere Argon2id e a faixa de alvos. Listas e partes são consultadas em páginas. A revisão de transporte aplica até 1.600 partes inicialmente e, se faltar encadeamento, estende a leitura até 4.800. |
 | **C4** Parte com horário adiantado aceita ao vivo e recusada depois | **Corrigido.** A regra 4 usa só dados fixos da parte (até 2 h depois do bloco que ela aponta; bloco não mais velho que o da parte anterior). Testado: ao vivo e depois decidem igual. |
 | **A1** Listas depois das partes; limite de 50 por fila | **Corrigido.** Listas primeiro, depois partes, mensagens em ordem; só o limite geral. Testado com aparelho que entra depois. |
 | **A2** Parte com recompensa de 1 kostab (zera a taxa e queima o bloco) | **Corrigido.** Recompensa declarada ≥ recompensa do bloco. Testado. |
