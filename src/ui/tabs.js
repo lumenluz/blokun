@@ -229,26 +229,42 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const cardBtn=h('button',{class:'link',type:'button',onclick:()=>{if(shown)void downloadCard();}},svgIcon('download',16),t('Baixar cartão de backup ({count} palavras)', { count: WORD_COUNT }));
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent=t('Frase secreta');hide();toast(t('Frase guardada'),'ok');}},t('Anotei no papel'));
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
-  const rescanLabel=h('span',{},t('Procurar moedas na cadeia (re-escanear)'));
+  const deepLimit=10000;
+  const canContinue=()=>{const upTo=wallet.state.rescannedUpTo||0;return upTo>0&&upTo<deepLimit&&wallet.state.rescannedHeight===(ctx.chain?.height??-1);};
+  const idleRescanText=()=>canContinue()?t('Procurar mais fundo (a partir de #{index})',{index:n(wallet.state.rescannedUpTo)}):t('Procurar moedas na cadeia (re-escanear)');
+  const rescanLabel=h('span',{},idleRescanText());
   const rescanBtn=h('button',{class:'link',type:'button',onclick:async()=>{
     if(closed||wallet.locked||rescanBtn.disabled)return;
     if(!ctx.chain||ctx.chain.height===0){toast(t('Aguarde a cadeia sincronizar antes de procurar moedas'),'err');return;}
     rescanBtn.disabled=true;
-    rescanLabel.textContent=t('Procurando moedas na cadeia…');
+    const continuar=canContinue();
+    const start=continuar?wallet.state.rescannedUpTo:0;
+    const minIndex=continuar?start+1500:Math.max(1600,wallet.state.rescannedUpTo||0);
+    let lastPaint=0;
+    rescanLabel.textContent=t('Procurando moedas ({current}/{target})…',{current:n(start),target:n(Math.min(deepLimit,minIndex))});
     try{
       const beforeCount=Object.keys(wallet.state.keys).length;
       const synced=!ctx.net?.reportedHeight||ctx.chain.height>=ctx.net.reportedHeight;
-      await wallet.rescan(ctx.chain,4000,400,{markSynced:synced});
+      await wallet.rescan(ctx.chain,deepLimit,600,{
+        start,minIndex,markSynced:synced,
+        onProgress:({index,target})=>{
+          if(closed)return;
+          const now=performance.now();
+          if(now-lastPaint<150)return;
+          lastPaint=now;
+          rescanLabel.textContent=t('Procurando moedas ({current}/{target})…',{current:n(index),target:n(target)});
+        },
+      });
       if(closed||wallet.locked)return;
       const added=Object.keys(wallet.state.keys).length-beforeCount;
       const bal=wallet.balance(ctx.chain);
       const total=bal.spendable+bal.immature+bal.incoming;
       toast(added>0
-        ? t('Busca concluída · {count} endereço(s) recuperado(s) · {amount} BLUN',{count:added,amount:formatPaymentAmount(total)})
-        : t('Busca concluída · {amount} BLUN na carteira',{amount:formatPaymentAmount(total)}),'ok');
+        ? t('Busca até #{index} · {count} endereço(s) recuperado(s) · {amount} BLUN',{index:n(wallet.state.rescannedUpTo||0),count:added,amount:formatPaymentAmount(total)})
+        : t('Busca até #{index} · {amount} BLUN na carteira',{index:n(wallet.state.rescannedUpTo||0),amount:formatPaymentAmount(total)}),'ok');
       refresh();
     }catch(e){if(!closed)toast(e.message||t('Não foi possível procurar moedas'),'err');}
-    finally{if(!closed){rescanBtn.disabled=false;rescanLabel.textContent=t('Procurar moedas na cadeia (re-escanear)');}}
+    finally{if(!closed){rescanBtn.disabled=false;rescanLabel.textContent=idleRescanText();}}
   }},svgIcon('chain',16),' ',rescanLabel);
   const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':t('Opções de segurança'),title:t('Opções de segurança')},materialIcon('menu',22)),
     h('div',{class:'row center wrap'},
