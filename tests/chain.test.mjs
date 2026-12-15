@@ -3,12 +3,14 @@
 // Rode com: node tests/chain.test.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, decodeBlock, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
-import { wotsAddressFromSig, wotsKeygen, wotsSign } from '../src/core/wots.js';
+import { wotsAddressFromSig, wotsKeygen, wotsLookupAddress, wotsSign } from '../src/core/wots.js';
+import { watchWalletBalance } from '../src/core/wallet-sync.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 
@@ -73,6 +75,7 @@ await test('SHA-256 do navegador recupera os mesmos endereços W-OTS+ da Web Cry
   const master = new Uint8Array(32).fill(7);
   const digest = Uint8Array.from({ length: 32 }, (_, i) => 7 * i);
   const { address } = await wotsKeygen(master, 4);
+  assert.deepEqual(await wotsLookupAddress(master, 4), address);
   const signature = await wotsSign(master, 4, digest);
   const changed = signature.slice();
   changed[changed.length - 1] ^= 1;
@@ -84,6 +87,78 @@ await test('SHA-256 do navegador recupera os mesmos endereços W-OTS+ da Web Cry
     assert.deepEqual(await wotsAddressFromSig(signature, digest), expected[0]);
     assert.deepEqual(await wotsAddressFromSig(changed, digest), expected[1]);
   } finally { delete globalThis.nobleSchnorr; }
+});
+
+await test('carteira restaurada sem blocos acompanha saldo, troco e histórico automaticamente', async () => {
+  const original = await device('original');
+  const restored = await device('restaurada');
+  const recipient = await device('destinatária');
+  await restored.wallet.restore(original.wallet.phrase, restored.chain);
+  await restored.wallet.setPin('750413');
+  const syncStates = [];
+  const balanceSync = watchWalletBalance(restored.wallet, restored.chain, {
+    isActive: () => true, isCaughtUp: () => true, delay: 0,
+    onChange: () => syncStates.push(balanceSync.updating),
+  });
+  const untilUpdated = async predicate => {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (!balanceSync.updating && predicate(restored.wallet.balance(restored.chain))) return;
+      await wait(20);
+    }
+    assert.fail('O saldo sincronizado não chegou ao valor esperado.');
+  };
+  try {
+    balanceSync.resume();
+    assert.equal(restored.wallet.balance(restored.chain).spendable, 0);
+    await mine(original, 12);
+    await sync(original, restored);
+    await untilUpdated(balance => balance.spendable === 500 * COIN);
+    assert.equal(restored.wallet.state.needsRescan, false);
+    assert.equal(restored.wallet.history(restored.chain).length, 12);
+
+    const payment = await original.wallet.pay(original.chain, await recipient.wallet.newAddress(), 40 * COIN, 0, { channel: 'internet' });
+    assert.equal((await original.chain.addTx(payment.bytes)).status, 'aceita');
+    assert.equal((await restored.chain.addTx(payment.bytes)).status, 'aceita');
+    await untilUpdated(balance => balance.spendable === 450 * COIN && balance.incoming === 10 * COIN);
+    assert.ok(restored.wallet.history(restored.chain).some(row => row.txid === payment.txidHex && row.kind === 'enviado'));
+    await mine(original);
+    await sync(original, restored);
+    await untilUpdated(balance => balance.spendable === 510 * COIN && balance.incoming === 0);
+
+    restored.wallet.closeSession();
+    const nextAddress = await original.wallet.newAddress();
+    const incoming = await recipient.wallet.pay(original.chain, nextAddress, 2 * COIN, 0, { channel: 'internet' });
+    assert.equal((await original.chain.addTx(incoming.bytes)).status, 'aceita');
+    assert.equal((await restored.chain.addTx(incoming.bytes)).status, 'aceita');
+    assert.equal(restored.wallet.isMine(toHex(nextAddress)), false);
+    await restored.wallet.unlock('750413');
+    balanceSync.resume();
+    await untilUpdated(balance => balance.incoming === 2 * COIN);
+    assert.ok(restored.wallet.history(restored.chain).some(row => row.txid === incoming.txidHex && row.kind === 'recebido'));
+    assert.ok(syncStates.includes(true) && syncStates.includes(false));
+  } finally { balanceSync.stop(); }
+});
+
+await test('reabrir antes do envio recupera os mesmos bytes do pagamento já salvo', async () => {
+  const sender = await device('remetente');
+  const receiver = await device('destinatário');
+  await mine(sender, 4);
+  await sync(sender, receiver);
+  await sender.wallet.setPin('750413');
+  const address = await receiver.wallet.newAddress();
+  const signed = await sender.wallet.pay(sender.chain, address, 5 * COIN, 0, { channel: 'internet' });
+  assert.equal(receiver.chain.mempool.has(signed.txidHex), false);
+  sender.wallet.closeSession();
+
+  const reopened = new KeyWallet(sender.wallet.store);
+  await reopened.unlock('750413');
+  const recovered = reopened.sentTx(signed.txidHex);
+  assert.deepEqual(recovered, signed.bytes);
+  const result = await receiver.chain.addTx(recovered);
+  assert.equal(result.status, 'aceita');
+  assert.equal(result.txidHex, signed.txidHex);
+  assert.equal(receiver.wallet.balance(receiver.chain).incoming, 5 * COIN);
 });
 
 await test('recompensa e halving: 50 → 25 BLUN a cada 210.000 blocos', async () => {

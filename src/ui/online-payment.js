@@ -151,9 +151,14 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     h('label', {}, h('span', {}, t('Endereço do destinatário')), address), scan), preview,
     h('label', {}, h('span', {}, t('Valor em BLUN')), amount), balance, error, review);
   const details = h('div', { class: 'payment-review', hidden: true });
-  const updateBalance = () => { balance.textContent = t('{amount} BLUN confirmados · rede {network}', { amount: formatPaymentAmount(wallet.balance(chain).spendable), network: NET.id }); };
+  const updateBalance = () => {
+    balance.textContent = ctx.balanceHidden ? t('Saldo oculto')
+      : t('{amount} BLUN confirmados · rede {network}', { amount: formatPaymentAmount(wallet.balance(chain).spendable), network: NET.id });
+  };
   updateBalance();
   cleanup.add(chain.onChange(updateBalance));
+  addEventListener('blokun:balance', updateBalance);
+  cleanup.add(() => removeEventListener('blokun:balance', updateBalance));
   cleanup.add(() => { alive = false; closeScanner(); });
 
   async function recipient(text) {

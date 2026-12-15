@@ -259,7 +259,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
       const added=Object.keys(wallet.state.keys).length-beforeCount;
       const bal=wallet.balance(ctx.chain);
       const total=bal.spendable+bal.immature+bal.incoming;
-      toast(added>0
+      toast(ctx.balanceHidden ? t('Busca na cadeia concluída') : added>0
         ? t('Busca até #{index} · {count} endereço(s) recuperado(s) · {amount} BLUN',{index:n(wallet.state.rescannedUpTo||0),count:added,amount:formatPaymentAmount(total)})
         : t('Busca até #{index} · {amount} BLUN na carteira',{index:n(wallet.state.rescannedUpTo||0),amount:formatPaymentAmount(total)}),'ok');
       refresh();
@@ -271,7 +271,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
       h('button',{class:'icon-btn',title:t('Copiar frase'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para copiar as palavras'),cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),
       h('button',{class:'icon-btn',title:t('Baixar cartão de backup (PNG)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para gerar o cartão de backup'),cleanup)&&!closed&&!wallet.locked)await downloadCard();}},svgIcon('light',18)),
       h('button',{class:'icon-btn',title:t('Exportar chaves (backup)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para exportar chaves'),cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'blokun-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
-      h('button',{class:'icon-btn',title:t('Importar chaves'),onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,t('senha para importar chaves'),cleanup))||closed)return;wallet.importBackup(await f.text());toast(t('Chaves restauradas'),'ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
+      h('button',{class:'icon-btn',title:t('Importar chaves'),onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,t('senha para importar chaves'),cleanup))||closed)return;wallet.importBackup(await f.text());ctx.balanceSync?.resume();toast(t('Chaves restauradas'),'ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
     rescanBtn,
     h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,t('senha para sair da carteira'),cleanup))||closed)return;if(!confirm(t('Sair apaga as chaves DESTE aparelho. Sem as {count} palavras, você pode perder acesso às moedas. Continuar?', { count: WORD_COUNT })))return;wallet.wipe();go('luz');}},t('Remover carteira deste aparelho')));
   cleanup.add(()=>{closed=true;hide();});
@@ -292,7 +292,7 @@ function onboarding(ctx, refresh) {
     await wallet.restore(phrase, chain);
     wallet.state.backedUp = true;
     wallet.save();
-    ctx.scheduleAutoRescan?.();
+    ctx.balanceSync?.resume();
     refresh();
   });
 }
