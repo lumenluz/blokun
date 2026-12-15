@@ -46,6 +46,8 @@ export class Chain {
     this.limit = powLimit(net);
     this.entries = new Map();   // hex → entrada
     this.orphans = new Map();   // hex do pai → [bytes]
+    this.orphanHashes = new Set(); // hex dos blocos atualmente guardados em this.orphans
+    this._orphanHex = new WeakMap();
     this.allOutputs = new Map(); // txid hex → saídas (de qualquer bloco válido ou da mempool)
     this.mempool = new Map();   // txid hex → { tx, bytes, txid, fee, t }
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
@@ -183,6 +185,7 @@ export class Chain {
   }
 
   _mempoolBytes() { let n = 0; for (const m of this.mempool.values()) n += m.bytes.length; return n; }
+  hasOrphan(hex) { return this.orphanHashes.has(hex); }
 
   _trimOrphans(incoming) {
     let count = 0, size = incoming;
@@ -190,7 +193,12 @@ export class Chain {
     while ((count >= MAX_ORPHANS || size > MAX_ORPHAN_BYTES) && this.orphans.size) {
       const [k, list] = this.orphans.entries().next().value;
       this.orphans.delete(k);
-      count -= list.length; for (const b of list) size -= b.length;
+      count -= list.length;
+      for (const b of list) {
+        size -= b.length;
+        const hx = this._orphanHex.get(b);
+        if (hx) this.orphanHashes.delete(hx);
+      }
     }
   }
 
@@ -211,7 +219,11 @@ export class Chain {
       if (blk.header.version !== BLOCK_VERSION || !hashMeetsTarget(await powHash(bytes.subarray(0, HEADER_BYTES), this.net), powLimit(this.net))) return { status: 'inválido', hex, reason: 'prova de trabalho insuficiente' };
       this._trimOrphans(bytes.length);
       const list = this.orphans.get(prevHex) || [];
-      if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
+      if (!list.some((b) => bytesEqual(b, bytes))) {
+        list.push(bytes);
+        this._orphanHex.set(bytes, hex);
+        this.orphanHashes.add(hex);
+      }
       this.orphans.set(prevHex, list);
       return { status: 'órfão', hex, reason: 'falta o bloco anterior — sincronize mais para trás' };
     }
@@ -253,6 +265,10 @@ export class Chain {
     const waiting = this.orphans.get(hex);
     if (waiting) {
       this.orphans.delete(hex);
+      for (const b of waiting) {
+        const hx = this._orphanHex.get(b);
+        if (hx) this.orphanHashes.delete(hx);
+      }
       for (const b of waiting) await this._addBlock(b, { trusted, save, quiet: true });
     }
     if (!quiet) this._emit({ type: 'block', hex, tipChanged });
