@@ -43,8 +43,15 @@ jobs:
           node tests/native-pool-package.test.mjs dist/blokun-minerador-pool-windows-x64.zip "$RUNNER_TEMP/blokun-minerador-pool-teste.zip"
       - run: npm ci --prefix sim --no-audit --no-fund
       - run: npx --prefix sim playwright install --with-deps chromium webkit
-      - name: Exercitar o pacote final em Chromium e WebKit
-        run: node sim/pwa-release.mjs
+      - name: Conferir abertura e atualização de uma carteira existente em Chromium e WebKit
+        run: |
+          baseline="$RUNNER_TEMP/blokun-publicado"
+          mkdir -p "$baseline"
+          for asset in index.html sw.js manifest.webmanifest icon.svg icon-maskable.svg apple-touch-icon.png nucleo-192.png nucleo.png blokun.html.sha256; do
+            curl --fail --silent --show-error --max-time 20 --retry 2 "https://blokun.org/$asset" --output "$baseline/$asset"
+          done
+          test "$(sha256sum "$baseline/index.html" | cut -d ' ' -f 1)" = "$(cut -d ' ' -f 1 "$baseline/blokun.html.sha256")"
+          node sim/pwa-release.mjs "$baseline"
       - name: Impressão digital publicada (confira em blokun.org/blokun.html.sha256)
         run: cat dist/blokun.html.sha256
       - uses: actions/upload-pages-artifact@v3
