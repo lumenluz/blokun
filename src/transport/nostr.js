@@ -24,6 +24,7 @@ export const KIND_TX = 4748;
 // Orçamento de conferência de pagamentos alheios: entradas por segundo e rajada máxima.
 export const TX_BUDGET = { perSecond: 20, burst: 120 };
 const PARENT_BATCH_SIZE = 32;
+const MAX_BLOCK_QUEUE_AHEAD = 256;
 const PARENT_BATCH_INTERVAL = 25;
 const PARENT_REPLY_TIMEOUT = 3_000;
 const HEIGHT_RETRY_INTERVAL = 8_000;
@@ -79,6 +80,7 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentSequence = 0;
     this.reportedHeight = 0;
+    this.heightCursor = chain.height;
     this.lastHeightRequested = 0;
     this.preferHeight = true;
     this.heightRetry = null;
@@ -87,6 +89,7 @@ export class NostrSync {
     this.scanSequence = 0;
     this.queue = [];
     this.blockQueue = [];
+    this.queuedBlocks = new Set();
     this.applyingBlocks = false;
     this.stats = { received: 0, accepted: 0, published: 0 };
     this.running = false;
@@ -194,7 +197,11 @@ export class NostrSync {
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
     }
-    if (!this.parentRequest?.lastHeight) this.lastHeightRequested = this.chain.height;
+    if (!this.parentRequest?.lastHeight && !this.blockQueue.length && !this.applyingBlocks && this.chain.height < this.reportedHeight) {
+      this.heightCursor = 0;
+      this.lastHeightRequested = 0;
+      this.preferHeight = true;
+    }
     this._scheduleParents();
   }
 
@@ -210,12 +217,14 @@ export class NostrSync {
     this.parentQueue.clear();
     this._endParentRequest();
     this.reportedHeight = this.lastHeightRequested = 0;
+    this.heightCursor = this.chain.height;
     this.preferHeight = true;
     clearTimeout(this.heightRetry);
     this.heightRetry = null;
     this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     for (const { hash } of this.blockQueue) this.known.delete(hash);
     this.blockQueue.length = 0;
+    this.queuedBlocks.clear();
     clearInterval(this.timer);
     if (this._wake) {
       document.removeEventListener('visibilitychange', this._wake);
@@ -382,13 +391,20 @@ export class NostrSync {
     if (!Array.isArray(ev.tags) || !ev.tags.some((t) => t?.[0] === 't' && t[1] === this.tag)) return;
     const x = ev.tags.find((t) => t?.[0] === 'x')?.[1];
     if (!x) return;
+    let blockHeight = Infinity;
     if (ev.kind === KIND_BLOCK) {
+      if (this.parentRequest && msg[1] === this.parentRequest.id) this.parentRequest.received++;
       const height = ev.tags.find(t => t?.[0] === 'h')?.[1];
-      if (typeof height === 'string' && /^\d{1,9}$/.test(height)) this.reportedHeight = Math.max(this.reportedHeight, Number(height));
-    }
-    if (this.known.has(x) || (ev.kind === KIND_BLOCK && this.chain.entries.has(x))) {
-      this.known.add(x);
-      if (ev.kind === KIND_BLOCK && x === this.chain.tipHex) await this._verifyTip(c, ev);
+      if (typeof height === 'string' && /^\d{1,9}$/.test(height)) {
+        blockHeight = Number(height);
+        this.reportedHeight = Math.max(this.reportedHeight, blockHeight);
+      }
+      if (this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) {
+        this.known.add(x);
+        if (x === this.chain.tipHex) await this._verifyTip(c, ev);
+        return;
+      }
+    } else if (this.known.has(x)) {
       return;
     }
     let bytes, txInputs = 0;
@@ -403,13 +419,18 @@ export class NostrSync {
         txInputs = tx.inputs.length;
       }
     } catch { return; }
-    if (this.known.has(x)) return;
+    if (ev.kind === KIND_BLOCK) {
+      if (this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) return;
+    } else if (this.known.has(x)) {
+      return;
+    }
     const existing = ev.kind === KIND_TX && this.chain.mempool.get(x);
     if (existing && !bytesEqual(existing.bytes, bytes)) return;
     this.known.add(x);
     this.stats.received++;
     if (ev.kind === KIND_BLOCK) {
-      this.blockQueue.push({ connection: c, hash: x, event: ev, bytes });
+      this.queuedBlocks.add(x);
+      this.blockQueue.push({ connection: c, hash: x, height: blockHeight, event: ev, bytes });
       if (!this.applyingBlocks) void this._applyIncomingBlocks();
       return;
     }
@@ -434,14 +455,21 @@ export class NostrSync {
     this.applyingBlocks = true;
     try {
       while (this.running && this.blockQueue.length) {
+        if (this.blockQueue.length > 1) this.blockQueue.sort((a, b) => a.height - b.height);
         const { connection, hash, event, bytes } = this.blockQueue.shift();
+        this.queuedBlocks.delete(hash);
         // Admit only one relay block to the chain at once, so local operations can take a turn.
         const result = await this.chain.addBlock(bytes).catch(() => null);
         if (!result || result.hex !== hash || result.status === 'inválido') this.known.delete(hash);
         if (!this._isCurrent(connection)) continue;
         if (result?.hex === hash && this.chain.entries.has(hash)) this.requested.delete(hash);
         if (result?.status === 'aceito') this.stats.accepted++;
-        if (result?.tipChanged) this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
+        if (result?.tipChanged) {
+          this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
+          if (this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+            this.heightCursor = Math.max(this.heightCursor, this.chain.height);
+          }
+        }
         if (result?.status === 'órfão') this._requestParent(bytes);
         if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
         this._scheduleParents();
@@ -504,6 +532,11 @@ export class NostrSync {
 
   _scheduleParents() {
     if (!this.running || this.parentTimer !== null || this.parentRequest || !this.connected) return;
+    if (this.blockQueue.length >= MAX_BLOCK_QUEUE_AHEAD) {
+      let minQueued = Infinity;
+      for (const item of this.blockQueue) if (item.height < minQueued) minQueued = item.height;
+      if (minQueued <= this.heightCursor) return;
+    }
     if (!this.parentQueue.size && !this._nextHeightBatch()) return;
     this.parentTimer = setTimeout(() => {
       this.parentTimer = null;
@@ -512,7 +545,7 @@ export class NostrSync {
   }
 
   _nextHeightBatch() {
-    const first = this.chain.height + 1;
+    const first = this.heightCursor + 1;
     if (first <= this.lastHeightRequested || first > this.reportedHeight) return null;
     return Math.min(this.reportedHeight, first + PARENT_BATCH_SIZE - 1);
   }
@@ -533,7 +566,7 @@ export class NostrSync {
     const id = `parents-${++this.parentSequence}`;
     const filter = { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500 };
     if (lastHeight) {
-      const start = this.chain.height + 1;
+      const start = this.heightCursor + 1;
       filter['#h'] = Array.from({ length: lastHeight - start + 1 }, (_, i) => String(start + i));
     } else filter['#x'] = [...hashes];
     const request = ['REQ', id, filter];
@@ -544,8 +577,7 @@ export class NostrSync {
     }
     const timer = setTimeout(() => this._endParentRequest(), PARENT_REPLY_TIMEOUT);
     if (lastHeight) this.lastHeightRequested = lastHeight;
-    this.preferHeight = !lastHeight;
-    this.parentRequest = { id, hashes, waiting, timer, lastHeight };
+    this.parentRequest = { id, hashes, waiting, timer, lastHeight, received: 0 };
   }
 
   _finishParentResponse(connection, id) {
@@ -561,7 +593,15 @@ export class NostrSync {
     clearTimeout(request.timer);
     this.parentRequest = null;
     for (const connection of request.waiting) this._send(connection, ['CLOSE', request.id]);
-    if (this.running && request.lastHeight && this.chain.height < request.lastHeight) this._retryMissingHeights(request.lastHeight);
+    if (this.running && request.lastHeight) {
+      if (request.received > 0) {
+        this.heightCursor = Math.max(this.heightCursor, request.lastHeight);
+        this.preferHeight = true;
+      } else {
+        this.preferHeight = false;
+      }
+      if (this.chain.height < request.lastHeight) this._retryMissingHeights(request.lastHeight);
+    }
     this._scheduleParents();
   }
 
@@ -570,7 +610,12 @@ export class NostrSync {
     this.heightRetry = setTimeout(() => {
       this.heightRetry = null;
       if (!this.running || this.lastHeightRequested !== lastHeight || this.chain.height >= lastHeight) return;
-      this.lastHeightRequested = this.chain.height;
+      if (this.blockQueue.length || this.applyingBlocks) {
+        this._retryMissingHeights(lastHeight);
+        return;
+      }
+      this.heightCursor = this.chain.height < this.reportedHeight ? 0 : this.chain.height;
+      this.lastHeightRequested = this.heightCursor;
       this.preferHeight = true;
       this.heightRetryDelay = Math.min(this.repairMs, this.heightRetryDelay * 2);
       this._scheduleParents();
@@ -581,6 +626,9 @@ export class NostrSync {
 
   _onChain(ev) {
     if (!this.running) return;
+    if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+      this.heightCursor = Math.max(this.heightCursor, this.chain.height);
+    }
     if (ev.type === 'block' && ev.hex) this.publishBlock(ev.hex);
     if (ev.type === 'sync') this.publishBacklog();
     if (ev.type === 'tx' && ev.txidHex) this.publishTx(ev.txidHex);
