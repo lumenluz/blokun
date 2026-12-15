@@ -551,6 +551,7 @@ await test('se a reserva não for gravada, o pagamento pode ser repetido sem reg
   assert.equal(sender.wallet.state.keys[coin.addrHex].used, null);
   assert.equal(store.load().keys[coin.addrHex].used, null);
   assert.equal(sender.wallet.state.sent.length, 0);
+  assert.deepEqual(sender.wallet.pendingPayments(null), []);
   rejectSave = false;
   const { bytes, txidHex } = await sender.wallet.pay(sender.chain, address, coin.value);
   assert.equal(store.load().keys[coin.addrHex].used, txidHex);
@@ -572,5 +573,99 @@ await test('encerrar a sessão durante um pagamento impede a assinatura e abre c
   await sender.wallet.unlock('596327');
   const { bytes } = await sender.wallet.pay(sender.chain, address, coin.value);
   assert.equal((await sender.chain.addTx(bytes)).status, 'aceita');
+});
+
+await test('retoma o mesmo pagamento online após interromper a reserva ou a gravação da assinatura', async () => {
+  const sender = await device('wallet-resume');
+  const receiver = await device('wallet-resume-recipient');
+  const store = memoryKeyStore();
+  const pin = '596327';
+  const channel = 'internet';
+  const amount = 55 * COIN, fee = 1_000;
+  sender.wallet = new KeyWallet(store);
+  await sender.wallet.createNew();
+  await mine(sender, NET.coinbaseMaturity + 1);
+  await sender.wallet.setPin(pin);
+  const address = await receiver.wallet.newAddress();
+  const original = store.load(); // carteira v2 anterior à criação de registros pendentes
+  const referenceStore = memoryKeyStore();
+  referenceStore.save(original);
+  const reference = new KeyWallet(referenceStore);
+  await reference.unlock(pin);
+  const expected = await reference.pay(sender.chain, address, amount, fee, { channel });
+  for (const stage of ['reservation', 'signed']) {
+    store.save(original);
+    let interrupted = false;
+    let wallet = new KeyWallet({ ...store, save(state) {
+      if (stage === 'signed' && state.sent.length) throw new Error('Falha de gravação simulada');
+      store.save(state);
+      if (stage === 'reservation' && state.paymentIntents?.length && !interrupted) {
+        interrupted = true;
+        wallet.closeSession();
+      }
+    } });
+    await wallet.unlock(pin);
+    await assert.rejects(wallet.pay(sender.chain, address, amount, fee, { channel }), /sessão da carteira|Falha de gravação/);
+    const saved = store.load();
+    assert.equal(saved.sent.length, 0);
+    assert.equal(saved.paymentIntents.length, 1);
+    assert.equal(saved.paymentIntents[0].inputs.length, 2);
+    for (const { addr } of saved.paymentIntents[0].inputs) assert.equal(saved.keys[addr].used, expected.txidHex);
+
+    const changed = structuredClone(saved);
+    changed.paymentIntents[0].amount++;
+    store.save(changed);
+    const mismatched = new KeyWallet(store);
+    await mismatched.unlock(pin);
+    await assert.rejects(mismatched.resumePayment(sender.chain, expected.txidHex, channel), /conferir/);
+    assert.equal(store.load().sent.length, 0);
+    store.save(saved);
+
+    wallet = new KeyWallet(store);
+    await assert.rejects(wallet.resumePayment(sender.chain, expected.txidHex, channel), /trancada/);
+    await assert.rejects(wallet.unlock('596328'), /Senha errada/);
+    await wallet.unlock(pin);
+    assert.deepEqual(wallet.pendingPayments(channel), [{ txidHex: expected.txidHex, amount, to: toHex(address), fee }]);
+    await assert.rejects(wallet.resumePayment(sender.chain, expected.txidHex), /conferir/);
+    await assert.rejects(wallet.pay(sender.chain, address, amount - 1, fee, { channel }), /pagamento guardado/);
+    await assert.rejects(wallet.resumePayment(receiver.chain, expected.txidHex, channel), /não estão disponíveis/);
+    assert.equal(wallet.pendingPayments(channel).length, 1);
+
+    const attempt = wallet.resumePayment(sender.chain, expected.txidHex, channel);
+    await assert.rejects(wallet.resumePayment(sender.chain, expected.txidHex, channel), /sendo assinado/);
+    assert.deepEqual(await attempt, expected);
+    assert.equal(store.load().sent.length, 1);
+    assert.equal(wallet.pendingPayments(channel).length, 0);
+    assert.deepEqual(wallet.sentTx(expected.txidHex), expected.bytes);
+    await assert.rejects(wallet.resumePayment(sender.chain, expected.txidHex, channel), /conferir/);
+    await assert.rejects(wallet.pay(sender.chain, address, amount, fee, { channel }), /insuficiente/);
+
+    // O próprio nó do destinatário valida a assinatura e recebe uma só transação.
+    if (stage === 'signed') {
+      await sync(sender, receiver);
+      assert.equal((await receiver.chain.addTx(expected.bytes)).status, 'aceita');
+      assert.equal(receiver.wallet.balance(receiver.chain).incoming, amount);
+      assert.equal((await receiver.chain.addTx(expected.bytes)).status, 'duplicada');
+      await mine(receiver);
+      assert.equal((await receiver.chain.addTx(expected.bytes)).status, 'confirmada');
+      // Se outro aparelho já transmitiu o mesmo envio, recupera os bytes já confirmados.
+      store.save(saved);
+      wallet = new KeyWallet(store);
+      await wallet.unlock(pin);
+      assert.deepEqual(await wallet.resumePayment(receiver.chain, expected.txidHex, channel), expected);
+      assert.equal(store.load().sent.length, 1);
+    }
+  }
+
+  // Uma reserva antiga sem registro original continua indisponível.
+  const draft = referenceStore.load();
+  draft.sent = [];
+  delete draft.paymentIntents;
+  store.save(draft);
+  const legacy = new KeyWallet(store);
+  await legacy.unlock(pin);
+  assert.deepEqual(legacy.pendingPayments(channel), []);
+  await assert.rejects(legacy.resumePayment(sender.chain, expected.txidHex, channel), /conferir/);
+  assert.equal(legacy.balance(sender.chain).spendable, 0);
 });
 

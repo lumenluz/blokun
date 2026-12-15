@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import { formatPaymentAmount, parsePaymentInput, paymentPlaceholder } from './payment-locale.js';
 import { addressFromText, addressToText } from '../core/address.js';
-import { toHex } from '../core/bytes.js';
+import { fromHex, toHex } from '../core/bytes.js';
 import { NET } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
 import { addressAlreadyReceived, ENDERECO_USADO } from '../core/keys.js';
@@ -151,6 +151,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     h('label', {}, h('span', {}, t('Endereço do destinatário')), address), scan), preview,
     h('label', {}, h('span', {}, t('Valor em BLUN')), amount), balance, error, review);
   const details = h('div', { class: 'payment-review', hidden: true });
+  const saved = h('div', { class: 'payment-resumes' });
   const updateBalance = () => {
     balance.textContent = ctx.balanceHidden ? t('Saldo oculto')
       : t('{amount} BLUN confirmados · rede {network}', { amount: formatPaymentAmount(wallet.balance(chain).spendable), network: NET.id });
@@ -212,6 +213,70 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     }
   }
 
+  function updateSaved() {
+    saved.replaceChildren(...wallet.pendingPayments('internet').map(payment => h('button', {
+      type: 'button', class: 'link', onclick: async () => {
+        if (busy || !alive) return;
+        busy = true;
+        closeScanner();
+        error.textContent = '';
+        try { await showReview(fromHex(payment.to), payment.amount, payment.fee, payment.txidHex); }
+        catch (e) { error.textContent = t(e.message); }
+        finally { busy = false; }
+      },
+    }, t('Retomar pagamento · {amount} BLUN', { amount: formatPaymentAmount(payment.amount) }))));
+  }
+
+  async function showReview(dest, value, paymentFee, reservedId = null) {
+    const fullAddress = await addressToText(dest);
+    if (!alive) return;
+    const feedback = h('p', { class: 'payment-form-message', role: 'status' });
+    let signed = null;
+    const edit = h('button', { type: 'button', class: 'link', onclick: () => {
+      details.hidden = true;
+      form.hidden = saved.hidden = false;
+      updateSaved();
+      (reservedId ? saved.firstElementChild : address)?.focus();
+    } }, t(reservedId ? 'Voltar' : 'Editar'));
+    const confirm = h('button', { type: 'button', class: 'cta', onclick: async () => {
+      if (!alive || busy) return;
+      feedback.textContent = '';
+      if (!internetReady(ctx)) { feedback.textContent = t('Conecte a internet para enviar.'); return; }
+      busy = true;
+      edit.disabled = confirm.disabled = true;
+      let accepted = false;
+      try {
+        if (!await authorize(t('Enviar {amount} BLUN', { amount: formatPaymentAmount(value) })) || !alive || wallet.locked) return;
+        if (!internetReady(ctx)) throw Error(t('A conexão caiu. Conecte e tente de novo.'));
+        feedback.textContent = t('Assinando…');
+        signed ??= reservedId ? await wallet.resumePayment(chain, reservedId, 'internet')
+          : await wallet.pay(chain, dest, value, paymentFee, { channel: 'internet' });
+        const res = await chain.addTx(signed.bytes);
+        accepted = ['aceita', 'duplicada', 'confirmada'].includes(res.status);
+        if (!accepted) throw Error(res.reason || `Transação não aceita (${res.status}).`);
+      } catch (e) {
+        if (alive) feedback.textContent = t(e.message || 'Não foi possível enviar.');
+      } finally {
+        busy = false;
+        edit.disabled = confirm.disabled = accepted;
+        if (alive && accepted) openRecord({ txid: signed.txidHex, value, kind: 'enviado', receipt: 'internet' });
+        if (alive && !accepted) {
+          reservedId ??= wallet.pendingPayments('internet')
+            .find(row => row.to === toHex(dest) && row.amount === value && row.fee === paymentFee)?.txidHex;
+          updateBalance();
+          if (reservedId) edit.textContent = t('Voltar');
+        }
+      }
+    } }, materialIcon('send', 22), t('Enviar'));
+    details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${formatPaymentAmount(value)} BLUN`),
+      h('code', { class: 'payment-address', dir: 'ltr', translate: 'no' }, fullAddress),
+      h('small', {}, t('Taxa {fee} BLUN · Total {total} BLUN', { fee: formatPaymentAmount(paymentFee), total: formatPaymentAmount(value + paymentFee) })),
+      feedback, h('div', { class: 'payment-review-actions' }, edit, confirm));
+    form.hidden = saved.hidden = true;
+    details.hidden = false;
+    confirm.focus();
+  }
+
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || !alive) return;
@@ -224,48 +289,11 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
       const value = parsePaymentInput(amount.value, { internet: true });
       if (!Number.isSafeInteger(value + fee) || value <= 0) throw Error(t('Confira o valor.'));
       if (value + fee > wallet.balance(chain).spendable) throw Error(t('Saldo confirmado insuficiente.'));
-      const fullAddress = await addressToText(dest);
-      if (!alive) return;
-      const feedback = h('p', { class: 'payment-form-message', role: 'status' });
-      const edit = h('button', { type: 'button', class: 'link', onclick: () => {
-        details.hidden = true;
-        form.hidden = false;
-        address.focus();
-      } }, t('Editar'));
-      const confirm = h('button', { type: 'button', class: 'cta', onclick: async () => {
-        if (!alive || busy) return;
-        feedback.textContent = '';
-        if (!internetReady(ctx)) { feedback.textContent = t('Conecte a internet para enviar.'); return; }
-        busy = true;
-        edit.disabled = confirm.disabled = true;
-        let signed = null;
-        try {
-          if (!await authorize(t('Enviar {amount} BLUN', { amount: formatPaymentAmount(value) })) || !alive || wallet.locked) return;
-          if (!internetReady(ctx)) throw Error(t('A conexão caiu. Conecte e tente de novo.'));
-          feedback.textContent = t('Assinando…');
-          signed = await wallet.pay(chain, dest, value, fee, { channel: 'internet' });
-          const res = await chain.addTx(signed.bytes);
-          if (!['aceita', 'duplicada', 'confirmada'].includes(res.status)) {
-            signed = null;
-            throw Error(res.reason || `Transação não aceita (${res.status}).`);
-          }
-        } catch (e) {
-          if (alive) feedback.textContent = t(e.message || 'Não foi possível enviar.');
-        } finally {
-          busy = false;
-          edit.disabled = confirm.disabled = !!signed;
-          if (alive && signed) openRecord({ txid: signed.txidHex, value, kind: 'enviado', receipt: 'internet' });
-        }
-      } }, materialIcon('send', 22), t('Enviar'));
-      details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${formatPaymentAmount(value)} BLUN`),
-        h('code', { class: 'payment-address', dir: 'ltr', translate: 'no' }, fullAddress), h('small', {}, t('Taxa {fee} BLUN · Total {total} BLUN', { fee: formatPaymentAmount(fee), total: formatPaymentAmount(value + fee) })),
-        feedback, h('div', { class: 'payment-review-actions' }, edit, confirm));
-      form.hidden = true;
-      details.hidden = false;
-      confirm.focus();
+      await showReview(dest, value, fee);
     } catch (e) { error.textContent = t(e.message); }
     finally { busy = false; }
   };
+  updateSaved();
   // Doar ao projeto: preenche o destinatário com o próximo endereço de doação ainda não usado.
   const donateBtn = h('button', { type: 'button', class: 'donate-copy', onclick: async () => {
     const next = await proximoLivre(chain);
@@ -278,5 +306,5 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     h('div', {}, h('b', {}, t('Apoie o Blokun')),
       h('p', {}, t('Sem pré-mineração e sem reserva do fundador. O projeto se mantém com a taxa de 2% da pool e com o apoio de quem acredita nele.'))),
     donateBtn);
-  return h('section', { class: 'online-payment', 'aria-label': t('Enviar pela internet') }, internetControl(ctx, cleanup), form, details, donate);
+  return h('section', { class: 'online-payment', 'aria-label': t('Enviar pela internet') }, internetControl(ctx, cleanup), saved, form, details, donate);
 }
