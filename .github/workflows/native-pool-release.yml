@@ -1,0 +1,34 @@
+name: Release do minerador da pool
+
+on:
+  push:
+    tags:
+      - 'minerador-pool-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/native-pool-miner.yml
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: blokun-minerador-pool-windows-x64
+      - name: Conferir os arquivos que passaram no Windows
+        run: sha256sum --check --strict blokun-minerador-pool-windows-x64.zip.sha256
+      - name: Publicar ZIP e SHA-256 da tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" --verify-tag \
+            --title "Minerador da Pool Blokun ${RELEASE_TAG#minerador-pool-}" \
+            --notes 'Pacote genérico para Windows x64. Em blokun.org, o botão Baixar Minerador inclui os endereços públicos da carteira.' \
+            blokun-minerador-pool-windows-x64.zip blokun-minerador-pool-windows-x64.zip.sha256

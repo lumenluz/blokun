@@ -108,17 +108,19 @@ const SCOPE = self.registration.scope;
 const INDEX = new URL('index.html', SCOPE).href;
 const ASSETS = ${JSON.stringify(APP_ASSETS)}.map(name => new URL(name, SCOPE).href);
 self.addEventListener('install', (e) => e.waitUntil((async () => {
-  const files = await Promise.all([INDEX, ...ASSETS].map(async url => {
+  async function fetchAsset(url) {
     const source = new URL(url);
     source.searchParams.set('blokun-build', BUILD);
     const response = await fetch(source, { cache: 'no-store' });
     if (!response.ok || response.url !== source.href) throw Error('Arquivo público indisponível');
-    return [url, response];
-  }));
-  const html = await files[0][1].clone().text();
+    return response;
+  }
+  const page = await fetchAsset(INDEX);
+  const html = await page.clone().text();
   if (!html.includes('<meta name="blokun-build" content="' + BUILD + '" />')) throw Error('Versões da PWA divergentes');
   const cache = await caches.open(CACHE);
-  await Promise.all(files.map(([url, response]) => cache.put(url, response)));
+  await cache.put(INDEX, page);
+  await Promise.all(ASSETS.map(async url => cache.put(url, await fetchAsset(url))));
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
