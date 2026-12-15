@@ -1,40 +1,81 @@
-# Protocolo Blokun — rede pública de testes (`blokun-teste-2`)
+# Protocolo Blokun · rede oficial blokun-1
 
-Valores em `src/core/params.js`. Mudar qualquer um cria outra rede.
+Os parâmetros da rede oficial estão em [src/core/params.js](../src/core/params.js).
+A rede de teste do projeto usa o identificador blokun-teste-3 e o prefixo tblk1.
 
-## Moeda
+## Rede, emissão e maturação
 
-- 1 BLUN = 100.000.000 kostab.
-- Recompensa: 50 BLUN por bloco, metade a cada 210.000 blocos, teto de 21.000.000 BLUN.
-- Sem pré-mineração: o gênese não tem saída.
-- Recompensa só pode ser gasta depois de 10 blocos (rede de testes).
+| Parâmetro | Rede oficial |
+| --- | --- |
+| Identificador | blokun-1 |
+| Abertura | 11/12/2026 às 00h01 de Brasília (03h01 UTC) |
+| Prefixo dos endereços | blk1 |
+| Unidade | 1 BLUN equivale a 100.000.000 kostabs |
+| Recompensa inicial | 50 BLUN por bloco a partir da altura 1 |
+| Halving | A cada 210.000 blocos, com arredondamento para baixo em kostabs |
+| Limite de oferta | 21.000.000 BLUN |
+| Maturação da coinbase | O gasto exige diferença de pelo menos 100 alturas em relação ao bloco da recompensa |
 
-## Blocos
+O bloco gênese tem recompensa zero. A rede aceita blocos a partir da hora de
+abertura configurada. O texto do gênese referencia o bloco 979.621 do Bitcoin.
+[Bloco 979.621](https://mempool.space/block/00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3)
 
-- Cabeçalho de 81 bytes: versão, hash anterior, raiz Merkle, horário, alvo compacto e nonce de 8 bytes.
-- Prova de trabalho Argon2id (RFC 9106; 4 MiB, t=1, p=1, sal "blokun/pow/v1") sobre o cabeçalho de 81 bytes; a identidade do bloco continua SHA-256(cabeçalho). Máquinas de minerar Bitcoin (SHA-256) não ajudam. Blocos de até 256 KB, um a cada 10 minutos, recompensa inicial de 50 BLUN. Sem caução offline: só existe pagamento pela rede pública.
-- Dificuldade LWMA sobre 60 blocos, alvo de 60 s (rede oficial: 600 s).
-- Horário maior que a mediana dos 11 anteriores e no máximo 2 h no futuro.
-- Tamanho máximo de 64 KB. A cadeia válida é a de mais trabalho acumulado.
+## Blocos e prova de trabalho
+
+- O cabeçalho tem 81 bytes. Contém versão, hash anterior, raiz de Merkle, horário,
+  alvo compacto e nonce de 8 bytes.
+- O hash do cabeçalho em SHA-256 identifica o bloco. A prova de trabalho usa
+  Argon2id (RFC 9106), com 4 MiB de memória, uma iteração, um lane e sal
+  blokun/pow/v1. O resultado de 32 bytes precisa ser menor ou igual ao alvo.
+- O tamanho máximo do bloco é **256 KiB (262.144 bytes)**. O intervalo alvo é
+  600 segundos. A dificuldade é ajustada pelo LWMA sobre 60 blocos.
+- O horário deve superar a mediana dos 11 blocos anteriores e ficar no máximo
+  duas horas à frente do relógio do verificador.
+- Cada aparelho escolhe a cadeia válida com mais trabalho acumulado.
+  Em empate, o verificador mantém a cadeia que recebeu primeiro.
+
+Implementação em [block.js](../src/core/block.js) e [chain.js](../src/core/chain.js).
 
 ## Transações e assinaturas
 
-- Modelo UTXO com troco.
-- O txid não inclui as assinaturas. Cada entrada assina `H("blokun/sighash/v1" ‖ txid ‖ índice)`.
-- W-OTS+ sobre SHA-256, nível 5: n=32 bytes, w=256, 34 cadeias, assinatura de 1.120 bytes. Cada chave assina uma única vez.
-- Endereço: 32 bytes (SHA-256 da chave pública) mais 1 byte de tipo (1 = W-OTS+ simples). Cada saída grava `valor u64 ‖ tipo u8 ‖ endereço(32)`; tipo desconhecido é recusado, e tipos novos (2FA multisig, outra assinatura) entram como novo número sem mudar o formato.
-- Entrada: `txid anterior(32) ‖ índice u8 ‖ nAssinaturas u8 ‖ assinaturas`. 1 assinatura: o endereço recuperado tem de ser o dono. 2 assinaturas (tipo 2, 2FA com dois aparelhos): `H("blokun/addr2fa" ‖ endereço A ‖ endereço B)` tem de ser o dono. O número de assinaturas entra no txid.
-- Em texto: `tblk1` + base32(tipo ‖ endereço ‖ checksum de 4 bytes). O checksum cobre prefixo da rede + tipo + endereço, então um endereço da rede de testes não vale na oficial nem trocando o prefixo.
-- A rede oficial sobe para n=32 (nível 5 do NIST) e endereços de 32 bytes.
+- A cadeia usa UTXOs. Cada entrada referencia uma saída anterior por txid e
+  índice. O valor de entrada cobre as saídas e a diferença é a taxa.
+- O txid é SHA-256 da transação codificada sem as assinaturas. O número de
+  assinaturas de cada entrada integra essa codificação. Cada entrada assina o
+  hash com domínio blokun/sighash/v1, o txid e o índice da entrada.
+- W-OTS+ usa SHA-256, n = 32 bytes, w = 256, 34 cadeias e uma assinatura de
+  1.120 bytes. Cada chave é de uso único.
+- A saída grava valor u64, tipo u8 e endereço de 32 bytes. O tipo 1 usa uma
+  assinatura W-OTS+. O tipo 2 exige duas assinaturas e vincula os respectivos
+  endereços com o domínio blokun/addr2fa. Tipos desconhecidos são recusados.
+- A forma textual é blk1 seguido de base32 do tipo, endereço e checksum de
+  4 bytes. O checksum cobre também o prefixo da rede.
 
-## Rede
+Implementação em [tx.js](../src/core/tx.js), [wots.js](../src/core/wots.js) e
+[address.js](../src/core/address.js).
 
-- Eventos Nostr (NIP-01) em relays públicos. kind 4747 = bloco, 4748 = transação, etiqueta `t` = `blokun-teste-2`. Relay próprio (arquivo 24 h) em `relay/`.
-- Nenhum relay é confiável: cada bloco e cada assinatura são conferidos no aparelho.
-- Relay mentiroso ou bloco adulterado são recusados.
+## Transporte e pool
+
+Blocos e transações são distribuídos em eventos Nostr NIP-01, tipos 4747 e 4748,
+com a etiqueta t definida como blokun-1. Isso permite que o aparelho consulte
+vários relays. O aparelho valida os blocos e as assinaturas das transações
+separadamente dos envelopes de transporte. Os envelopes Nostr usam Schnorr
+secp256k1.
+
+A [Pool Blokun](POOL.md) usa os tipos 4749 para partes e 4750 para listas de
+endereços. A janela PPLNS usa 720 partes e a taxa da pool é de 2%. A coinbase
+paga os endereços diretamente na cadeia. A maturação das recompensas segue
+a mesma regra da mineração solo.
 
 ## Carteira
 
-- Frase de 9 palavras (proquint) → semente por PBKDF2-SHA256 (210 mil iterações).
-- Chaves cifradas com a senha (AES-GCM; chave da senha por PBKDF2, a trocar por Argon2id na Etapa 4).
-- Trava após 1 min fora da tela ou 5 min sem toque.
+- A frase de recuperação tem 17 palavras proquint. São 16 palavras de
+  16 bits que representam a semente de 256 bits e uma palavra de checksum
+  de 16 bits. A chave-mestra é derivada com PBKDF2-SHA256 em 210.000 iterações.
+- O PIN de seis dígitos deriva a chave de proteção local com PBKDF2-SHA256 em
+  310.000 iterações. A carteira usa AES-GCM para cifrar a frase e a chave-mestra
+  no aparelho.
+- O arquivo de endereços do minerador contém os endereços públicos da carteira
+  que o gerou. O minerador usa seus próprios dados para a publicação Nostr.
+
+Implementação em [seed.js](../src/core/seed.js) e [keys.js](../src/core/keys.js).
