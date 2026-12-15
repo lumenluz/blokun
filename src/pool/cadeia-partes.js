@@ -23,7 +23,7 @@ export const PARAMS_POOL = {
   facilidadeInicial: 10_000n, // primeira parte: 10.000 × mais fácil que um bloco (pool pequena começa em minutos); o ajuste corrige em poucas partes
   profTios: 3,              // um tio pode ter até 3 de altura abaixo
   maxFuturo: 4 * 3600 + 600, // folga maior que a regra fixa (bloco até 2 h no futuro + parte até 2 h depois): nunca decide sozinha
-  maxOrfas: 3000,           // partes esperando a anterior ou um tio (mais que uma janela inteira)
+  maxOrfas: 6000,           // partes esperando a anterior ou um tio (comporta histórico ampliado com bifurcações)
 };
 
 const ZERO32 = new Uint8Array(32);
@@ -46,6 +46,7 @@ export class CadeiaDePartes {
     this.porAltura = new Map();        // altura → [hex] (para achar tios sem varrer tudo)
     this.listas = new Map();           // raiz (hex) → [{tipo, addr}] — listas de endereços dos mineradores
     this.ponta = null;
+    this._ultimoRespiro = 0;
   }
 
   // ---------- consultas ----------
@@ -192,6 +193,14 @@ export class CadeiaDePartes {
       return { status: 'órfã', hex };
     }
 
+    if (typeof performance !== 'undefined' && typeof setTimeout === 'function') {
+      const agora = performance.now();
+      if (!this._ultimoRespiro) this._ultimoRespiro = agora;
+      else if (agora - this._ultimoRespiro >= 32) {
+        await new Promise((r) => setTimeout(r, 0));
+        this._ultimoRespiro = performance.now();
+      }
+    }
     const motivo = ancorada ? await this._conferirAncorada({ p, est, meta, header, ant }) : await this._conferir({ p, est, meta, header, ant, genesis });
     if (motivo) return { status: 'inválida', motivo, hex };
 
