@@ -8,7 +8,7 @@
 
 import { toHex, fromHex, toBase64, fromBase64 } from './bytes.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
-import { wotsKeygen, wotsSign, SIG_BYTES } from './wots.js';
+import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
 
@@ -43,6 +43,7 @@ export class KeyWallet {
   #paymentInProgress = false;
   #receiveRequest = Promise.resolve();
   #rescanInProgress = null;
+  #derivedAddresses = new Map();
 
   constructor(store) {
     this.store = store;
@@ -56,6 +57,7 @@ export class KeyWallet {
   get exists() { return !!(this.state.lock || this.state.masterHex); }
   get protected() { return !!this.state.lock; }
   get locked() { return this.protected && !this.master; }
+  get rescanning() { return this.#rescanInProgress !== null; }
   get phrase() { return this.secret?.phrase ?? this.state.phrase; }
 
   /** Define a senha: cifra frase + chave-mestra e apaga as versões abertas do armazenamento. */
@@ -131,6 +133,7 @@ export class KeyWallet {
 
   async _init(seed, phrase) {
     this.master = await deriveMaster(seed);
+    this.#derivedAddresses = new Map();
     this.state = EMPTY();
     this.state.phrase = phrase;
     this.state.masterHex = toHex(this.master);
@@ -147,6 +150,7 @@ export class KeyWallet {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     if (this.#rescanInProgress) return this.#rescanInProgress;
+    const derivedAddresses = this.#derivedAddresses;
     const run = (async () => {
       const owners = new Set();
       for (const u of chain?.utxo?.values?.() || []) if (u?.addrHex) owners.add(u.addrHex);
@@ -162,14 +166,18 @@ export class KeyWallet {
       let lastFound = -1;
       let checkedTo = begin;
       let found = 0;
+      const matches = [];
       let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
       for (let i = begin; i < limit && (i < targetMin || i - gapBase <= gap); i++) {
-        const k = await wotsKeygen(master, i);
-        this.#checkSession(master, state);
-        const hex = toHex(k.address);
+        let hex = derivedAddresses.get(i);
+        if (!hex) {
+          hex = toHex(await wotsLookupAddress(master, i));
+          this.#checkSession(master, state);
+          derivedAddresses.set(i, hex);
+        }
         if (owners.has(hex)) {
           if (!state.keys[hex]) found++;
-          state.keys[hex] ??= { index: i, used: null, label: 'recuperada' };
+          matches.push([hex, i]);
           gapBase = i;
           lastFound = i;
         }
@@ -181,8 +189,10 @@ export class KeyWallet {
           lastYield = performance.now();
         }
       }
+      this.#checkSession(master, state);
+      for (const [hex, index] of matches) state.keys[hex] ??= { index, used: null, label: 'recuperada' };
       if (lastFound >= 0) state.nextKey = Math.max(state.nextKey, lastFound + 1);
-      this._syncUsedFromChain(chain);
+      this._syncUsedFromChain(chain, { persist: false });
       if (Array.isArray(state.receive)) {
         state.receive = state.receive.filter((h) => !owners.has(h) && !state.keys[h]?.used);
       }
@@ -191,7 +201,7 @@ export class KeyWallet {
         ? checkedTo
         : Math.max(state.rescannedUpTo || 0, checkedTo);
       state.rescannedHeight = chainHeight;
-      if (markSynced) state.needsRescan = false;
+      if (typeof markSynced === 'function' ? markSynced() : markSynced) state.needsRescan = false;
       this.save();
       return lastFound + 1;
     })();
@@ -200,7 +210,7 @@ export class KeyWallet {
     finally { if (this.#rescanInProgress === run) this.#rescanInProgress = null; }
   }
 
-  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; }
+  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; this.#derivedAddresses = new Map(); }
 
   async newAddress(label = 'receber') {
     const { master, state } = this;
@@ -208,7 +218,9 @@ export class KeyWallet {
     const index = state.nextKey++;
     const k = await wotsKeygen(master, index);
     this.#checkSession(master, state);
-    state.keys[toHex(k.address)] = { index, used: null, label };
+    const hex = toHex(k.address);
+    this.#derivedAddresses.set(index, hex);
+    state.keys[hex] ??= { index, used: null, label };
     this.save();
     return k.address;
   }
@@ -236,7 +248,10 @@ export class KeyWallet {
       catch { /* registro local ilegível */ }
     }
     const fresh = this.state.receive.filter((h) => !seen.has(h) && !this.state.keys[h]?.used);
-    while (fresh.length < n) fresh.push(toHex(await this.newAddress('receber')));
+    while (fresh.length < n) {
+      const hex = toHex(await this.newAddress('receber'));
+      if (!seen.has(hex) && !this.state.keys[hex]?.used) fresh.push(hex);
+    }
     if (fresh.join() !== this.state.receive.join()) { this.state.receive = fresh; this.save(); }
     return fresh.map(fromHex);
   }
@@ -283,7 +298,7 @@ export class KeyWallet {
     if (!master || this.master !== master || this.state !== state) throw new Error('A sessão da carteira mudou');
   }
 
-  _syncUsedFromChain(chain) {
+  _syncUsedFromChain(chain, { persist = true } = {}) {
     if (!this.state?.keys || !chain?.allOutputs) return;
     let changed = false;
     const markSpentInputs = (tx) => {
@@ -306,7 +321,7 @@ export class KeyWallet {
     if (chain.mempool) {
       for (const m of chain.mempool.values()) markSpentInputs(m.tx);
     }
-    if (changed) this.save();
+    if (changed && persist) this.save();
   }
 
   async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
@@ -429,6 +444,7 @@ export class KeyWallet {
   importBackup(json) {
     const o = JSON.parse(json);
     if (o.blokunKeys !== 2 || !o.state) throw new Error('Arquivo não é um backup de chaves Blokun v2');
+    this.#derivedAddresses = new Map();
     this.state = o.state;
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null;

@@ -117,12 +117,20 @@ async function verify(engine, viewport, initial, upgrading = false) {
       console.log(`✓ ${engine.name()} ${viewport.width}px · carteira existente aberta no candidato com o mesmo PIN e as mesmas 17 palavras (${initial.build} → ${candidate.build})`);
     }
 
+    await button('Fechar carteira').click();
+    await button('Ocultar saldo').click();
+    assert.equal(await page.locator('.universe-balance-value').textContent(), '••••');
+    await button('Carteira').click();
+    assert.equal(await page.locator('.wallet-balance').textContent(), '•••• BLUN');
+
     online = false;
     assert.ok((await page.reload()).ok(), 'A PWA deve reabrir quando a origem retorna 503.');
     await verifyRelease(candidate.build);
     await openExisting();
+    await button('Mostrar saldo').click();
+    assert.notEqual(await page.locator('.universe-balance-value').textContent(), '••••');
     assert.deepEqual(errors, []);
-    console.log(`✓ ${engine.name()} ${viewport.width}px · abertura, PIN, 17 palavras, QR e reabertura com origem indisponível`);
+    console.log(`✓ ${engine.name()} ${viewport.width}px · abertura, PIN, 17 palavras, QR, saldo ocultável e reabertura com origem indisponível`);
   } finally { await browser.close(); }
 }
 

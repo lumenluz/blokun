@@ -104,8 +104,20 @@ export async function wotsSign(master, index, digest) {
   return concatBytes(pubSeed, ...parts);
 }
 
-/** Recupera o endereço a partir da assinatura — se bater com o dono, a assinatura é válida. */
 let fastCore = null;
+
+/** Deriva somente o endereço para buscas na carteira. As sementes ficam neste contexto. */
+export async function wotsLookupAddress(master, index) {
+  const { pubSeed, sk } = await keyMaterial(master, index);
+  const material = concatBytes(pubSeed, ...sk);
+  try {
+    const flat = (fastCore ||= chainWorkerCore()).publicKey(material, new Uint8Array(WOTS_LEN));
+    const pk = Array.from({ length: WOTS_LEN }, (_, i) => flat.subarray(i * WOTS_N, (i + 1) * WOTS_N));
+    return addressFromPk(pubSeed, pk);
+  } finally { material.fill(0); }
+}
+
+/** Recupera o endereço a partir da assinatura — se bater com o dono, a assinatura é válida. */
 export async function wotsAddressFromSig(sig, digest) {
   if (sig.length !== SIG_BYTES) throw new Error('Assinatura com tamanho inválido');
   const pubSeed = sig.slice(0, WOTS_N);
