@@ -75,7 +75,27 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   cleanup.add(()=>{if(poolTimer)clearInterval(poolTimer);});
   const fmtRate=v=>v>=1e6?(v/1e6).toLocaleString('pt-BR',{maximumFractionDigits:2})+' MH/s':v>=1e3?(v/1e3).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kH/s':Math.round(v).toLocaleString('pt-BR')+' H/s';
-  async function abrirSessao(){
+  async function esperarCadeia(cancelado, esperarPonta = false){
+    if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
+      for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(cancelado())return false;}
+      if(!ctx.net.synced)throw Error(t('Sincronize a cadeia antes de minerar'));
+    }
+    // Cadeia incompleta (ponta local com mais de 1 h e relays anunciando altura maior): minerar
+    // agora seria trabalhar em cima de um bloco velho. Espera chegar.
+    const behind=()=>{const ts=chain.tip?.header?.time||0;const rep=ctx.net?.reportedHeight||0;return Math.floor(Date.now()/1000)-ts>3600&&chain.height<rep-1;};
+    for(let i=0;i<120&&behind();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(cancelado())return false;}
+    if(behind())throw Error(`A cadeia ainda está chegando (#${chain.height} de #${ctx.net.reportedHeight}). Tente de novo em alguns minutos.`);
+    // Para a pool, aguarda também os últimos blocos recentes (menos de 1 h) chegarem antes de validar as partes.
+    if(esperarPonta){
+      const faltam=()=>{const rep=ctx.net?.reportedHeight||0;return ctx.net?.connected>0&&rep>0&&chain.height<rep-1;};
+      for(let i=0;i<20&&faltam();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(cancelado())return false;}
+    }
+    miningError='';
+    return true;
+  }
+  async function abrirSessao(reiniciar=false){
+    const semPonta=ctx.pool&&ctx.pool.pronta&&!ctx.pool.cadeia?.ponta&&ctx.pool.relay?.historicoVisto>0;
+    if(ctx.pool&&(reiniciar||semPonta)){ctx.pool.parar();ctx.pool=null;}
     if(ctx.pool)return ctx.pool;
     const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
     const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
@@ -89,17 +109,22 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return false;}
     if(!POOL_LIGADA()){if(!silencioso)toast(t('A pool abre em instantes · atualize a página daqui a pouco'),'err');return false;}
     poolBusy=true;miningError=t('Conectando à pool…');refresh();refreshPool();
+    let s=null;
     try{
-      const s=await abrirSessao();
-      for(let i=0;i<45&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
-      if(!s.pronta)throw Error(t('A pool não respondeu a tempo'));
+      const prontaCadeia=await esperarCadeia(()=>disposed||wallet.locked,true);
+      if(!prontaCadeia)return false;
+      miningError=t('Conectando à pool…');refresh();refreshPool();
+      s=await abrirSessao();
+      for(let i=0;i<90&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
+      if(!s.pronta){s.parar();if(ctx.pool===s)ctx.pool=null;throw Error(t('A pool não respondeu a tempo'));}
+      if(!s.cadeia.ponta&&s.relay.historicoVisto>0){s.parar();if(ctx.pool===s)ctx.pool=null;throw Error(t('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.'));}
       if(miner.running)miner.stop();
       miner.usarPool(s);
       miningError='';
       await toggleMining(true);
       return !!(miner.running||miningBusy);
     }catch(e){if(!silencioso)toast(e.message,'err');miner.usarPool(null);return false;}
-    finally{poolBusy=false;if(miningError==='Conectando à pool…')miningError='';refresh();refreshPool();}
+    finally{poolBusy=false;if(miningError===t('Conectando à pool…')||miningError.startsWith('Baixando a cadeia:'))miningError='';refresh();refreshPool();}
   }
   // A picareta minera na pool (padrão: o pequeno soma partes em vez de esperar meses por um bloco).
   // Se a pool não responder, minera sozinho para não deixar ninguém parado.
@@ -266,18 +291,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(miner.running){miner.stop();refresh();return;}
     miningBusy=true;miningError='';const token=++miningIntent;refresh();
     try{
-      if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
-        for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
-        if(!ctx.net.synced)throw Error(t('Sincronize a cadeia antes de minerar'));
-      }
-      // Cadeia incompleta (ponta local com mais de 1 h e relays anunciando altura maior): minerar
-      // agora seria trabalhar em cima de um bloco velho. Espera chegar.
-      {
-        const behind=()=>{const t=chain.tip?.header?.time||0;const rep=ctx.net?.reportedHeight||0;return Math.floor(Date.now()/1000)-t>3600&&chain.height<rep-1;};
-        for(let i=0;i<120&&behind();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(disposed||token!==miningIntent||wallet.locked)return;}
-        miningError='';
-        if(behind())throw Error(`A cadeia ainda está chegando (#${chain.height} de #${ctx.net.reportedHeight}). Tente de novo em alguns minutos.`);
-      }
+      const prontaCadeia=await esperarCadeia(()=>disposed||token!==miningIntent||wallet.locked,false);
+      if(!prontaCadeia)return;
       if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
       await miner.start({ threads: miningThreads() });
     }catch(e){miningError=e.message;miner.stop();}
