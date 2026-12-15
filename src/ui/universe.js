@@ -245,10 +245,22 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       let lines = owner.pcMiningAddresses;
       const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
         && new Set(lines).size === MINING_ADDRESS_COUNT;
-      const belongsToWallet = base && validShape && (await Promise.all(lines.map(async line => {
-        try { return wallet.isMine(toHex(await addressFromText(line))); } catch { return false; }
-      }))).every(Boolean);
-      if (!belongsToWallet) {
+      let reusable = false;
+      if (validShape) {
+        const usedOnChain = new Set();
+        for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs || []) if (o?.addr) usedOnChain.add(toHex(o.addr));
+        let free = 0;
+        const checks = await Promise.all(lines.map(async line => {
+          try {
+            const hex = toHex(await addressFromText(line));
+            if (!wallet.isMine(hex)) return false;
+            if (!usedOnChain.has(hex) && !wallet.state.keys[hex]?.used) free++;
+            return true;
+          } catch { return false; }
+        }));
+        reusable = checks.every(Boolean) && free >= 20;
+      }
+      if (!reusable) {
         lines = [];
         for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
           lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
