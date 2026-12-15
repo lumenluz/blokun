@@ -13,6 +13,26 @@ import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
+const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
+const PAYMENT_MISMATCH = 'Não foi possível conferir o pagamento guardado.';
+const PAYMENT_INPUTS_UNAVAILABLE = 'As moedas deste pagamento ainda não estão disponíveis na cadeia deste aparelho.';
+const HEX_ADDRESS = /^[a-f0-9]{64}$/;
+const OUTPUT_REF = /^([a-f0-9]{64}):(0|[1-9][0-9]{0,2})$/;
+
+function paymentTransaction(payment) {
+  const { inputs, to, amount, fee, change } = payment;
+  if (!HEX_ADDRESS.test(to) || !Number.isSafeInteger(amount) || amount <= 0 ||
+      !Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amount + fee) ||
+      (change && (!HEX_ADDRESS.test(change.addr) || !Number.isSafeInteger(change.value) || change.value <= 0)) ||
+      !Array.isArray(inputs) || !inputs.length || inputs.length > 40) throw new Error(PAYMENT_MISMATCH);
+  const outputs = [{ value: amount, addr: fromHex(to) }];
+  if (change) outputs.push({ value: change.value, addr: fromHex(change.addr) });
+  return { coinbase: null, outputs, inputs: inputs.map(({ key, addr }) => {
+    const ref = OUTPUT_REF.exec(key);
+    if (!ref || +ref[2] > 255 || !HEX_ADDRESS.test(addr)) throw new Error(PAYMENT_MISMATCH);
+    return { prevTxid: fromHex(ref[1]), prevIndex: +ref[2], sig: new Uint8Array(SIG_BYTES) };
+  }) };
+}
 
 // ---- senha (PIN): a frase e a chave-mestra ficam CIFRADAS no aparelho (AES-GCM 256, chave
 // derivada da senha com PBKDF2-SHA256). Sem a senha, quem pega o aparelho não assina nada.
@@ -287,10 +307,23 @@ export class KeyWallet {
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
   async pay(chain, toAddr, amount, fee = 0, options = {}) {
+    return this.#withPayment(() => this.#signPayment(chain, toAddr, amount, fee, options));
+  }
+
+  pendingPayments(channel) {
+    return (this.state.paymentIntents ?? []).filter(payment => payment.channel === channel)
+      .map(({ txidHex, amount, to, fee }) => ({ txidHex, amount, to, fee }));
+  }
+
+  async resumePayment(chain, txidHex, channel = null) {
+    return this.#withPayment(() => this.#resumePayment(chain, txidHex, channel));
+  }
+
+  async #withPayment(operation) {
     if (!this.master) throw new Error('Carteira trancada');
     if (this.#paymentInProgress) throw new Error('Já existe um pagamento sendo assinado');
     this.#paymentInProgress = true;
-    try { return await this.#signPayment(chain, toAddr, amount, fee, options); }
+    try { return await operation(); }
     finally { this.#paymentInProgress = false; }
   }
 
@@ -327,8 +360,10 @@ export class KeyWallet {
   async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
-    if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
-    if (addressAlreadyReceived(chain, toHex(toAddr))) throw new Error(ENDERECO_USADO);
+    const to = toHex(toAddr);
+    if (this.isMine(to)) throw new Error('Esse endereço é da sua própria carteira');
+    if (state.paymentIntents?.some(payment => payment.to === to)) throw new Error(PAYMENT_RESERVED);
+    if (addressAlreadyReceived(chain, to)) throw new Error(ENDERECO_USADO);
     // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
     this._syncUsedFromChain(chain);
     const c = this.coins(chain);
@@ -347,36 +382,83 @@ export class KeyWallet {
     }
     const total = Number(totalBig);
     if (totalBig < neededBig) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} kostab)`);
-    const outputs = [{ value: amount, addr: toAddr }];
     const change = total - amount - fee;
-    if (change > 0) outputs.push({ value: change, addr: await this.newAddress('troco') });
-    const tx = { coinbase: null, inputs: picked.map((u) => { const [h, i] = u.key.split(':'); return { prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(SIG_BYTES) }; }), outputs };
+    const payment = { t: Date.now(), amount, to, fee, channel, inputs: picked.map(({ key, addrHex }) => ({ key, addr: addrHex })) };
+    if (change > 0) payment.change = { value: change, addr: toHex(await this.newAddress('troco')) };
+    const tx = paymentTransaction(payment);
     const txid = await txidOf(tx);
-    const txidHex = toHex(txid);
+    payment.txidHex = toHex(txid);
     this.#checkSession(master, state);
-    // 1) marca todas as chaves como usadas por ESTA transação antes de assinar
     const keys = picked.map(({addrHex}) => state.keys[addrHex]);
-    for (const key of keys) key.used = txidHex;
+    if (keys.some(key => !key || key.used)) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
+    // A autorização original e as marcas W-OTS+ chegam juntas ao armazenamento.
+    const previousIntents = state.paymentIntents;
+    const previousMarks = keys.map(key => key.used);
+    state.paymentIntents = [payment, ...(previousIntents ?? [])];
+    for (const key of keys) key.used = payment.txidHex;
     try { this.save(); }
     catch (error) {
-      for (const key of keys) key.used = null;
+      keys.forEach((key, i) => { key.used = previousMarks[i]; });
+      state.paymentIntents = previousIntents;
       throw error;
     }
-    // 2) assina
-    for (let i = 0; i < picked.length; i++) {
+    this.#checkSession(master, state);
+    return this.#finishPayment(payment, tx, txid, keys, master, state);
+  }
+
+  async #resumePayment(chain, txidHex, channel) {
+    const { master, state } = this;
+    const payment = state.paymentIntents?.find(row => row.txidHex === txidHex && row.channel === channel);
+    if (!payment) throw new Error(PAYMENT_MISMATCH);
+    const tx = paymentTransaction(payment);
+    const txid = await txidOf(tx);
+    if (toHex(txid) !== txidHex) throw new Error(PAYMENT_MISMATCH);
+    const durable = this.store.load();
+    const keys = payment.inputs.map(({ addr }) => state.keys[addr]);
+    if (!durable?.paymentIntents?.some(row => row.txidHex === txidHex) ||
+        new Set(keys.map(key => key?.index)).size !== keys.length ||
+        payment.inputs.some(({ addr }, i) => keys[i]?.used !== txidHex || durable.keys?.[addr]?.used !== txidHex)) {
+      throw new Error(PAYMENT_MISMATCH);
+    }
+    const height = chain.txLoc.get(txidHex);
+    const known = chain.mempool.get(txidHex) ?? (height == null ? null : chain.entryAt(height)?.txs.find(row => row.txidHex === txidHex));
+    if (known) return this.#saveSignedPayment(payment, known.bytes, master, state);
+    if (addressAlreadyReceived(chain, payment.to)) throw new Error(ENDERECO_USADO);
+
+    const spent = chain._mempoolSpent();
+    let total = 0n;
+    for (const [i, { key, addr }] of payment.inputs.entries()) {
+      const output = chain._findOutput(key);
+      if (!output || spent.has(key) || (channel === 'internet' && output.unconfirmed) ||
+          (output.coinbase && chain.height + 1 - output.height < chain.net.coinbaseMaturity)) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
+      if (output.addrHex !== addr || !Number.isSafeInteger(keys[i].index) || keys[i].index < 0 ||
+          toHex(await wotsLookupAddress(master, keys[i].index)) !== addr) throw new Error(PAYMENT_MISMATCH);
+      total += BigInt(output.value);
+    }
+    if (total !== BigInt(payment.amount) + BigInt(payment.fee) + BigInt(payment.change?.value ?? 0)) throw new Error(PAYMENT_MISMATCH);
+    this.#checkSession(master, state);
+    return this.#finishPayment(payment, tx, txid, keys, master, state);
+  }
+
+  async #finishPayment(payment, tx, txid, keys, master, state) {
+    for (let i = 0; i < keys.length; i++) {
       const digest = await sighash(txid, i);
       this.#checkSession(master, state);
       tx.inputs[i].sig = await wotsSign(master, keys[i].index, digest);
     }
+    return this.#saveSignedPayment(payment, encodeTx(tx), master, state);
+  }
+
+  #saveSignedPayment({ t, txidHex, amount, to, fee, channel }, bytes, master, state) {
     this.#checkSession(master, state);
-    const bytes = encodeTx(tx);
-    const previous = state.sent;
-    const entry = { t: Date.now(), txidHex, bytes: toBase64(bytes), amount, to: toHex(toAddr), fee };
+    const previous = state.sent, previousIntents = state.paymentIntents;
+    const entry = { t, txidHex, bytes: toBase64(bytes), amount, to, fee };
     if (channel) entry.channel = channel;
-    state.sent = [entry, ...previous].slice(0, 100);
-    // Uma falha aqui mantém a reserva gravada e impede devolver dados que não podem ser reenviados.
+    state.sent = [entry, ...previous.filter(row => row.txidHex !== txidHex)].slice(0, 100);
+    state.paymentIntents = previousIntents.filter(row => row.txidHex !== txidHex);
+    // A gravação troca o pagamento preparado pelos bytes assinados de uma vez.
     try { this.save(); }
-    catch (error) { state.sent = previous; throw error; }
+    catch (error) { state.sent = previous; state.paymentIntents = previousIntents; throw error; }
     return { bytes, txidHex };
   }
 

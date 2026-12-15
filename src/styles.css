@@ -953,6 +953,9 @@ body.single-return .top .net{font-size:10px}
 .payment-address-actions .link,.payment-review .link{min-height:44px;padding-inline:0}
 .payment-form,.payment-review{display:grid;gap:12px;min-width:0}
 .payment-form[hidden],.payment-review[hidden]{display:none}
+.payment-resumes:not([hidden]){display:grid;gap:4px;justify-items:start}
+.payment-resumes:empty{display:none}
+.payment-resumes .link{min-height:44px;padding-inline:0;color:#dcc6a4}
 .payment-form label{display:grid;gap:6px;font:13px/1.3 var(--sans);color:#e4ded3}
 .payment-form input{box-sizing:border-box;min-height:44px;width:100%;min-width:0;border:1px solid var(--line2);border-radius:12px;padding:8px 12px;background:#101216;color:#f0ece4;font:16px var(--sans)}
 .payment-form input:focus-visible{outline:2px solid #c6b79a;outline-offset:2px}
