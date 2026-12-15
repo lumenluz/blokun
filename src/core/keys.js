@@ -42,6 +42,7 @@ export function memoryKeyStore() {
 export class KeyWallet {
   #paymentInProgress = false;
   #receiveRequest = Promise.resolve();
+  #rescanInProgress = null;
 
   constructor(store) {
     this.store = store;
@@ -120,7 +121,12 @@ export class KeyWallet {
   async restore(phrase, chain) {
     const seed = await phraseToSeed(phrase);
     await this._init(seed, await seedToPhrase(seed));
-    if (chain) await this.rescan(chain);
+    this.state.needsRescan = true;
+    this.save();
+    const hasChainData = !!chain && (chain.height === undefined
+      ? (chain.utxo?.size > 0 || chain.allOutputs?.size > 0)
+      : chain.height > 0 || (chain.mempool?.size || 0) > 0);
+    if (hasChainData) await this.rescan(chain);
   }
 
   async _init(seed, phrase) {
@@ -132,28 +138,58 @@ export class KeyWallet {
   }
 
   /**
-   * Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda.
-   * A carteira gera listas de 100 endereços de uma vez (minerador do PC, taxa e pool) e cada lista é usada
-   * em ordem, então pode haver até ~200 chaves seguidas sem moeda entre um uso e outro. Com 250 a busca
-   * atravessa uma lista inteira sem uso e ainda acha a próxima (achado da auditoria de 12/12).
+   * Reencontra moedas e histórico de uma semente restaurada: para depois de `gap` chaves seguidas sem uso.
+   * Varre UTXO, todas as saídas históricas da cadeia (para recuperar histórico já gasto e avançar nextKey
+   * sem reutilizar chaves W-OTS+) e a mempool. A carteira gera lotes de 100 endereços (minerPool, pool,
+   * minerador do PC), então um gap de 400 atravessa lotes sem uso e ainda alcança endereços seguintes.
    */
-  async rescan(chain, limit = 4000, gap = 250) {
+  async rescan(chain, limit = 4000, gap = 400, { onProgress = null, markSynced = false } = {}) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
-    const owners = new Set([...chain.utxo.values()].map((u) => u.addrHex));
-    let last = -1;
-    for (let i = 0; i < limit && i - last <= gap; i++) {
-      const k = await wotsKeygen(master, i);
-      this.#checkSession(master, state);
-      const hex = toHex(k.address);
-      if (owners.has(hex)) {
-        state.keys[hex] ??= { index: i, used: null, label: 'recuperada' };
-        last = i;
+    if (this.#rescanInProgress) return this.#rescanInProgress;
+    const run = (async () => {
+      const owners = new Set();
+      for (const u of chain?.utxo?.values?.() || []) if (u?.addrHex) owners.add(u.addrHex);
+      for (const outs of chain?.allOutputs?.values?.() || []) {
+        for (const o of outs || []) if (o?.addr) owners.add(toHex(o.addr));
       }
-    }
-    state.nextKey = Math.max(state.nextKey, last + 1);
-    this.save();
-    return last + 1;
+      for (const m of chain?.mempool?.values?.() || []) {
+        for (const o of m?.tx?.outputs || []) if (o?.addr) owners.add(toHex(o.addr));
+      }
+      let last = -1;
+      let found = 0;
+      let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
+      for (let i = 0; i < limit && i - last <= gap; i++) {
+        const k = await wotsKeygen(master, i);
+        this.#checkSession(master, state);
+        const hex = toHex(k.address);
+        if (owners.has(hex)) {
+          if (!state.keys[hex]) found++;
+          state.keys[hex] ??= { index: i, used: null, label: 'recuperada' };
+          last = i;
+        }
+        onProgress?.({ checked: i + 1, lastFound: last + 1, found });
+        if (typeof performance !== 'undefined' && typeof setTimeout === 'function' && performance.now() - lastYield >= 32) {
+          await new Promise((r) => setTimeout(r, 0));
+          this.#checkSession(master, state);
+          lastYield = performance.now();
+        }
+      }
+      state.nextKey = Math.max(state.nextKey, last + 1);
+      this._syncUsedFromChain(chain);
+      if (Array.isArray(state.receive)) {
+        state.receive = state.receive.filter((h) => !owners.has(h) && !state.keys[h]?.used);
+      }
+      if (markSynced) {
+        state.needsRescan = false;
+        state.rescannedHeight = chain?.height ?? 0;
+      }
+      this.save();
+      return last + 1;
+    })();
+    this.#rescanInProgress = run;
+    try { return await run; }
+    finally { if (this.#rescanInProgress === run) this.#rescanInProgress = null; }
   }
 
   wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; }
@@ -184,6 +220,7 @@ export class KeyWallet {
 
   async #receiveAddresses(chain, n, exclude) {
     const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
+    for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs || []) if (o?.addr) seen.add(toHex(o.addr));
     if (exclude) seen.add(exclude);
     for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
     for (const { bytes } of chain.savedPayments.values()) {
