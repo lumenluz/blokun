@@ -2,7 +2,7 @@ import { language, t, applyDocumentLanguage } from './ui/i18n.js';
 import { NOBLE_ARGON2_SRC } from './vendor/noble-argon2-src.js';
 import {shouldLock,transferDeadline} from './ui/session-lock.js';
 // Blokun — ponto de entrada (protocolo P2P pós-quântico).
-import { h, svgIcon } from './ui/dom.js';
+import { h, svgIcon, toast } from './ui/dom.js';
 import { logoSVG, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
@@ -331,21 +331,71 @@ async function boot() {
   if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
+  let rescanTimer = null, rescanRunning = false, lastRescanHeight = -1;
+  const chainCaughtUp = () => {
+    const net = ctx?.net;
+    if (!net?.running || net.connected <= 0 || !net.synced) return false;
+    if (chain.height <= 0 || chain.height < (net.reportedHeight || 0)) return false;
+    return !net.applyingBlocks && !net.blockQueue.length && !net.parentRequest && !net.parentTimer;
+  };
+  const scheduleAutoRescan = () => {
+    if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
+    if (!wallet.state.needsRescan || rescanRunning) return;
+    if (!chainCaughtUp()) {
+      clearTimeout(rescanTimer);
+      rescanTimer = null;
+      return;
+    }
+    if (rescanTimer && lastRescanHeight === chain.height) return;
+    clearTimeout(rescanTimer);
+    lastRescanHeight = chain.height;
+    rescanTimer = setTimeout(async () => {
+      rescanTimer = null;
+      if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
+      if (!wallet.state.needsRescan || rescanRunning || !chainCaughtUp()) return;
+      rescanRunning = true;
+      toast(t('Procurando moedas da carteira…'));
+      const targetHeight = chain.height;
+      try {
+        await wallet.rescan(chain, 4000, 400);
+        if (pageLeaving || locking || !wallet.ready || wallet.locked) return;
+        const done = chain.height === targetHeight && chainCaughtUp();
+        if (done) {
+          wallet.state.needsRescan = false;
+          wallet.state.rescannedHeight = chain.height;
+          wallet.save();
+          const bal = wallet.balance(chain);
+          const total = bal.spendable + bal.immature + bal.incoming;
+          toast(total > 0
+            ? t('Carteira sincronizada · {amount} BLUN encontrados', { amount: fmtLMN(total, 4) })
+            : t('Busca na cadeia concluída'), 'ok');
+        }
+        updateHeader();
+        scheduleHistory();
+      } catch (error) {
+        console.warn('[Blokun] falha ao re-escanear carteira:', error?.message || error);
+      } finally {
+        rescanRunning = false;
+        if (wallet.state.needsRescan) scheduleAutoRescan();
+      }
+    }, 2000);
+  };
+  ctx.scheduleAutoRescan = scheduleAutoRescan;
   ctx.net = new NostrSync(chain, {
     store: kv,
     retainFor: address => wallet.isMine(address),
-    onStatus: st => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
+    onStatus: st => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); scheduleAutoRescan(); },
   });
   ctx.setInternet = (enabled) => {
     if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
     kv.set('blokun.net.on', enabled ? '1' : '0');
-    if (enabled) ctx.net.start();
+    if (enabled) { ctx.net.start(); scheduleAutoRescan(); }
     else ctx.net.stop();
   };
   ctx.resumeInternet = () => {
     // A internet é o único meio do Blokun: sempre ligada (o próprio aparelho cuida do sinal).
     kv.set('blokun.net.on', '1');
-    if (wallet.ready && wallet.protected && !wallet.locked) ctx.net.start();
+    if (wallet.ready && wallet.protected && !wallet.locked) { ctx.net.start(); scheduleAutoRescan(); }
   };
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
   const seenRecv = new Set();
@@ -399,6 +449,7 @@ async function boot() {
   chain.onChange(() => {
     updateHeader();
     scheduleHistory();
+    scheduleAutoRescan();
   });
   render();
   ctx.resumeInternet();
