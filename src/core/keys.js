@@ -104,7 +104,7 @@ export class KeyWallet {
     if (!this.protected || !this.master) return;
     try {
       this.state.minerPool = this.state.minerPool || [];
-      while (this.master && this.state.minerPool.length < 100) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
+      while (this.master && this.state.minerPool.length < 16) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
       this.save();
     } finally { this.closeSession(); }
   }
@@ -140,10 +140,10 @@ export class KeyWallet {
   /**
    * Reencontra moedas e histórico de uma semente restaurada: para depois de `gap` chaves seguidas sem uso.
    * Varre UTXO, todas as saídas históricas da cadeia (para recuperar histórico já gasto e avançar nextKey
-   * sem reutilizar chaves W-OTS+) e a mempool. A carteira gera lotes de 100 endereços (minerPool, pool,
-   * minerador do PC), então um gap de 400 atravessa lotes sem uso e ainda alcança endereços seguintes.
+   * sem reutilizar chaves W-OTS+) e a mempool. Suporta busca progressiva (`start` e `minIndex`) para
+   * atravessar grandes lacunas deixadas por lotes antigos de mineração/pool sem uso.
    */
-  async rescan(chain, limit = 4000, gap = 400, { onProgress = null, markSynced = false } = {}) {
+  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false } = {}) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     if (this.#rescanInProgress) return this.#rescanInProgress;
@@ -156,36 +156,44 @@ export class KeyWallet {
       for (const m of chain?.mempool?.values?.() || []) {
         for (const o of m?.tx?.outputs || []) if (o?.addr) owners.add(toHex(o.addr));
       }
-      let last = -1;
+      const begin = Math.max(0, Math.trunc(start || 0));
+      const targetMin = Math.min(limit, Math.max(begin, Math.trunc(minIndex || 0)));
+      let gapBase = begin - 1;
+      let lastFound = -1;
+      let checkedTo = begin;
       let found = 0;
       let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
-      for (let i = 0; i < limit && i - last <= gap; i++) {
+      for (let i = begin; i < limit && (i < targetMin || i - gapBase <= gap); i++) {
         const k = await wotsKeygen(master, i);
         this.#checkSession(master, state);
         const hex = toHex(k.address);
         if (owners.has(hex)) {
           if (!state.keys[hex]) found++;
           state.keys[hex] ??= { index: i, used: null, label: 'recuperada' };
-          last = i;
+          gapBase = i;
+          lastFound = i;
         }
-        onProgress?.({ checked: i + 1, lastFound: last + 1, found });
+        checkedTo = i + 1;
+        onProgress?.({ index: checkedTo, checked: i - begin + 1, target: Math.min(limit, Math.max(targetMin, gapBase + gap + 1)), lastFound: lastFound + 1, found });
         if (typeof performance !== 'undefined' && typeof setTimeout === 'function' && performance.now() - lastYield >= 32) {
           await new Promise((r) => setTimeout(r, 0));
           this.#checkSession(master, state);
           lastYield = performance.now();
         }
       }
-      state.nextKey = Math.max(state.nextKey, last + 1);
+      if (lastFound >= 0) state.nextKey = Math.max(state.nextKey, lastFound + 1);
       this._syncUsedFromChain(chain);
       if (Array.isArray(state.receive)) {
         state.receive = state.receive.filter((h) => !owners.has(h) && !state.keys[h]?.used);
       }
-      if (markSynced) {
-        state.needsRescan = false;
-        state.rescannedHeight = chain?.height ?? 0;
-      }
+      const chainHeight = chain?.height ?? 0;
+      state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight)
+        ? checkedTo
+        : Math.max(state.rescannedUpTo || 0, checkedTo);
+      state.rescannedHeight = chainHeight;
+      if (markSynced) state.needsRescan = false;
       this.save();
-      return last + 1;
+      return lastFound + 1;
     })();
     this.#rescanInProgress = run;
     try { return await run; }
@@ -401,14 +409,16 @@ export class KeyWallet {
     return out.slice(0, limit);
   }
 
-  /** Chave dedicada para receber a recompensa de mineração. */
+  /** Chave dedicada para receber a recompensa de mineração (reaproveita antes as pré-geradas ao trancar). */
   async minerAddress() {
-    if (!this.master) { // trancada: usa chaves já preparadas
-      const hex = this.state.minerPool?.shift();
-      if (!hex) throw new Error('Carteira trancada');
-      this.save();
-      return fromHex(hex);
+    while (this.state.minerPool?.length) {
+      const hex = this.state.minerPool.shift();
+      if (hex && !this.state.keys[hex]?.used) {
+        this.save();
+        return fromHex(hex);
+      }
     }
+    if (!this.master) throw new Error('Carteira trancada');
     return this.newAddress('minerar');
   }
 
