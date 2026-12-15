@@ -27,7 +27,14 @@ publicação bem-sucedida enquanto a correção passa novamente pela validação
 | Regressões de protocolo e carteira | Emissão, assinaturas, pagamentos, travamento, recuperação, reorganizações, relay e divisão da pool. | `npm test` após `npm ci --prefix relay` |
 | Carga e queda do relay | WebSockets reais no relay do projeto em loopback. Todos recebem o mesmo histórico. O processo é interrompido e o teste comprova a recuperação com a mesma base SQLite. O relatório inclui p95 e pior tempo em cada onda. | `node sim/relay-carga.mjs 1000` |
 | Cenários de escala | 30 dias virtuais, de 1.000 a 1 bilhão de clientes modelados, com duas interrupções e ondas de reconexão. Mede demanda, fila e volume excedente sob a capacidade informada. | `node sim/capacidade.mjs 60000` |
-| Pacote web | Chromium desktop e WebKit móvel. Abre a versão que seria publicada, cria uma carteira com PIN, confere 17 palavras e o QR de recebimento, depois reabre pelo cache durante indisponibilidade da origem. | `npm run build` e `node sim/pwa-release.mjs` após instalar Chromium e WebKit |
+| Pacote web | Chromium desktop e WebKit móvel. Cria carteira com PIN, confere 17 palavras e QR. O filtro também cria uma carteira na versão que está no ar e abre os mesmos dados na candidata com o PIN anterior, preservando as 17 palavras. Cada cenário reabre pelo cache com a origem indisponível. | `npm run build` e `node sim/pwa-release.mjs [pasta-da-versão-publicada]` após instalar Chromium e WebKit |
+
+O GitHub usa somente os arquivos estáticos de `blokun.org` como ponto de
+partida da atualização. As carteiras são fictícias e vivem em contextos
+isolados de teste, servidos em loopback. O candidato precisa assumir o cache
+da PWA e reabrir a carteira criada na versão publicada sem limpar dados do
+navegador. Alterações de PIN e armazenamento também exigem testes próprios de
+cópias antigas, falhas de gravação e pagamentos pendentes antes de publicar.
 
 No modelo de escala, cada cliente faz uma consulta a cada cinco minutos.
 As duas quedas duram cinco minutos cada e a retomada é distribuída ao longo
