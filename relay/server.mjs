@@ -60,10 +60,18 @@ function alvoRedeBanco() {
     return alvo > 0n ? alvo : null;
   } catch { return null; }
 }
+const ZERO_HEX = '0'.repeat(64);
 async function verificarParte(b) {
   try {
     const meta = extrairMetaParte(b);
     if (!meta) return 'meta da parte';
+    const altura = u32(meta, 33);
+    const antHex = Buffer.from(meta.subarray(1, 33)).toString('hex');
+    if (altura === 0) {
+      if (antHex !== ZERO_HEX) return 'parte inicial com anterior preenchido';
+    } else if (!sql.exec('SELECT 1 FROM events WHERE kind = 4749 AND x = ? LIMIT 1', antHex).toArray().length) {
+      return 'parte anterior desconhecida no relay';
+    }
     const cab = b.subarray(1, 82);
     const alvo = alvoDe(u32(meta, 69));
     let alvoRede = alvoDe(u32(cab, 69));
