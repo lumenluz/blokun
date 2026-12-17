@@ -46,6 +46,12 @@ jobs:
             curl --fail --silent --show-error --max-time 60 --retry 2 "https://blokun.org/$f" --output "dist/$f"
           done
           (cd dist && sha256sum --check --strict blokun-minerador-pool-windows-x64.zip.sha256)
+          # Pacote Linux: mantém o publicado quando existir e conferir; sem ele, o site segue sem o arquivo.
+          if curl --fail --silent --max-time 120 --retry 2 https://blokun.org/blokun-official-miner-linux-x64.tar.gz --output dist/blokun-official-miner-linux-x64.tar.gz \
+            && curl --fail --silent --max-time 20 https://blokun.org/blokun-official-miner-linux-x64.tar.gz.sha256 --output dist/blokun-official-miner-linux-x64.tar.gz.sha256 \
+            && (cd dist && sha256sum --check --strict blokun-official-miner-linux-x64.tar.gz.sha256); then :; else
+            rm -f dist/blokun-official-miner-linux-x64.tar.gz dist/blokun-official-miner-linux-x64.tar.gz.sha256
+          fi
           npm run build
           publicado=$(curl --fail --silent --show-error --max-time 20 https://blokun.org/blokun.html.sha256 | cut -d ' ' -f 1)
           local=$(cut -d ' ' -f 1 dist/blokun.html.sha256)

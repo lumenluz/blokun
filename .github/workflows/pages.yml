@@ -36,10 +36,14 @@ jobs:
         with:
           name: blokun-minerador-pool-windows-x64
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: blokun-official-miner-linux-x64
+          path: dist
       - run: npm run build
       - name: Conferir o ZIP e o hash da versão candidata
         run: |
-          (cd dist && sha256sum --check --strict blokun.html.sha256 blokun-minerador-pool-windows-x64.zip.sha256)
+          (cd dist && sha256sum --check --strict blokun.html.sha256 blokun-minerador-pool-windows-x64.zip.sha256 blokun-official-miner-linux-x64.tar.gz.sha256)
           node tests/native-pool-package.test.mjs dist/blokun-minerador-pool-windows-x64.zip "$RUNNER_TEMP/blokun-minerador-pool-teste.zip"
       - run: npm ci --prefix sim --no-audit --no-fund
       - run: npx --prefix sim playwright install --with-deps chromium webkit
