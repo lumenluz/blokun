@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mercado · teste</title>
+<link rel="stylesheet" href="../../src/styles.css">
+<script src="../../src/vendor/noble-schnorr.js"></script>
+</head><body class="product-shell"><main id="app"></main>
+<script type="module">
+// Página só de teste: monta o mercado com uma chave Nostr de teste, como dentro da carteira.
+import { marketView } from '../../src/ui/market.js';
+const hex = new URLSearchParams(location.search).get('sk');
+const sk = Uint8Array.from(hex.match(/../g).map((b) => parseInt(b, 16)));
+document.getElementById('app').append(marketView({ net: { sk } }, new Set()));
+window.__pronto = true;
+</script></body></html>
