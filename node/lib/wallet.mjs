@@ -182,7 +182,7 @@ export class ExchangeWallet {
     if (!seed) throw werr(RPC.WALLET_PASSPHRASE_INCORRECT, 'Error: The wallet passphrase entered was incorrect.');
     await this.#unlockWith(seed);
     clearTimeout(this.unlockTimer);
-    const ms = Math.min(Math.max(1, seconds), 100_000_000) * 1000;
+    const ms = Math.min(Math.max(1, seconds) * 1000, 2 ** 31 - 1); // timers cap at ~24.8 days
     this.unlockTimer = setTimeout(() => this.lock(), ms);
     this.unlockTimer.unref?.();
     this.unlockedUntil = now() + Math.ceil(ms / 1000);
@@ -304,7 +304,7 @@ export class ExchangeWallet {
   }
 
   /** Marks keys whose outputs were spent by transactions this wallet did not sign (shared seed). */
-  syncUsedFromChain() {
+  syncUsedFromChain(fromHeight = 0) {
     const marks = [];
     const check = (t) => {
       if (t.tx.coinbase) return;
@@ -315,7 +315,7 @@ export class ExchangeWallet {
         if (this.keys.has(a) && !this.used.has(a) && !marks.some((m) => m.a === a)) marks.push({ t: 'spentelsewhere', a, txid: t.txidHex, c: now() });
       }
     };
-    for (const hex of this.chain.best) for (const t of this.chain.entries.get(hex).txs) check(t);
+    for (let h = Math.max(0, fromHeight); h < this.chain.best.length; h++) for (const t of this.chain.entries.get(this.chain.best[h]).txs) check(t);
     for (const m of this.chain.mempool.values()) check(m);
     if (marks.length) this.#commitSync(...marks);
     return marks.length;

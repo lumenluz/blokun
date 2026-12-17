@@ -65,6 +65,10 @@ npm run build     # gera dist/ (app de arquivo único + PWA)
 npm run dev       # servidor local em http://localhost:5173
 ```
 
+## Corretoras e custódia
+
+O `blokund` é um nó completo com JSON-RPC compatível com o Bitcoin Core, carteira de corretora feita para chaves pós-quânticas de uso único, assinador offline para carteira fria e imagem Docker. Guia de integração (inglês): [docs/EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md) · resumo em [node/README.md](node/README.md).
+
 ## Próximos passos
 
 - Carteira com endereços 2FA (segundo aparelho) usando o tipo que o consenso já aceita.

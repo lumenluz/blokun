@@ -6,7 +6,7 @@ import { Chain } from '../../src/core/chain.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, compactToTarget } from '../../src/core/block.js';
 import { decodeTx, txidOf } from '../../src/core/tx.js';
 import { toHex, fromHex } from '../../src/core/bytes.js';
-import { NostrSync } from '../../src/transport/nostr.js';
+import { NostrSync, TX_BUDGET } from '../../src/transport/nostr.js';
 import { verifyBootstrap } from '../../miner/chain-bootstrap.mjs';
 import { BlockFile, KV } from './storage.mjs';
 import { GENESIS } from './networks.mjs';
@@ -72,12 +72,15 @@ export class BlokunNode {
     this.chain.onChange((ev) => this.#onChain(ev));
     const kv = new KV(join(cfg.datadir, 'relays.json'));
     if (cfg.relays.length) {
+      // A server verifies third-party payments on worker threads: a larger budget than the phone app.
+      // (The app's "retainFor" priority is not used: it stores at most 256 pending payments.)
+      TX_BUDGET.perSecond = 200;
+      TX_BUDGET.burst = 1000;
       this.sync = new NostrSync(this.chain, {
         relays: cfg.relays,
         WebSocketImpl: WebSocket,
         store: kv,
         gapMs: cfg.publishGapMs,
-        retainFor: (addrHex) => !!this.wallet?.isMine(addrHex),
       });
       this.sync.start();
       this.log('info', `Relays: ${cfg.relays.join(', ')}`);
@@ -87,7 +90,14 @@ export class BlokunNode {
     if (this.wallet) {
       for (const bytes of await this.wallet.resumeIntents()) await this.chain.addTx(bytes).catch(() => null);
       this.#every(60_000, () => this.rebroadcast());
-      this.#every(30_000, () => { if (this.synced) this.wallet.syncUsedFromChain(); });
+      // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
+      // full scan once caught up, then the recent window every 30 s.
+      let fullScan = false;
+      this.#every(30_000, () => {
+        if (!this.synced) return;
+        this.wallet.syncUsedFromChain(fullScan ? this.chain.height - 500 : 0);
+        fullScan = true;
+      });
     }
   }
 

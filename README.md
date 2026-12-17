@@ -55,6 +55,10 @@ npm run build     # builds dist/ (single-file app + PWA)
 npm run dev       # local server at http://localhost:5173
 ```
 
+## Exchanges and custodians
+
+`blokund` is a full node with a Bitcoin Core-compatible JSON-RPC, an exchange wallet built for one-time post-quantum keys, an offline signer for cold storage and a Docker image. Integration guide: [docs/EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md).
+
 ## Next steps
 
 - Wallet support for 2FA addresses (second device), using the type consensus already accepts.
