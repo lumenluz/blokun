@@ -13,6 +13,7 @@ import { scanBlockSignature, scanPublicationKeys } from './scan-mining.js';
 import { scanPoolPanel } from './scan-pool.js';
 import { donationBox } from './donation.js';
 import { rotaDe, linkPublico, lerRota } from './scan-route.js';
+import { networkPanel } from './scan-network.js';
 const lerRotaHash = () => lerRota(location.hash);
 
 const UNIT = 'BLUN';
@@ -149,10 +150,12 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
     };
     q.onkeydown = (e) => { if (e.key === 'Enter') void go(); };
     const statsHost = h('div', {}), list = h('div', { class: 'tp-list' }), queue = h('p', { class: 'tp-queue' });
+    const rede = networkPanel(ctx, (text) => open({ kind: 'addr', text }));
     let shown = 20;
     const more = h('button', { type: 'button', class: 'tp-more', onclick: () => { shown += 50; paint(); } });
     const paint = () => {
       statsHost.replaceChildren(stats(chain));
+      rede.pintar();
       const rows = [], faltam = [];
       const last = Math.max(0, chain.height - shown + 1);
       for (let i = chain.height; i >= last; i--) {
@@ -194,12 +197,13 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
       const m = chain.mempool.size;
       queue.textContent = m ? t(m === 1 ? '{count} pagamento esperando o próximo bloco' : '{count} pagamentos esperando o próximo bloco', { count: n(m) }) : t('Nenhum pagamento esperando bloco');
     };
-    offHome = chain.onChange(paint);
+    const offPaint = chain.onChange(paint);
+    offHome = () => { offPaint?.(); rede.parar(); };
     paint();
     return h('div', { class: 'tp-home' },
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
       h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
-      h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, t('Todos os blocos')), queue),
+      h('div', { class: 'tp-main' }, rede.element, h('div', { class: 'tp-section' }, h('h2', {}, t('Todos os blocos')), queue),
         h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, t('bloco')), h('span', {}, t('conteúdo')), h('span', {}, t('minerador')), h('span', {}, t('programa')), h('span', {}, t('intervalo')), h('span', {}, t('recompensa')), h('span', {}, 'hash'), h('span', {}, t('quando'))),
         list, more, donate));
   }

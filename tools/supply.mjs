@@ -32,7 +32,7 @@ const blun = (k) => { const s = k.toString().padStart(9, '0'); const int = s.sli
 // Teto da emissão até a altura h (recompensas cheias de todos os blocos), para conferência.
 function tetoEmissao(h) {
   let total = 0n;
-  for (let a = 1; a <= h; a++) total += REWARD >> BigInt(Math.floor(a / HALVING));
+  for (let a = 1; a <= h; a++) total += REWARD >> BigInt(Math.floor((a - 1) / HALVING)); // igual a blockReward() em src/core/params.js
   return total;
 }
 
