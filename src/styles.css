@@ -1647,3 +1647,5 @@ body.single-return .top .net{font-size:10px}
 .nw-bar>i{display:block;height:100%;border-radius:4px;background:#e7c27f}
 @media(max-width:600px){.nw-rich-row{grid-template-columns:24px minmax(0,1fr) auto;gap:8px}.nw-rich-row .nw-bar,.nw-rich-row small{display:none}}
 .tp-note{margin:0;color:#8f918e;font:400 12px/1.5 var(--sans)}
+.wallet-miner-text{display:grid;gap:2px;min-width:0}
+.wallet-miner-title{font:600 13px/1.3 var(--sans);color:#e6dcc6;letter-spacing:.01em}

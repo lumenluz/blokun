@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
-import { h, svgIcon, toast, downloadBlob } from './dom.js';
+import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressFromText, addressToText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
@@ -15,7 +15,7 @@ import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
-import { downloadPoolBase, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses } from './native-pool-download.js';
+import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, serverMinerCommand } from './native-pool-download.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -192,6 +192,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
   const poolDownloadHash = poolZipChecksum();
+  const linuxMinerDownloadHash = linuxMinerChecksum();
   const poolDownloadShortcut = poolDownloadHash ? createPoolDownloadButton(true) : null;
   const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, poolDownloadShortcut);
 
@@ -270,6 +271,37 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     return button;
   }
 
+  // Os mesmos 100 endereços públicos de mineração do computador (reaproveitados enquanto houver 20 livres).
+  async function miningAddresses(owner) {
+    let lines = owner.pcMiningAddresses;
+    const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
+      && new Set(lines).size === MINING_ADDRESS_COUNT;
+    let reusable = false;
+    if (validShape) {
+      const usedOnChain = new Set();
+      for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs || []) if (o?.addr) usedOnChain.add(toHex(o.addr));
+      let free = 0;
+      const checks = await Promise.all(lines.map(async line => {
+        try {
+          const hex = toHex(await addressFromText(line));
+          if (!wallet.isMine(hex)) return false;
+          if (!usedOnChain.has(hex) && !wallet.state.keys[hex]?.used) free++;
+          return true;
+        } catch { return false; }
+      }));
+      reusable = checks.every(Boolean) && free >= 20;
+    }
+    if (!reusable) {
+      lines = [];
+      for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
+        lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
+      }
+      owner.pcMiningAddresses = lines;
+      wallet.save();
+    }
+    return lines;
+  }
+
   async function downloadPcMiner(button, withProgram, note = null) {
     if (pcMinerBusy) return;
     if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
@@ -283,32 +315,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     try {
       const base = withProgram ? await downloadPoolBase(poolDownloadHash) : null;
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      let lines = owner.pcMiningAddresses;
-      const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
-        && new Set(lines).size === MINING_ADDRESS_COUNT;
-      let reusable = false;
-      if (validShape) {
-        const usedOnChain = new Set();
-        for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs || []) if (o?.addr) usedOnChain.add(toHex(o.addr));
-        let free = 0;
-        const checks = await Promise.all(lines.map(async line => {
-          try {
-            const hex = toHex(await addressFromText(line));
-            if (!wallet.isMine(hex)) return false;
-            if (!usedOnChain.has(hex) && !wallet.state.keys[hex]?.used) free++;
-            return true;
-          } catch { return false; }
-        }));
-        reusable = checks.every(Boolean) && free >= 20;
-      }
-      if (!reusable) {
-        lines = [];
-        for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
-          lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
-        }
-        owner.pcMiningAddresses = lines;
-        wallet.save();
-      }
+      const lines = await miningAddresses(owner);
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       const file = ['# Blokun · endereços públicos de mineração', ...lines];
       if (base) {
@@ -328,12 +335,44 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
   }
 
+  async function copyServerCommand(button, note) {
+    if (pcMinerBusy) return;
+    if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
+    const owner = wallet.state;
+    pcMinerBusy = true;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const lines = await miningAddresses(owner);
+      if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+      await copyText(serverMinerCommand(lines, linuxMinerDownloadHash, location.origin));
+      note.textContent = t('Cole no terminal do servidor (ou no script de início do vast.ai). Só leva endereços públicos.');
+    } catch (error) {
+      toast(t(error.message), 'err');
+    } finally {
+      pcMinerBusy = false;
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
+
+  function serverMinerRow() {
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Servidor Linux com placa NVIDIA · vast.ai e similares'));
+    const label = t('Copiar comando para servidor');
+    const button = h('button', { type: 'button', class: 'material-command wallet-miner-download', title: label, 'aria-label': label },
+      materialIcon('terminal', 27),
+      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('copy', 12)));
+    button.addEventListener('click', () => copyServerCommand(button, note));
+    return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note));
+  }
+
   function pcMinerPanel() {
     const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 100 endereços'));
     const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
     return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
       poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton(false, note), note) : '',
+      linuxMinerDownloadHash ? serverMinerRow() : '',
       addresses);
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});

@@ -71,3 +71,35 @@ export function poolZipWithAddresses(base, lines) {
   return new Blob([base.subarray(0, directoryOffset), local, data, base.subarray(directoryOffset, end), central, footer],
     { type: 'application/zip' });
 }
+
+export const LINUX_PACKAGE = 'blokun-official-miner-linux-x64.tar.gz';
+
+export function linuxMinerChecksum() {
+  const hash = document.querySelector('meta[name="blokun-linux-miner-sha256"]')?.content;
+  return location.protocol !== 'file:' && /^[a-f0-9]{64}$/.test(hash ?? '') ? hash : null;
+}
+
+/**
+ * Comando de uma linha para servidor Linux (vast.ai e afins): baixa o pacote oficial, confere o SHA-256
+ * publicado no site, grava só os endereços PÚBLICOS desta carteira e começa a minerar com a placa.
+ * Nenhuma chave ou palavra vai junto. Pode ser colado de novo: mantém o estado salvo do minerador.
+ */
+export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org') {
+  if (!/^[a-f0-9]{64}$/.test(checksum ?? '')) throw new Error('Pacote do minerador indisponível.');
+  const addresses = lines.filter((line) => line.startsWith('blk1') || line.startsWith('tblk1'));
+  if (addresses.length !== MINING_ADDRESS_COUNT || addresses.some((a) => !/^t?blk1[a-z0-9]+$/.test(a))) {
+    throw new Error('Endereços de mineração inválidos.');
+  }
+  if (!/^https?:\/\/[a-z0-9.:-]+$/i.test(origin)) throw new Error('Endereço do site inválido.');
+  const url = `${origin}/${LINUX_PACKAGE}`;
+  return [
+    `T="$(mktemp)"`,
+    `{ curl -fsSL ${url} -o "$T" || wget -qO "$T" ${url}; }`,
+    `echo "${checksum}  $T" | sha256sum -c --status`,
+    `tar xzf "$T" -C "$HOME"`,
+    `rm -f "$T"`,
+    `cd "$HOME/blokun-official-miner"`,
+    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.join(' ')} > miner/enderecos.txt`,
+    `./minerar-gpu.sh`,
+  ].join(' && ');
+}

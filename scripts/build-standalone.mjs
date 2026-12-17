@@ -91,6 +91,11 @@ if (!testnet && existsSync(poolZip)) {
   const poolHash = createHash('sha256').update(readFileSync(poolZip)).digest('hex');
   html = html.replace('</head>', '<meta name="blokun-pool-zip-sha256" content="' + poolHash + '" />\n</head>');
 }
+const linuxMiner = join(DIST, 'blokun-official-miner-linux-x64.tar.gz');
+if (!testnet && existsSync(linuxMiner)) {
+  const linuxHash = createHash('sha256').update(readFileSync(linuxMiner)).digest('hex');
+  html = html.replace('</head>', '<meta name="blokun-linux-miner-sha256" content="' + linuxHash + '" />\n</head>');
+}
 
 // Deterministic source/build fingerprint; not the final self-referential file hash.
 const buildId=createHash('sha256').update(html).digest('hex').slice(0,16);
