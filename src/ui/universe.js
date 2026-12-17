@@ -193,7 +193,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
   const poolDownloadHash = poolZipChecksum();
   const linuxMinerDownloadHash = linuxMinerChecksum();
-  const poolDownloadShortcut = poolDownloadHash ? createPoolDownloadButton(true) : null;
+  // Dois caminhos separados na tela inicial: baixar para o próprio PC ou minerar num servidor na nuvem.
+  const poolDownloadShortcut = poolDownloadHash ? h('div', { class: 'universe-miner-shortcuts', role: 'group', 'aria-label': t('Minerador') },
+    createPoolDownloadButton(true),
+    linuxMinerDownloadHash ? h('span', { class: 'universe-miner-shortcuts-divider', 'aria-hidden': 'true' }) : '',
+    linuxMinerDownloadHash ? createCloudShortcut() : '') : null;
   const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, poolDownloadShortcut);
 
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
@@ -265,7 +269,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       class: shortcut ? 'universe-pool-download-shortcut' : 'material-command wallet-miner-download',
     }, shortcut ? [
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, icon),
-      h('span', { class: 'universe-pool-download-caption' }, t('Baixar Minerador')),
+      h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Baixar Minerador')), h('small', {}, t('no seu PC · Windows'))),
     ] : icon);
     button.addEventListener('click', () => downloadPcMiner(button, true, note));
     return button;
@@ -335,6 +339,16 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
   }
 
+  function createCloudShortcut() {
+    const label = t('Minerar na nuvem: copiar comando para servidor Linux (vast.ai e similares)');
+    const button = h('button', { type: 'button', title: label, 'aria-label': label, class: 'universe-pool-download-shortcut universe-cloud-shortcut' },
+      h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, materialIcon('terminal', 14),
+        h('span', { class: 'wallet-miner-arrow' }, svgIcon('copy', 8))),
+      h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Minerar na Nuvem')), h('small', {}, t('servidor · vast.ai'))));
+    button.addEventListener('click', () => copyServerCommand(button, null));
+    return button;
+  }
+
   async function copyServerCommand(button, note) {
     if (pcMinerBusy) return;
     if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
@@ -346,7 +360,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const lines = await miningAddresses(owner);
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       await copyText(serverMinerCommand(lines, linuxMinerDownloadHash, location.origin));
-      note.textContent = t('Cole no terminal do servidor (ou no script de início do vast.ai). Só leva endereços públicos.');
+      const dica = t('Cole no terminal do servidor (ou no script de início do vast.ai). Só leva endereços públicos.');
+      if (note) note.textContent = dica;
+      else toast(dica, 'ok', 6000);
     } catch (error) {
       toast(t(error.message), 'err');
     } finally {
@@ -606,7 +622,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     {const below=oy+holeSize*(w<768?.068:.085)*2.3+8;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
-        const fits = ox > 36 && ox < w - 36 && below >= 0 && below + (rewardState.childElementCount ? 138 : 114) < hh - (side ? 16 : 100);
+        const meia = Math.max(36, (poolDownloadShortcut.offsetWidth || 300) / 2 + 8);
+        const fits = ox > meia && ox < w - meia && below >= 0 && below + (rewardState.childElementCount ? 138 : 114) < hh - (side ? 16 : 100);
         if(poolDownloadShortcut.hidden === fits) poolDownloadShortcut.hidden = !fits;
       }
       if(active){const dt=msUltimo?Math.min(1000,now-msUltimo):0;msTentativas+=(miner.hashrate||0)*dt/1000;if(now-msPintado>120){msPintado=now;msNums.textContent=Math.floor(msTentativas).toString().padStart(7,'0');}}

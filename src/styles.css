@@ -1548,6 +1548,19 @@ body.single-return .top .net{font-size:10px}
 .universe-pool-download-shortcut[aria-busy=true]{opacity:.65;cursor:wait}
 .universe-live .universe-pool-download-shortcut[hidden],
 .universe-live.wallet-open .universe-pool-download-shortcut{display:none}
+/* Dois caminhos lado a lado: baixar para o PC | minerar na nuvem */
+.universe-live .universe-miner-shortcuts{
+  display:flex;align-items:center;gap:6px;margin:32px 0 0;padding:4px;
+  border-radius:14px;background:#0c0e1166;box-shadow:inset 0 0 0 1px #ffffff0d;pointer-events:auto;
+}
+.universe-live .universe-miner-shortcuts .universe-pool-download-shortcut{margin:0;padding:4px 10px 4px 6px;gap:9px}
+.universe-live .universe-miner-shortcuts .universe-pool-download-shortcut:hover{background:#ffffff08}
+.universe-miner-shortcuts-divider{width:1px;align-self:stretch;margin:6px 0;background:linear-gradient(#c5aa7c00,#c5aa7c40,#c5aa7c00)}
+.universe-pool-download-caption{display:grid;justify-items:start;gap:1px;text-align:left}
+.universe-pool-download-caption b{font:500 11px/1.25 var(--sans);color:#d6ccb8}
+.universe-pool-download-caption small{font:400 9.5px/1.2 var(--sans);color:#8f877a;letter-spacing:.02em}
+.universe-live .universe-miner-shortcuts[hidden],
+.universe-live.wallet-open .universe-miner-shortcuts{display:none}
 .ms-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:9px;background:#0c0e11b3;box-shadow:inset 0 0 0 1px #ffffff0f;color:#b9ae99;font:400 10.5px/1.4 var(--sans);white-space:nowrap;opacity:.85}
 .ms-cube{width:7px;height:7px;border:1.2px solid #d9b46e;border-radius:1.5px;animation:ms-spin 1.8s cubic-bezier(.6,0,.4,1) infinite}
 .ms-nums{font:400 10.5px var(--mono);color:#d9c9a8;letter-spacing:.04em;font-variant-numeric:tabular-nums}
