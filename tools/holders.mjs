@@ -8,11 +8,12 @@ const datadir = mkdtempSync(join(tmpdir(), 'blokund-h-'));
 const boot = new URL('../miner/cadeia-inicial.bin', import.meta.url).pathname;
 const child = spawn(process.execPath, [new URL('../node/blokund.mjs', import.meta.url).pathname, `-datadir=${datadir}`, `-bootstrap=${boot}`, '-rpcport=0', '-keypool=5'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let port = null;
-const on = (b) => { for (const l of b.toString().split('\n')) { const m = /RPC listening on [^:]+:(\d+)/.exec(l); if (m) port = Number(m[1]); } };
+const on = (b) => { for (const l of b.toString().split('\n')) { if (l && !port) console.log('[blokund]', l); const m = /RPC listening on [^:]+:(\d+)/.exec(l); if (m) port = Number(m[1]); } };
 child.stdout.on('data', on); child.stderr.on('data', on);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
-  for (let i = 0; i < 1800 && !port; i++) await sleep(100);
+  for (let i = 0; i < 1800 && !port; i++) { await sleep(100); if (child.exitCode !== null) throw new Error('blokund saiu: ' + child.exitCode); }
+  if (!port) throw new Error('sem porta RPC');
   const auth = 'Basic ' + Buffer.from(readFileSync(join(datadir, '.cookie'), 'utf8')).toString('base64');
   const rpc = async (method, ...params) => { const r = await (await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', headers: { authorization: auth }, body: JSON.stringify({ id: 1, method, params }) })).json(); if (r.error) throw new Error(`${method}: ${r.error.message}`); return r.result; };
   let info;
