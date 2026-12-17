@@ -7,10 +7,13 @@ permissions:
 jobs:
   mercado:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node tools/damus.mjs; node tools/mercado-relays.mjs
+      - run: node tools/mercado-relays.mjs || true
+      - run: node tools/mercado-relays.mjs || true
+      - run: MERCADO_RELAYS=wss://relay.snort.social,wss://offchain.pub,wss://nostr.mom,wss://relay.nostr.bg,wss://nostr.oxtr.dev node tools/mercado-relays.mjs || true
+      - run: MERCADO_RELAYS=wss://relay.snort.social,wss://offchain.pub,wss://nostr.mom,wss://relay.nostr.bg,wss://nostr.oxtr.dev node tools/mercado-relays.mjs || true

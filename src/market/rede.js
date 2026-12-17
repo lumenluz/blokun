@@ -22,12 +22,21 @@ export async function eventoValido(ev) {
 
 export function pubkeyDe(sk) { return toHex(globalThis.nobleSchnorr.schnorr.getPublicKey(sk)); }
 
-function conectar(WS, url, onOpen, onMsg, onFim, ms) {
-  let ws = null, acabou = false;
-  const fim = () => { if (acabou) return; acabou = true; clearTimeout(timer); try { ws?.close(); } catch { /* já fechou */ } onFim(); };
-  const timer = setTimeout(fim, ms);
+function conectar(WS, url, onOpen, onMsg, onFim, ms, tentativas = 2) {
+  let ws = null, acabou = false, abriu = false;
+  const inicio = Date.now();
+  const fim = () => {
+    if (acabou) return;
+    acabou = true; clearTimeout(timer);
+    try { ws?.close(); } catch { /* já fechou */ }
+    // A conexão caiu antes de abrir (falha passageira do relay): tenta mais uma vez, dentro do mesmo prazo.
+    const resta = ms - (Date.now() - inicio);
+    if (!abriu && tentativas > 1 && resta > 2500) { setTimeout(() => conectar(WS, url, onOpen, onMsg, onFim, resta - 800, tentativas - 1), 800); return; }
+    onFim();
+  };
+  const timer = setTimeout(() => { abriu = true; fim(); }, ms); // tempo esgotado não se repete
   try { ws = new WS(url); } catch { fim(); return fim; }
-  ws.onopen = () => { if (!acabou) onOpen(ws); };
+  ws.onopen = () => { abriu = true; if (!acabou) onOpen(ws); };
   ws.onmessage = (m) => { if (acabou) return; let d; try { d = JSON.parse(m.data); } catch { return; } if (Array.isArray(d)) onMsg(d, fim); };
   ws.onerror = fim;
   ws.onclose = fim;

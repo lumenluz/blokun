@@ -31,7 +31,8 @@ if (r.erro) throw new Error(r.erro);
 let falhas = 0;
 const ok = (c, msg) => { console.log(`  ${c ? '✓' : '✗'} ${msg}`); if (!c) falhas++; };
 
-for (const url of RELAYS_MERCADO) {
+const ALVOS = process.env.MERCADO_RELAYS ? process.env.MERCADO_RELAYS.split(',') : RELAYS_MERCADO;
+for (const url of ALVOS) {
   console.log(`\n${url}`);
   const id = novoId(), t0 = agora();
   const tags = (lado) => [['d', id], ['t', TAG_TESTE], ['expiration', String(t0 + VALIDADE_S)], ['lado', lado]];
