@@ -223,7 +223,7 @@ try {
     await att.stop();
     // Its relay receipts say "already published"; drop them so it republishes on the public relay.
     unlinkSync(join(attacker.datadir, 'regtest', 'relays.json'));
-    const att2 = await node({ datadir: attacker.datadir, relays: [privRelay.url, relay.url], name: 'attacker2' });
+    const att2 = await node({ datadir: attacker.datadir, relays: [relay.url], name: 'attacker2' });
     await synced([exchange, att2], h0 + 3);
     const since = await exchange.rpc('listsinceblock', before.lastblock);
     check(since.removed.some((r) => r.txid === deposit.txid), `removed list: ${JSON.stringify(since.removed)}`);

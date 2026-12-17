@@ -31,3 +31,11 @@ eq(await wotsAddressFromSig(s, digest), deriveAddress(master, 7));
 assert.notEqual(Buffer.from(await wotsAddressFromSig(s, rnd(32))).toString('hex'), Buffer.from(deriveAddress(master, 7)).toString('hex'));
 await pool.close();
 console.log('wots-native: 12 vectors identical to src/core/wots.js · worker pool agrees');
+// The keypool worker derivation matches too.
+const { DerivePool } = await import('../lib/derive-pool.mjs');
+const dp = new DerivePool(2);
+const m2 = rnd(32);
+const got = await dp.derive(m2, 100, 9);
+for (let i = 0; i < 9; i++) assert.equal(got[i], Buffer.from(deriveAddress(m2, 100 + i)).toString('hex'));
+await dp.close();
+console.log('derive-pool: worker derivation identical');

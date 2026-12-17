@@ -56,7 +56,9 @@ export class BlokunNode {
 
     this.history = new History(this);
     if (!cfg.disablewallet) {
-      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log });
+      const { DerivePool } = await import('./derive-pool.mjs');
+      this.derivePool = cfg.watchonly ? null : new DerivePool(Math.max(1, cfg.verifyThreads));
+      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
       let restoreSeed = null;
       if (cfg.restorePhraseFile) {
         const { phraseToSeed } = await import('../../src/core/seed.js');
@@ -181,6 +183,7 @@ export class BlokunNode {
     for (const t of this.timers) clearInterval(t);
     this.sync?.destroy();
     this.wallet?.close();
+    await this.derivePool?.close().catch(() => {});
     this.blocks?.close();
   }
 }

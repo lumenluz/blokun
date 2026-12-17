@@ -1,0 +1,247 @@
+# Blokun (BLUN) · Exchange integration guide
+
+This guide is for exchange, custody and payment engineers integrating BLUN. It covers the node
+(`blokund`), its Bitcoin Core-compatible JSON-RPC, the deposit and withdrawal flows, cold storage,
+and the one property that makes Blokun different from every UTXO coin you have integrated before:
+**addresses are one-time post-quantum keys**.
+
+Everything described here is implemented in [`node/`](../node) and covered by automated tests and
+simulators (see [Testing before you go live](#testing-before-you-go-live)).
+
+---
+
+## 1. Asset facts
+
+| Item | Value |
+| --- | --- |
+| Name / ticker | Blokun / **BLUN** |
+| Smallest unit | 1 BLUN = 100,000,000 kostab (**8 decimals**) |
+| Maximum supply | 21,000,000 BLUN |
+| Consensus | Proof of work, Argon2id (RFC 9106, 4 MiB, t=1, p=1), heaviest valid chain |
+| Block target | 600 s, LWMA difficulty over 60 blocks |
+| Block size | 256 KiB maximum |
+| Reward | 50 BLUN, halving every 210,000 blocks; coinbase maturity 100 blocks |
+| Signatures | W-OTS+ (hash-based, SHA-256, n = 32, w = 256), 1,120 bytes, **one-time keys** |
+| Address format | `blk1` + base32(type ‖ 32-byte key hash ‖ 4-byte checksum), 64 characters, lowercase |
+| Mainnet id / genesis | `blokun-1` · `06ce3a1d1f76440ac86c87f8d1295de8087a00210442cea5d48f5af9e5a25428` |
+| Launch | 11 Dec 2026, 03:01 UTC. No premine, no ICO, no founder allocation |
+| Source | MIT licence, <https://github.com/lumenluz/blokun> |
+| Block explorer | <https://blokun.org> (Transparência tab, verified in the browser) |
+| Transport | Blocks and transactions travel as signed Nostr events (kinds 4747/4748) through public relays |
+
+Protocol details: [PROTOCOL.md](PROTOCOL.md).
+
+## 2. What is different: one-time addresses
+
+A W-OTS+ key may sign **one** message. A second signature with the same key leaks enough of the
+private key for an attacker to forge signatures. Consequences for an exchange:
+
+1. **One deposit per deposit address.** Show the user a new address after every credited deposit
+   (`getnewaddress`). `blokund` never hands out an address that has appeared on chain.
+2. **A second payment to the same address cannot be spent by the exchange.** The node reports it:
+   `listunspent` → `"spendable": false, "blokun_status": "stranded"`, `listsinceblock` rows carry
+   `"blokun_stranded": true`, and `getbalances` shows `blokun_stranded` / `blokun_key_used`.
+   Do not credit those rows automatically — send them to manual review.
+3. **Withdrawals to an address that already received are refused** with error `-5`
+   (`validateaddress` returns `"blokun_used": true`). Ask the user for a fresh address. The Blokun
+   app always shows a fresh one.
+4. **Funds are a set of outputs, one per address.** Batch withdrawals with `sendmany`/`blokun_send`
+   (up to 254 outputs) and consolidate small deposits with `blokun_consolidate`.
+
+How the wallet guarantees that its keys never sign twice, even across crashes, is described in
+[§7](#7-durability-and-crash-safety).
+
+A protocol upgrade that lets one signature authorise every output of an address is planned; until it
+is activated, the rules above apply.
+
+## 3. Running the node
+
+Requirements: Node.js 22.5+ (no npm dependencies) or Docker. 2 CPU cores and 2 GB RAM are enough
+today. Outbound access to the relays on port 443. No inbound ports are needed.
+
+```bash
+git clone https://github.com/lumenluz/blokun && cd blokun
+node node/blokund.mjs -bootstrap=miner/cadeia-inicial.bin          # mainnet, data in ~/.blokun
+node node/blokun-cli.mjs getblockchaininfo
+```
+
+Docker:
+
+```bash
+docker build -f node/Dockerfile -t blokund .
+docker run -d --name blokund -v blokund-data:/data -p 127.0.0.1:8747:8747 blokund \
+  -rpcbind=0.0.0.0 -rpcallowip=172.16.0.0/12 -rpcuser=exchange -rpcpassword='<long random secret>'
+```
+
+The bootstrap file is only a shortcut: every block in it goes through full validation, and the
+node pins the mainnet genesis hash at start-up.
+
+### Configuration (`-option=value` or `<datadir>/blokun.conf`)
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-testnet` / `-regtest` | mainnet | network |
+| `-datadir` | `~/.blokun` | data directory (blocks, wallet journal, cookie) |
+| `-relay` (repeat) | 5 public relays | replaces the relay list; `-addrelay` adds to it |
+| `-rpcbind`, `-rpcport` | 127.0.0.1, 8747 | non-loopback binds require `-rpcallowip`, `-rpcuser`, `-rpcpassword` (≥ 16 chars) |
+| `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs; localhost is always allowed |
+| `-spendminconf` | 10 | confirmations before received coins are spent by the wallet |
+| `-paytxfee`, `-mintxfee` | 0 | fee rate (BLUN per 1,000 bytes) and minimum fee |
+| `-maxtxinputs` | 40 | inputs per transaction (≤ 50; transactions are capped at 64,000 bytes) |
+| `-keypool` | 1000 | addresses derived ahead of time (on worker threads) |
+| `-watchonly` | off | cold-wallet mode: no keys in the node, signing with `blokun-signer` |
+| `-restorephrasefile` | — | first start only: restore the wallet from the 17-word phrase |
+| `-verifythreads` | cores − 1 | signature verification threads |
+| `-disablewallet` | off | data node only |
+
+Without `-rpcuser`, the node writes a cookie (`<datadir>/.cookie`, mode 600) like bitcoind.
+`GET /health` answers `{"status":"ok"}` when caught up (`"syncing"` otherwise), without credentials.
+
+## 4. RPC reference
+
+JSON-RPC 1.0 and 2.0 over HTTP POST, single calls and batches, positional or named parameters.
+Method names, parameters, result fields and error codes follow Bitcoin Core. Amounts are BLUN with
+exactly 8 decimals; the node reads amounts from the original JSON text (never through floating
+point) and returns them as JSON numbers with 8 decimals.
+
+**Blockchain:** `getblockchaininfo`, `getblockcount`, `getbestblockhash`, `getblockhash`,
+`getblockheader`, `getblock` (verbosity 0/1/2), `getchaintips`, `getdifficulty`, `getmempoolinfo`,
+`getrawmempool`, `getmempoolentry`, `gettxout`, `getrawtransaction`, `decoderawtransaction`,
+`sendrawtransaction`, `testmempoolaccept`, `validateaddress`.
+
+**Network / control:** `getnetworkinfo`, `getconnectioncount`, `getpeerinfo` (relays), `uptime`,
+`ping`, `help`, `stop`, `blokun_status`.
+
+**Wallet:** `getnewaddress`, `getrawchangeaddress`, `getaddressinfo`, `setlabel`, `getbalance`,
+`getbalances`, `getunconfirmedbalance`, `getwalletinfo`, `listunspent`, `listtransactions`,
+`listsinceblock`, `gettransaction`, `getreceivedbyaddress`, `sendtoaddress`, `sendmany`,
+`estimatesmartfee`, `settxfee`, `keypoolrefill`, `encryptwallet`, `walletpassphrase`, `walletlock`,
+`backupwallet`, `importaddress`.
+
+**Blokun extensions:**
+
+| Method | Purpose |
+| --- | --- |
+| `blokun_send outputs request_id [subtract_fee_from]` | **Idempotent withdrawal.** The same `request_id` always returns the same txid, also after crashes and restarts. `outputs` is `{address: amount}` or `[{address, amount}]`. Use this instead of `sendtoaddress`. |
+| `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
+| `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
+| `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
+| `blokun_createunsigned outputs request_id` | Watch-only: unsigned withdrawal for the offline signer. |
+| `blokun_submitsigned txid hex` | Watch-only: records and broadcasts the signed withdrawal. |
+| `blokun_status` | Sync state, relays, wallet counters. |
+| `generatetoaddress`, `blokun_generate`, `setmocktime` | regtest only. |
+
+Differences from Bitcoin Core worth knowing:
+
+* `getbalance` returns what can be **spent now** (respects `-spendminconf` and coinbase maturity,
+  excludes stranded outputs). `getbalances.mine` breaks the rest down.
+* `listunspent` adds `blokun_status`: `spendable`, `pending-confirmations`, `immature`,
+  `unconfirmed`, `unconfirmed-own`, `stranded`, `key-used`, `watch-only`.
+* `gettransaction` adds `blokun_state`: `confirmed`, `mempool`, `not-in-mempool`, `reorged-out`
+  (with `walletconflicts` and `confirmations: -1` when a double spend replaced it).
+* There is no RBF and no fee market yet: miners include transactions in arrival order.
+  `estimatesmartfee` returns the node's own `paytxfee`.
+* Wallet sends return `-10` while the node is catching up; retry after `initialblockdownload`
+  turns false.
+
+## 5. Deposits
+
+1. `getnewaddress "<user id>"` → show it to the user. Store `(address → user)`.
+2. Poll `listsinceblock "<last lastblock>" <CONFIRMATIONS> false true` every few seconds:
+   * credit `category: "receive"` rows with `confirmations ≥ CONFIRMATIONS`, keyed by `txid:vout`
+     (idempotent), **unless** the row has `blokun_stranded: true` (manual review);
+   * for every row in `removed` that you credited, reverse the credit (a reorganisation removed it);
+   * store the returned `lastblock` for the next call (it is `CONFIRMATIONS − 1` blocks behind the
+     tip on purpose, so recent blocks are re-scanned and reorganisations are always seen).
+3. After crediting, give the user a **new** deposit address.
+
+`gettransaction` and `getrawtransaction` are available for support tools; `walletnotify`-style
+callbacks are not needed with this polling loop.
+
+## 6. Withdrawals
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"blokun_send","params":{"outputs":{"blk1…":"12.5","blk1…":"0.3"},"request_id":"wd-2026-000123"}}
+```
+
+* Debit the user and persist your withdrawal row **before** calling; use its id as `request_id`.
+  On timeout or any transport error, call again with the same id.
+* Validate the destination first with `validateaddress` (`isvalid`, `blokun_used`).
+* Batch: one transaction can pay up to 254 destinations (≈ 13 KB for 200 outputs).
+* The node selects only coins with `-spendminconf` confirmations (own change: 1 confirmation).
+  Set `-spendminconf` **at or above** the confirmations you require to credit deposits; then a
+  reorganisation can never invalidate a withdrawal that spent a deposit.
+* `gettransaction <txid>` → `confirmations ≥ 1` means paid. The node keeps unconfirmed own
+  transactions in the mempool and re-announces them after restarts and reorganisations.
+
+### Cold storage
+
+```
+online:  blokund -watchonly                       offline: blokun-signer (air-gapped)
+         blokun_importsignerkeys  ◄── keys.json ──  blokun-signer export -count=10000
+         getnewaddress (from imported keys)
+         blokun_createunsigned  ── unsigned.json ─► blokun-signer sign  (shows outputs, asks "sign")
+         blokun_submitsigned    ◄── signed.json ──
+```
+
+`blokun-signer` keeps its own fsync'ed journal of which key signed which txid and refuses to sign a
+different transaction with a key that already signed. Its seed is encrypted with scrypt + AES-256-GCM.
+
+## 7. Durability and crash safety
+
+* The wallet is an append-only journal (`wallet/wallet.log`): every record is checksummed and
+  fsync'ed before the RPC returns. A torn last line (power loss) is discarded; corruption anywhere
+  else stops the node instead of guessing.
+* Before signing, the wallet writes a `spend` record binding each input key to the txid. After that
+  point the key can only ever produce that transaction; after a crash the node re-signs the same
+  transaction (signatures are deterministic) and broadcasts it.
+* Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
+  (`backupwallet`). The phrase alone restores all coins (`-restorephrasefile`), with the same
+  derivation as the Blokun app.
+* Encrypt hot wallets with `encryptwallet`; addresses keep coming from the keypool while locked,
+  signing needs `walletpassphrase`.
+
+## 8. Confirmations and network risk (read this)
+
+Blokun is weeks old and its hash rate is small and concentrated: in December 2026 a single miner
+has produced more than half of recent blocks at times. A miner with more than half of the hash rate
+can rewrite recent history regardless of how many confirmations you wait. Until the network grows:
+
+* require **at least 60 confirmations** (≈ 10 hours at the target interval) to credit deposits, and
+  set `-spendminconf` to the same value or higher;
+* cap deposit amounts per user and per day;
+* watch `getchaintips` for side branches and the miner concentration panel on
+  <https://blokun.org> (Transparência).
+
+## 9. Capacity and limits (measured, not promised)
+
+| Item | Value |
+| --- | --- |
+| Chain throughput | 256 KiB per 600 s. A 1-input/1-output payment is 1,198 bytes (≈ 215 per block); a 200-output batch is ≈ 13 KB. Batch withdrawals. |
+| Relay publishing | The Blokun relays accept about 60 transactions per minute per IP; the node queues and retries (tested with these limits). |
+| RPC | ≈ 900 mixed read calls/s with 32 concurrent clients on a 2-core machine (p50 30 ms, p99 ≈ 100 ms); single client p50 < 1 ms. Scale reads with extra watch-only nodes. |
+| Addresses | ≈ 14 ms CPU each (W-OTS+ key derivation), derived ahead of time on worker threads. |
+| Storage | The node keeps the block archive in memory (a few MB today). A pruned on-disk index is on the roadmap. |
+
+## 10. Testing before you go live
+
+```bash
+npm ci --prefix relay                     # the production relay code is used by the tests
+node node/test/run.mjs                    # unit, integration (12 scenarios) and crash tests
+node node/sim/exchange-sim.mjs --minutes=4 --relay=production
+node node/sim/rpc-load.mjs
+```
+
+The integration tests and simulators run real `blokund` processes on regtest, connected through the
+production relay code. The exchange simulator runs a complete back office (deposits with address
+rotation, idempotent withdrawals, reversal of reorganised deposits) while it kills the node with
+SIGKILL, mounts double-spend attacks with heavier private branches (1 and 8 blocks deep), and has
+users pay old addresses. At the end it proves: wallet balance equals the ledger to the kostab, every
+withdrawal was paid exactly once, stranded outputs equal the manual-review queue, and no exchange
+key ever signed two transactions. Results: `node/sim/exchange-sim-result.json`.
+
+For your own integration, run `blokund -regtest` and mine with `blokun_generate`.
+
+## 11. Contact
+
+Technical questions and listing: blokunkostab@gmail.com · X: @blokunorg · GitHub issues.

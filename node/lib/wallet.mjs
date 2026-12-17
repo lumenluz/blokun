@@ -48,9 +48,13 @@ export class ExchangeWallet {
    * @param {Set<string>} o.seenAddresses  every output address ever seen (OutputAddressMap.addresses)
    * @param {object} o.policy      { spendMinConf, maxInputs, feeRate (kostab/kB), minFee, keypool }
    */
-  constructor({ net, file, chain, seenAddresses, policy, log = () => {} }) {
+  constructor({ net, file, chain, seenAddresses, policy, log = () => {}, derivePool = null }) {
     this.net = net;
     this.chain = chain;
+    this.derivePool = derivePool;
+    this.chainSeq = 0;           // bumps on every chain/mempool change (coins cache key)
+    this.coinsCache = null;
+    this.offChain = chain.onChange(() => { this.chainSeq++; });
     this.seen = seenAddresses;
     this.policy = { spendMinConf: 10, maxInputs: DEFAULT_MAX_INPUTS, feeRate: 0, minFee: 0, keypool: 1000, ...policy };
     this.log = log;
@@ -144,6 +148,7 @@ export class ExchangeWallet {
   #commitSync(...records) {
     this.journal.appendSync(...records);
     for (const r of records) this.#apply(r);
+    this.coinsCache = null;
   }
 
   /** Serialises wallet mutations (address handout, signing). */
@@ -215,9 +220,14 @@ export class ExchangeWallet {
     let added = 0;
     while (this.pool.length < target && this.master) {
       const batch = [];
-      for (let i = 0; i < Math.min(4, target - this.pool.length); i++) {
-        const index = this.nextIndex + i;
-        batch.push({ t: 'key', i: index, a: toHex(deriveAddress(this.master, index)), c: now() });
+      const from = this.nextIndex;
+      if (this.derivePool) {
+        const count = Math.min(64, target - this.pool.length);
+        const addrs = await this.derivePool.derive(this.master, from, count);
+        if (!this.master) break;
+        addrs.forEach((a, i) => batch.push({ t: 'key', i: from + i, a, c: now() }));
+      } else {
+        for (let i = 0; i < Math.min(4, target - this.pool.length); i++) batch.push({ t: 'key', i: from + i, a: toHex(deriveAddress(this.master, from + i)), c: now() });
       }
       await this.exclusive(() => {
         // Re-check under the lock: another caller may have extended the pool.
@@ -318,6 +328,14 @@ export class ExchangeWallet {
    * status: spendable | immature | pending-confirmations | stranded | key-used | spending | watch-only | unconfirmed
    */
   coins() {
+    const key = `${this.chain.tipHex}|${this.chainSeq}|${this.chain.mempool.size}`;
+    if (this.coinsCache?.key === key) return this.coinsCache.rows;
+    const rows = this.#computeCoins();
+    this.coinsCache = { key, rows };
+    return rows;
+  }
+
+  #computeCoins() {
     const chain = this.chain;
     const spent = chain._mempoolSpent();
     const tip = chain.height;
@@ -340,11 +358,12 @@ export class ExchangeWallet {
         perAddress.get(addrHex).push(row);
       });
     }
-    // One spendable output per address: the largest confirmed one. The rest are stranded.
+    // One spendable output per address: the FIRST one received (oldest confirmed; ties by outpoint).
+    // Later outputs at the same address are stranded. The rule never flips, so accounting is stable.
     const chosen = new Set();
     for (const [addrHex, list] of perAddress) {
       if (list.length > 1) {
-        const best = [...list].sort((a, b) => (b.confirmations > 0) - (a.confirmations > 0) || b.value - a.value)[0];
+        const best = [...list].sort((a, b) => b.confirmations - a.confirmations || (a.key < b.key ? -1 : 1))[0];
         chosen.add(best.key);
         for (const r of list) if (r !== best) r.reused = true;
       } else chosen.add(list[0].key);
@@ -476,8 +495,15 @@ export class ExchangeWallet {
   }
 
   async #commitAndSign({ picked, outs, fee, change }, requestId, kind, broadcast) {
-    // Re-check every input key right before committing.
+    // Re-check every input against the live chain state (not the coins cache) and every key,
+    // right before committing: a wrong input here would burn one-time keys for nothing.
+    const liveSpent = this.chain._mempoolSpent();
     for (const c of picked) {
+      const live = this.chain.utxo.get(c.key);
+      if (!live || live.addrHex !== c.addrHex || live.value !== c.value || liveSpent.has(c.key)) {
+        this.coinsCache = null;
+        throw werr(RPC.WALLET_ERROR, 'Wallet state changed while building the transaction; retry');
+      }
       const k = this.keys.get(c.addrHex);
       if (!k) throw werr(RPC.WALLET_ERROR, 'internal: input not owned');
       if (this.used.has(c.addrHex)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
@@ -604,7 +630,7 @@ export class ExchangeWallet {
     return { keys: this.keys.size, imported: this.imported.size, pool: this.pool.length, nextIndex: this.nextIndex, usedKeys: this.used.size, intents: this.intents.size };
   }
 
-  close() { clearTimeout(this.unlockTimer); this.journal.close(); }
+  close() { clearTimeout(this.unlockTimer); this.offChain?.(); this.journal.close(); }
 }
 
 export { phraseToSeed, confirmations };

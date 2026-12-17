@@ -53,7 +53,8 @@ export class RpcServer {
     this.maxBody = maxBody;
     this.workQueue = workQueue;
     this.active = 0;
-    this.rules = allowIps.map(parseCidr);
+    // Like bitcoind, localhost is always allowed; rpcallowip adds remote clients.
+    this.rules = [...new Set(['127.0.0.1/32', '::1', ...allowIps])].map(parseCidr);
     if (user && password) {
       this.credentials = digest(`${user}:${password}`);
     } else {

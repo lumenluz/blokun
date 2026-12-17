@@ -97,7 +97,9 @@ export class History {
 
   strandedSet() {
     const s = new Set();
-    for (const c of this.wallet.coins()) if (c.status === 'stranded') s.add(c.key);
+    // Unspendable for this wallet: a later output at an address that already received ('stranded'),
+    // or any output at an address whose one-time key already signed ('key-used').
+    for (const c of this.wallet.coins()) if (c.status === 'stranded' || c.status === 'key-used') s.add(c.key);
     return s;
   }
 
