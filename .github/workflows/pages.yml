@@ -54,6 +54,20 @@ jobs:
           node sim/pwa-release.mjs "$baseline"
       - name: Impressão digital publicada (confira em blokun.org/blokun.html.sha256)
         run: cat dist/blokun.html.sha256
+      - name: Dados públicos de oferta (blokun.org/api), lidos da cadeia pelo nó oficial
+        run: |
+          if ! node tools/supply.mjs dist --anterior https://blokun.org/api/supply.json; then
+            echo "::warning::Dados de oferta não gerados agora; mantendo os já publicados."
+            mkdir -p dist/api
+            for f in circulating-supply.txt total-supply.txt max-supply.txt supply.json; do
+              curl --fail --silent --show-error --max-time 20 "https://blokun.org/api/$f" --output "dist/api/$f" || rm -f "dist/api/$f"
+            done
+            # Só mantém o que for número de verdade (uma página de erro nunca vira dado publicado).
+            for f in dist/api/*.txt; do
+              if [ -f "$f" ] && ! grep -qxE '[0-9]+(\.[0-9]{1,8})?' "$f"; then rm -f "$f"; fi
+            done
+            if [ -f dist/api/supply.json ] && ! node -e 'const d=JSON.parse(require("fs").readFileSync("dist/api/supply.json","utf8"));if(!Number.isInteger(d.height))process.exit(1)'; then rm -f dist/api/supply.json; fi
+          fi
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

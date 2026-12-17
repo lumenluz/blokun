@@ -57,6 +57,8 @@ npm run dev       # local server at http://localhost:5173
 
 ## Exchanges and custodians
 
+Public supply data for CoinMarketCap, CoinGecko and exchanges (plain numbers, refreshed every 30 minutes from the chain): `https://blokun.org/api/circulating-supply.txt`, `total-supply.txt`, `max-supply.txt` and `supply.json`. Explorer links: `https://blokun.org/#scan/tx/<txid>`, `#scan/bloco/<height>`, `#scan/endereco/<address>`.
+
 `blokund` is a full node with a Bitcoin Core-compatible JSON-RPC, an exchange wallet built for one-time post-quantum keys, an offline signer for cold storage and a Docker image. Integration guide: [docs/EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md).
 
 ## Next steps

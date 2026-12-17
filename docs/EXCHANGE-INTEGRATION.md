@@ -26,7 +26,8 @@ simulators (see [Testing before you go live](#testing-before-you-go-live)).
 | Mainnet id / genesis | `blokun-1` · `06ce3a1d1f76440ac86c87f8d1295de8087a00210442cea5d48f5af9e5a25428` |
 | Launch | 11 Dec 2026, 03:01 UTC. No premine, no ICO, no founder allocation |
 | Source | MIT licence, <https://github.com/lumenluz/blokun> |
-| Block explorer | <https://blokun.org> (Transparência tab, verified in the browser) |
+| Block explorer | <https://blokun.org/#scan> (verified in the browser). Direct links: `#scan/bloco/<height or hash>`, `#scan/tx/<txid>`, `#scan/endereco/<address>` |
+| Supply API | <https://blokun.org/api/circulating-supply.txt> · <https://blokun.org/api/total-supply.txt> · <https://blokun.org/api/max-supply.txt> (plain numbers) · <https://blokun.org/api/supply.json> (with height, tip hash and time). Recomputed every 30 minutes from the UTXO set by `blokund`; see [`tools/supply.mjs`](../tools/supply.mjs) |
 | Transport | Blocks and transactions travel as signed Nostr events (kinds 4747/4748) through public relays |
 
 Protocol details: [PROTOCOL.md](PROTOCOL.md).

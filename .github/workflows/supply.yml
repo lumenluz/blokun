@@ -1,0 +1,78 @@
+# Atualiza blokun.org/api (oferta do BLUN para CoinMarketCap, CoinGecko e corretoras) a cada 30 minutos.
+# Republica exatamente o site já publicado: refaz o build da mesma versão e só segue se a impressão digital
+# for idêntica à de blokun.org/blokun.html.sha256. Só os arquivos de api/ mudam. Nada de consenso é tocado.
+name: Dados de oferta (blokun.org/api)
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: supply-api
+  cancel-in-progress: false
+jobs:
+  gerar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      publicar: ${{ steps.dados.outputs.publicar }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Versão publicada do site
+        id: versao
+        run: |
+          if [ "$(gh run list -R "$GITHUB_REPOSITORY" --workflow pages.yml --status in_progress --json databaseId -q 'length')" != "0" ] ||
+             [ "$(gh run list -R "$GITHUB_REPOSITORY" --workflow pages.yml --status queued --json databaseId -q 'length')" != "0" ]; then
+            echo "Publicação do site em andamento; esta rodada fica para a próxima."; echo "sha=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          sha=$(gh run list -R "$GITHUB_REPOSITORY" --workflow pages.yml --branch main --status success -L 1 --json headSha -q '.[0].headSha')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.versao.outputs.sha != ''
+        with:
+          ref: ${{ steps.versao.outputs.sha }}
+      - uses: actions/setup-node@v4
+        if: steps.versao.outputs.sha != ''
+        with:
+          node-version: 22
+      - name: Refazer o site publicado e conferir a impressão digital
+        if: steps.versao.outputs.sha != ''
+        run: |
+          mkdir -p dist
+          for f in blokun-minerador-pool-windows-x64.zip blokun-minerador-pool-windows-x64.zip.sha256; do
+            curl --fail --silent --show-error --max-time 60 --retry 2 "https://blokun.org/$f" --output "dist/$f"
+          done
+          (cd dist && sha256sum --check --strict blokun-minerador-pool-windows-x64.zip.sha256)
+          npm run build
+          publicado=$(curl --fail --silent --show-error --max-time 20 https://blokun.org/blokun.html.sha256 | cut -d ' ' -f 1)
+          local=$(cut -d ' ' -f 1 dist/blokun.html.sha256)
+          echo "publicado $publicado"; echo "refeito    $local"
+          test "$publicado" = "$local"
+      - name: Ler a cadeia e gerar api/
+        id: dados
+        if: steps.versao.outputs.sha != ''
+        run: |
+          git fetch --quiet --depth 1 origin main
+          git show FETCH_HEAD:tools/supply.mjs > /tmp/supply.mjs
+          cp /tmp/supply.mjs tools/supply.mjs
+          if node tools/supply.mjs dist --anterior https://blokun.org/api/supply.json; then echo "publicar=sim" >> "$GITHUB_OUTPUT"; else echo "::warning::Sem dados novos nesta rodada; nada publicado."; fi
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.dados.outputs.publicar == 'sim'
+        with:
+          path: dist
+  publicar:
+    needs: gerar
+    if: needs.gerar.outputs.publicar == 'sim'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

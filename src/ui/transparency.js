@@ -12,6 +12,8 @@ import { scanMiningPanel } from './scan-mining-panel.js';
 import { scanBlockSignature, scanPublicationKeys } from './scan-mining.js';
 import { scanPoolPanel } from './scan-pool.js';
 import { donationBox } from './donation.js';
+import { rotaDe, linkPublico, lerRota } from './scan-route.js';
+const lerRotaHash = () => lerRota(location.hash);
 
 const UNIT = 'BLUN';
 const n = (x) => Number(x).toLocaleString(language());
@@ -70,7 +72,7 @@ function stats(chain) {
     cell(power ? rate(power) : '—', t('mineração · {bits} bits', { bits: targetZeroBits(compactToTarget(chain.nextBits(tip))) })));
 }
 
-export function transparencyView(ctx, cleanup, { start = null } = {}) {
+export function transparencyView(ctx, cleanup, { start = null, publico = false } = {}) {
   const { chain } = ctx;
   const root = h('section', { class: 'screen transparency', 'aria-label': t('Transparência da rede Blokun') });
   const stack = [];
@@ -87,17 +89,48 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     h('div', {}, h('h1', {}, t('Transparência')), h('p', {}, t('Cada bloco da rede Blokun, aberto e conferido neste aparelho.')))), body);
 
   const open = (view) => { current = view; render(view); };
-  function render(view) {
+  // Link direto (#scan/bloco/123): a altura ou o hash viram o bloco assim que a cadeia o tiver.
+  const resolver = (v) => {
+    if (v?.kind !== 'block' || v.hex) return v;
+    const hex = /^\d+$/.test(v.ref) ? chain.entryAt(Number(v.ref))?.hex : chain.entries.has(v.ref) ? v.ref : null;
+    return hex ? { kind: 'block', hex } : v;
+  };
+  const existe = (v) => v.kind === 'block' ? !!v.hex : v.kind === 'tx' ? chain.txLoc.has(v.txid) || chain.mempool.has(v.txid) : true;
+  let esperaTimer = 0;
+  cleanup.add(() => clearTimeout(esperaTimer));
+  function render(view, { empilhar = true } = {}) {
     offHome?.();
     offHome = null;
+    clearTimeout(esperaTimer);
     mining.pause(); poolPanel.pause();
-    if (view) stack.push(view);
+    if (view) view = resolver(view);
+    if (view && empilhar) stack.push(view);
+    current = view;
     back.hidden = !view;
+    if (publico) { try { history.replaceState(null, '', '#' + rotaDe(view, chain)); } catch { /* arquivo local */ } }
     const v = view || { kind: 'home' };
-    body.replaceChildren(v.kind === 'block' ? blockView(v.hex) : v.kind === 'tx' ? txView(v.txid)
-      : v.kind === 'addr' ? addrView(v.text) : home());
+    if (view && !existe(v) && ctx.net) {
+      // Ainda baixando a cadeia: espera o item chegar em vez de dizer que não existe.
+      body.replaceChildren(h('p', { class: 'tp-empty' }, t('Procurando na rede…')));
+      offHome = chain.onChange(() => { const r = resolver(view); if (existe(r)) { stack.pop(); render(r); } });
+      esperaTimer = setTimeout(() => { offHome?.(); offHome = null; body.replaceChildren(conteudo(v)); }, 60_000);
+      return;
+    }
+    body.replaceChildren(conteudo(v));
     if (!view) { mining.resume(); poolPanel.resume(); }
     root.scrollIntoView?.({ block: 'start' });
+  }
+  function conteudo(v) {
+    if (v.kind === 'home') return home();
+    const detalhe = v.kind === 'block' ? (v.hex ? blockView(v.hex) : h('p', { class: 'tp-empty' }, t('Bloco não encontrado nesta cadeia.')))
+      : v.kind === 'tx' ? txView(v.txid) : addrView(v.text);
+    const copiar = h('button', { type: 'button', class: 'tp-share', onclick: () => { copyText(linkPublico(rotaDe(v, chain))); copiar.textContent = t('Link copiado'); setTimeout(() => { copiar.textContent = t('Copiar link'); }, 2000); } }, t('Copiar link'));
+    return h('div', { class: 'tp-detail-wrap' }, h('div', { class: 'tp-share-bar' }, copiar), detalhe);
+  }
+  if (publico) {
+    const aoMudar = () => { const r = lerRotaHash(); if (r !== undefined) { stack.length = 0; render(r); } };
+    addEventListener('hashchange', aoMudar);
+    cleanup.add(() => removeEventListener('hashchange', aoMudar));
   }
 
   function home() {
@@ -263,6 +296,6 @@ export function transparencyView(ctx, cleanup, { start = null } = {}) {
     return host;
   }
 
-  current = start; render(start);
+  render(start);
   return root;
 }

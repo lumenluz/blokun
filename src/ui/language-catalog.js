@@ -769,4 +769,7 @@ export const translations = [
   ["Contato inválido. Use @usuário do Telegram ou do X, ou um e-mail.", "Invalid contact. Use a Telegram or X @username, or an email.", "Contacto no válido. Usa un @usuario de Telegram o X, o un correo."],
   ["Observação longa demais (até 140 letras).", "Note too long (up to 140 characters).", "Observación demasiado larga (hasta 140 caracteres)."],
   ["Mercado P2P · comprar e vender", "P2P market · buy and sell", "Mercado P2P · comprar y vender"],
+  ["Procurando na rede…", "Looking it up on the network…", "Buscando en la red…"],
+  ["Copiar link", "Copy link", "Copiar enlace"],
+  ["Link copiado", "Link copied", "Enlace copiado"],
 ];

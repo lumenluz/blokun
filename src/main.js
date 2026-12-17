@@ -20,6 +20,7 @@ import { publicIssuance } from './ui/issuance.js';
 import { guideTab, guideView } from './ui/guide.js';
 import { transparencyView } from './ui/transparency.js';
 import { marketView } from './ui/market.js';
+import { lerRota } from './ui/scan-route.js';
 import { installVerifyPool } from './core/verify-pool.js';
 
 // Conferência de assinaturas em vários núcleos (blocos cheios no celular).
@@ -261,7 +262,9 @@ async function boot() {
     return;
   }
   let chain;
-  const publicScan = fromHash === 'scan';
+  // Transparência pública, com link direto: #scan, #scan/bloco/123, #scan/tx/<txid>, #scan/endereco/<endereço>.
+  const scanRoute = lerRota(location.hash);
+  const publicScan = scanRoute !== undefined;
   const wallet = publicScan ? null : new KeyWallet(localKeyStore());
   // Pede ao navegador para não apagar os dados do site (carteira) por falta de espaço ou inatividade.
   try { navigator.storage?.persist?.(); } catch { /* sem suporte */ }
@@ -318,8 +321,10 @@ async function boot() {
   if (publicScan) {
     document.body.classList.add('product-shell');
     const pub = { chain };
-    main.replaceChildren(transparencyView(pub, new Set()));
-    try { pub.net = new NostrSync(chain, { store: { get: () => null, set: () => {} } }); pub.net.start(); } catch { /* só os blocos guardados */ }
+    // A rede liga antes da tela: um link direto para algo ainda não baixado espera a cadeia chegar.
+    try { pub.net = new NostrSync(chain, { store: { get: () => null, set: () => {} } }); } catch { /* só os blocos guardados */ }
+    main.replaceChildren(transparencyView(pub, new Set(), { start: scanRoute, publico: true }));
+    try { pub.net?.start(); } catch { /* só os blocos guardados */ }
     return;
   }
   if (request.create) await wallet.createNew();
