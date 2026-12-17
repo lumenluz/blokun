@@ -7,7 +7,8 @@ import { sha256 } from '../core/hash.js';
 import { makeEvent } from '../transport/nostr.js';
 import { KIND_OFERTA, TAG_MERCADO, VALIDADE_S, etiquetas, lerEvento, consolidar } from './ofertas.js';
 
-export const RELAYS_MERCADO = Object.freeze(['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net']);
+// Relays públicos testados no GitHub Actions (tools/mercado-relays.mjs): basta um responder para o mercado funcionar.
+export const RELAYS_MERCADO = Object.freeze(['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social', 'wss://nostr.mom']);
 
 /** id e assinatura conferidos como manda o NIP-01. */
 export async function eventoValido(ev) {

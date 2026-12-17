@@ -1,0 +1,51 @@
+{
+  "machine": "2 CPU cores",
+  "clients": 32,
+  "getnewaddress_sequential_per_s": 61,
+  "batch_withdrawal_200_outputs_ms": 114,
+  "batch_withdrawal_bytes": 12819,
+  "single_client_getbalances": {
+    "p50_ms": 0.82,
+    "p99_ms": 7.43
+  },
+  "mixed_reads": {
+    "requests": 18716,
+    "errors": 0,
+    "per_second": 936,
+    "by_method": {
+      "getblockcount": {
+        "p50_ms": 29.59,
+        "p99_ms": 91.34
+      },
+      "getbalances": {
+        "p50_ms": 30,
+        "p99_ms": 95.19
+      },
+      "getblockchaininfo": {
+        "p50_ms": 29.15,
+        "p99_ms": 91.15
+      },
+      "listtransactions": {
+        "p50_ms": 30.56,
+        "p99_ms": 96.94
+      },
+      "listsinceblock": {
+        "p50_ms": 34.02,
+        "p99_ms": 104.95
+      },
+      "gettransaction": {
+        "p50_ms": 30.13,
+        "p99_ms": 84.72
+      },
+      "listunspent": {
+        "p50_ms": 29.91,
+        "p99_ms": 88.52
+      },
+      "validateaddress": {
+        "p50_ms": 30.1,
+        "p99_ms": 99.49
+      }
+    }
+  },
+  "getnewaddress_200_concurrent_ms": 82
+}

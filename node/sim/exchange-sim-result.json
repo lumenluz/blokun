@@ -1,0 +1,87 @@
+{
+  "minutes": 4,
+  "users": 40,
+  "relay": "production",
+  "height": 210,
+  "deposits": 282,
+  "credited": 241,
+  "strandedDepositsInManualReview": 45,
+  "withdrawals": {
+    "requested": 270,
+    "confirmed": 270
+  },
+  "crashes": 8,
+  "reorgs": [
+    {
+      "depth": 1,
+      "deposit": "4db0d014ff007de7b49a226c26bd922e6e782cf8e1fc42c36c53d455c269e432",
+      "adopted": true
+    },
+    {
+      "depth": 8,
+      "deposit": "8eb697b65f75850dcb4335939832da939de3ae83678452791c864dc98bee91bd",
+      "adopted": true
+    }
+  ],
+  "reversals": 4,
+  "transientRetries": 52,
+  "rpcErrors": 0,
+  "walletClean": "425.20023025",
+  "ledger": "425.20023025",
+  "stranded": "6.50000000",
+  "keyUsed": "16.00000000",
+  "addressesAudited": 754,
+  "rpcLatency": {
+    "getnewaddress": {
+      "calls": 277,
+      "p50_ms": 1.2,
+      "p99_ms": 7.6
+    },
+    "listsinceblock": {
+      "calls": 652,
+      "p50_ms": 1.6,
+      "p99_ms": 12.9
+    },
+    "getblockcount": {
+      "calls": 5208,
+      "p50_ms": 0.8,
+      "p99_ms": 7.9
+    },
+    "listunspent": {
+      "calls": 4995,
+      "p50_ms": 3,
+      "p99_ms": 11.2
+    },
+    "getbalances": {
+      "calls": 5028,
+      "p50_ms": 1.2,
+      "p99_ms": 8.8
+    },
+    "getmempoolinfo": {
+      "calls": 4958,
+      "p50_ms": 0.8,
+      "p99_ms": 8
+    },
+    "getblockchaininfo": {
+      "calls": 5162,
+      "p50_ms": 0.9,
+      "p99_ms": 8
+    },
+    "listtransactions": {
+      "calls": 4778,
+      "p50_ms": 1.9,
+      "p99_ms": 8.9
+    },
+    "blokun_send": {
+      "calls": 270,
+      "p50_ms": 26.3,
+      "p99_ms": 66.9
+    },
+    "gettransaction": {
+      "calls": 1043,
+      "p50_ms": 1.2,
+      "p99_ms": 8.9
+    }
+  },
+  "failures": []
+}

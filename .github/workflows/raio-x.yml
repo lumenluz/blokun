@@ -5,15 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  mercado:
+  numeros:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node tools/mercado-relays.mjs || true
-      - run: node tools/mercado-relays.mjs || true
-      - run: MERCADO_RELAYS=wss://relay.snort.social,wss://offchain.pub,wss://nostr.mom,wss://relay.nostr.bg,wss://nostr.oxtr.dev node tools/mercado-relays.mjs || true
-      - run: MERCADO_RELAYS=wss://relay.snort.social,wss://offchain.pub,wss://nostr.mom,wss://relay.nostr.bg,wss://nostr.oxtr.dev node tools/mercado-relays.mjs || true
+      - run: node tools/holders.mjs

@@ -1,0 +1,201 @@
+// blokund · the node: consensus chain + relay sync + wallet + history.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Chain } from '../../src/core/chain.js';
+import { encodeBlock, encodeHeader, hashMeetsTarget, compactToTarget } from '../../src/core/block.js';
+import { decodeTx, txidOf } from '../../src/core/tx.js';
+import { toHex, fromHex } from '../../src/core/bytes.js';
+import { NostrSync, TX_BUDGET } from '../../src/transport/nostr.js';
+import { verifyBootstrap } from '../../miner/chain-bootstrap.mjs';
+import { BlockFile, KV } from './storage.mjs';
+import { GENESIS } from './networks.mjs';
+import { trackOutputAddresses, prevOutput } from './chainview.mjs';
+import { ExchangeWallet } from './wallet.mjs';
+import { History } from './history.mjs';
+import { RpcError, RPC } from './errors.mjs';
+
+export class BlokunNode {
+  /**
+   * @param {object} cfg  see config.mjs
+   * @param {(level: string, msg: string) => void} log
+   */
+  constructor(cfg, log) {
+    this.cfg = cfg;
+    this.net = cfg.net;
+    this.log = log;
+    this.startedAt = Date.now();
+    this.mockTime = 0;
+    this.timers = [];
+    this.stopping = false;
+  }
+
+  clock = () => (this.mockTime || Math.floor(Date.now() / 1000));
+
+  async start() {
+    const { cfg, net } = this;
+    this.blocks = new BlockFile(join(cfg.datadir, 'blocks', 'blocks.dat'), net.maxBlockBytes);
+    this.chain = new Chain(this.blocks.chainStore(), { net, clock: this.clock });
+    this.seen = trackOutputAddresses(this.chain);
+    let lastLog = 0;
+    await this.chain.init({
+      onProgress: (done, total, phase) => {
+        if (phase === 'blocks' && total && Date.now() - lastLog > 5000) { lastLog = Date.now(); this.log('info', `Loading block archive ${done}/${total}`); }
+      },
+    });
+    const pinned = GENESIS[net.name];
+    if (pinned && this.chain.genesisHex !== pinned) throw new Error(`Genesis mismatch: computed ${this.chain.genesisHex}, expected ${pinned}. Consensus code differs from the network.`);
+    this.log('info', `${net.label} · genesis ${this.chain.genesisHex.slice(0, 16)}… · height ${this.chain.height}`);
+
+    if (cfg.bootstrap && existsSync(cfg.bootstrap)) {
+      try {
+        const h = await verifyBootstrap(this.chain, readFileSync(cfg.bootstrap), (height, total) => this.log('info', `Verifying bootstrap ${height}/${total}`));
+        this.log('info', `Bootstrap verified up to #${h}`);
+      } catch (e) { this.log('warn', `Bootstrap ignored: ${e.message}`); }
+    }
+
+    this.history = new History(this);
+    if (!cfg.disablewallet) {
+      const { DerivePool } = await import('./derive-pool.mjs');
+      this.derivePool = cfg.watchonly ? null : new DerivePool(Math.max(1, cfg.verifyThreads));
+      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
+      let restoreSeed = null;
+      if (cfg.restorePhraseFile) {
+        const { phraseToSeed } = await import('../../src/core/seed.js');
+        restoreSeed = await phraseToSeed(readFileSync(cfg.restorePhraseFile, 'utf8'));
+      }
+      await this.wallet.open({ create: true, restoreSeed, watchOnly: cfg.watchonly });
+      const wi = this.wallet.info();
+      this.log('info', `Wallet: ${this.wallet.watchOnly ? 'watch-only' : this.wallet.encrypted ? 'encrypted (locked)' : 'hot (unencrypted)'} · ${wi.keys} keys · ${wi.intents} own transactions`);
+    }
+
+    this.chain.onChange((ev) => this.#onChain(ev));
+    const kv = new KV(join(cfg.datadir, 'relays.json'));
+    if (cfg.relays.length) {
+      // A server verifies third-party payments on worker threads: a larger budget than the phone app.
+      // (The app's "retainFor" priority is not used: it stores at most 256 pending payments.)
+      TX_BUDGET.perSecond = 200;
+      TX_BUDGET.burst = 1000;
+      this.sync = new NostrSync(this.chain, {
+        relays: cfg.relays,
+        WebSocketImpl: WebSocket,
+        store: kv,
+        gapMs: cfg.publishGapMs,
+      });
+      this.sync.start();
+      this.log('info', `Relays: ${cfg.relays.join(', ')}`);
+    }
+
+    // Own transactions: finish signatures interrupted by a crash, then keep them in the mempool.
+    if (this.wallet) {
+      for (const bytes of await this.wallet.resumeIntents()) await this.chain.addTx(bytes).catch(() => null);
+      this.#every(60_000, () => this.rebroadcast());
+      // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
+      // full scan once caught up, then the recent window every 30 s.
+      let fullScan = false;
+      this.#every(30_000, () => {
+        if (!this.synced) return;
+        this.wallet.syncUsedFromChain(fullScan ? this.chain.height - 500 : 0);
+        fullScan = true;
+      });
+    }
+  }
+
+  #every(ms, fn) {
+    const t = setInterval(() => { Promise.resolve().then(fn).catch((e) => this.log('warn', e.message)); }, ms);
+    t.unref();
+    this.timers.push(t);
+  }
+
+  #onChain(ev) {
+    if (ev.type === 'tx' && ev.txidHex) this.history?.noteSeen(ev.txidHex);
+    if (ev.type === 'block' && ev.tipChanged && this.chain.tip.height % 100 === 0) this.log('info', `Height ${this.chain.height}`);
+  }
+
+  /** True when the node has caught up with the best height reported by its relays. */
+  get synced() {
+    if (!this.sync) return true;
+    return this.sync.connected > 0 && !!this.sync.synced && this.chain.height >= this.sync.reportedHeight;
+  }
+
+  get headers() { return Math.max(this.chain.height, this.sync?.reportedHeight ?? 0); }
+
+  relayInfo() {
+    if (!this.sync) return [];
+    return [...this.sync.conns.values()].map((c) => ({ addr: c.url, state: c.state, lastmessage: c.lastMsg ? Math.floor(c.lastMsg / 1000) : 0 }));
+  }
+
+  decodeTxBytes(bytes) {
+    let decoded;
+    try { decoded = decodeTx(bytes); } catch (e) { throw new RpcError(RPC.DESERIALIZATION_ERROR, `TX decode failed: ${e.message}`); }
+    if (decoded.off !== bytes.length) throw new RpcError(RPC.DESERIALIZATION_ERROR, 'TX decode failed: trailing bytes');
+    return decoded;
+  }
+
+  /** Accepts a signed transaction into the mempool; relays publish it. Maps results to bitcoind errors. */
+  async broadcast(bytes) {
+    const { tx } = this.decodeTxBytes(bytes);
+    if (tx.coinbase) throw new RpcError(RPC.VERIFY_REJECTED, 'coinbase');
+    const r = await this.chain.addTx(bytes);
+    switch (r.status) {
+      case 'aceita': this.history.noteSeen(r.txidHex); return { txid: r.txidHex, status: 'mempool' };
+      case 'duplicada': return { txid: r.txidHex, status: 'mempool' };
+      case 'confirmada': throw new RpcError(RPC.VERIFY_ALREADY_IN_CHAIN, 'Transaction already in block chain');
+      case 'conflito': throw new RpcError(RPC.VERIFY_REJECTED, `txn-mempool-conflict (${r.reason})`);
+      case 'pendente': throw new RpcError(RPC.VERIFY_ERROR, 'Missing inputs');
+      default: throw new RpcError(RPC.VERIFY_REJECTED, r.reason || 'rejected');
+    }
+  }
+
+  /** Puts own unconfirmed transactions back into the mempool after reorgs, restarts or evictions. */
+  async rebroadcast() {
+    if (!this.wallet) return;
+    for (const p of this.wallet.pendingOwn()) {
+      if (this.chain.mempool.has(p.txid)) continue;
+      const r = await this.chain.addTx(p.bytes).catch((e) => ({ status: 'erro', reason: e.message }));
+      if (r.status !== 'aceita' && r.status !== 'duplicada' && r.status !== 'confirmada') {
+        const key = `${p.txid}:${r.status}`;
+        if (this.lastRebroadcastWarn !== key) { this.lastRebroadcastWarn = key; this.log('warn', `Own transaction ${p.txid} not accepted: ${r.status} ${r.reason ?? ''}`); }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- regtest
+
+  /** Mines `n` blocks paying `addr` (regtest only). Block times are spaced by the target interval. */
+  async generate(n, addr, type = 1) {
+    if (this.net.name !== 'regtest') throw new RpcError(RPC.METHOD_NOT_FOUND, 'Method not found (regtest only)');
+    const hashes = [];
+    for (let k = 0; k < n; k++) {
+      const tpl = await this.chain.template(addr, 'blokund regtest');
+      const tip = this.chain.tip;
+      const header = { ...tpl.header, time: Math.max(tip.header.time + this.net.blockTime, this.chain.medianTimePast(tip) + 1) };
+      const target = compactToTarget(header.bits);
+      const hb = encodeHeader(header);
+      for (let nonce = 0; ; nonce++) {
+        hb[77] = nonce >>> 24; hb[78] = (nonce >>> 16) & 255; hb[79] = (nonce >>> 8) & 255; hb[80] = nonce & 255;
+        const h = new Uint8Array(await crypto.subtle.digest('SHA-256', hb));
+        if (hashMeetsTarget(h, target)) break;
+      }
+      const cb = tpl.txs[0];
+      void type; void cb;
+      const block = encodeBlock({ ...header, nonce: hb.slice(73, 81) }, tpl.txs);
+      const r = await this.chain.addBlock(block);
+      if (r.status !== 'aceito') throw new RpcError(RPC.MISC_ERROR, `generated block rejected: ${r.reason}`);
+      hashes.push(r.hex);
+    }
+    return hashes;
+  }
+
+  async stop() {
+    if (this.stopping) return;
+    this.stopping = true;
+    for (const t of this.timers) clearInterval(t);
+    this.sync?.destroy();
+    this.wallet?.close();
+    await this.derivePool?.close().catch(() => {});
+    this.blocks?.close();
+  }
+}
+
+export { toHex, fromHex, txidOf, prevOutput };

@@ -1,0 +1,14 @@
+{
+  "name": "blokund",
+  "version": "0.1.0",
+  "description": "Blokun full node with Bitcoin Core-compatible JSON-RPC and an exchange wallet (post-quantum W-OTS+ chain).",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "bin": { "blokund": "blokund.mjs", "blokun-cli": "blokun-cli.mjs", "blokun-signer": "blokun-signer.mjs" },
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node blokund.mjs",
+    "test": "node test/run.mjs"
+  }
+}

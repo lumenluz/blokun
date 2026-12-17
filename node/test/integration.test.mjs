@@ -1,0 +1,325 @@
+// blokund integration tests: real daemons on regtest, talking through the production relay code.
+//   node test/integration.test.mjs        (VERBOSE=1 shows node logs)
+import { writeFileSync, readFileSync, mkdtempSync, existsSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { startRelay, startNode, waitFor, check } from './harness.mjs';
+import { installRuntime } from '../lib/runtime.mjs';
+import { networkParams } from '../lib/networks.mjs';
+import { decodeAddress, encodeAddress } from '../lib/addr.mjs';
+import { deriveAddress, sign } from '../lib/wots-native.mjs';
+
+installRuntime();
+const { encodeTx, txidOf, sighash, decodeTx } = await import('../../src/core/tx.js');
+const { toHex, fromHex } = await import('../../src/core/bytes.js');
+const { deriveMaster } = await import('../../src/core/seed.js');
+
+let passed = 0;
+const started = [];
+async function test(name, fn) {
+  const t0 = performance.now();
+  await fn();
+  passed++;
+  console.log(`  ✓ ${name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+}
+const node = async (o) => { const n = await startNode(o); started.push(n); return n; };
+const net = networkParams('regtest', { genesisTime: 1 });
+const height = (n) => n.rpc('getblockcount');
+const synced = (nodes, h) => waitFor(async () => { for (const n of nodes) if ((await height(n)) !== h) return false; return true; }, { what: `height ${h}` });
+
+/** Pays `to` from a throw-away key signed outside any wallet (like third-party software would). */
+async function rawPay(to, blun) {
+  const master = crypto.getRandomValues(new Uint8Array(32));
+  const from = deriveAddress(master, 0);
+  const fund = await miner.rpc('sendtoaddress', encodeAddress(net, from), String(blun));
+  await miner.rpc('blokun_generate', 1);
+  await synced([miner, users, exchange], await height(miner));
+  const raw = await miner.rpc('getrawtransaction', fund, true);
+  const vout = raw.vout.find((o) => o.scriptPubKey.hex === toHex(from)).n;
+  const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(fund), prevIndex: vout, sig: new Uint8Array(1120) }], outputs: [{ value: Math.round(blun * 1e8), type: 1, addr: decodeAddress(net, to).addr }] };
+  const id = await txidOf(tx);
+  tx.inputs[0].sig = sign(master, 0, await sighash(id, 0));
+  return users.rpc('sendrawtransaction', toHex(encodeTx(tx)));
+}
+
+console.log('blokund · integration tests');
+const relay = await startRelay({ ratePerMinute: 100_000 });
+const miner = await node({ relays: [relay.url], name: 'miner', args: ['-spendminconf=1'] });
+const users = await node({ relays: [relay.url], name: 'users', args: ['-spendminconf=1'] });
+const exchange = await node({ relays: [relay.url], name: 'exchange', args: ['-spendminconf=3'] });
+
+try {
+  await test('regtest mining pays fresh addresses; peers sync through the relay', async () => {
+    await miner.rpc('blokun_generate', 25);
+    await synced([miner, users, exchange], 25);
+    const b = await miner.rpc('getbalances');
+    // A reward at height h can be spent in block h + maturity (10 here): at tip 25, heights 1..16 are mature.
+    check(b.mine.trusted === '800.00000000', `16 mature rewards expected, got ${b.mine.trusted}`);
+    check(b.mine.immature === '450.00000000', `9 immature rewards, got ${b.mine.immature}`);
+  });
+
+  let fundTx;
+  await test('funding many user addresses with one sendmany', async () => {
+    const outs = {};
+    for (let i = 0; i < 12; i++) outs[await users.rpc('getnewaddress', `u${i}`)] = '10';
+    fundTx = await miner.rpc('sendmany', '', outs);
+    await waitFor(async () => (await users.rpc('getrawmempool')).includes(fundTx), { what: 'mempool propagation' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([miner, users, exchange], 26);
+    const tx = await users.rpc('gettransaction', fundTx);
+    check(tx.amount === '120.00000000' && tx.confirmations === 1, JSON.stringify(tx).slice(0, 200));
+  });
+
+  let depAddr, depTx;
+  await test('deposit: seen in mempool at 0 conf, then confirmed; spendable only after -spendminconf', async () => {
+    depAddr = await exchange.rpc('getnewaddress', 'alice');
+    const info = await exchange.rpc('getaddressinfo', depAddr);
+    check(info.ismine && info.labels[0] === 'alice' && !info.blokun_received, 'fresh deposit address');
+    await users.rpc('blokun_generate', 3); // users need confirmations on their coins too
+    await synced([miner, users, exchange], 29);
+    depTx = await users.rpc('sendtoaddress', depAddr, '7.25');
+    const seen = await waitFor(async () => (await exchange.rpc('listsinceblock')).transactions.find((t) => t.txid === depTx), { what: 'deposit in mempool' });
+    check(seen.confirmations === 0 && seen.category === 'receive' && seen.amount === '7.25000000' && seen.label === 'alice', JSON.stringify(seen));
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange], 30);
+    let u = await exchange.rpc('listunspent', 1);
+    check(u.length === 1 && u[0].spendable === false && u[0].blokun_status === 'pending-confirmations', JSON.stringify(u));
+    await miner.rpc('blokun_generate', 2);
+    await synced([exchange], 32);
+    u = await exchange.rpc('listunspent', 1);
+    check(u[0].spendable === true && u[0].confirmations === 3, JSON.stringify(u));
+    check((await exchange.rpc('getreceivedbyaddress', depAddr, 1)) === '7.25000000', 'getreceivedbyaddress');
+    check((await exchange.rpc('getbalance')) === '7.25000000', 'getbalance');
+  });
+
+  await test('a second deposit to the same address is flagged as stranded (one-time keys)', async () => {
+    // blokund and the Blokun app refuse to pay a used address; other software might not.
+    check((await users.raw('sendtoaddress', [depAddr, '1'])).body.error.code === -5, 'users node refuses');
+    const again = await rawPay(depAddr, 1);
+    await waitFor(async () => (await exchange.rpc('getrawmempool')).includes(again), { what: 'second deposit' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange], await height(miner));
+    const b = await exchange.rpc('getbalances');
+    check(b.mine.blokun_stranded === '1.00000000' && b.mine.trusted === '7.25000000', JSON.stringify(b.mine));
+    const rows = (await exchange.rpc('listsinceblock')).transactions.filter((t) => t.txid === again);
+    check(rows[0]?.blokun_stranded === true, 'row carries blokun_stranded');
+    const v = await exchange.rpc('validateaddress', depAddr);
+    check(v.isvalid && v.blokun_used === true, 'validateaddress reports used');
+  });
+
+  await test('withdrawals refuse addresses that already received, duplicates and own addresses', async () => {
+    const used = await users.rpc('getnewaddress');
+    const t = await miner.rpc('sendtoaddress', used, '1');
+    await waitFor(async () => (await exchange.rpc('getrawmempool')).includes(t), { what: 'tx' });
+    for (const [args, code] of [
+      [[used, '1'], -5],
+      [[depAddr, '1'], -5],
+    ]) {
+      const r = await exchange.raw('sendtoaddress', args);
+      check(r.body.error?.code === code, `expected ${code}: ${JSON.stringify(r.body.error)}`);
+    }
+    const fresh = await users.rpc('getnewaddress');
+    const d = await exchange.raw('sendmany', ['', { [fresh]: '1', [fresh.toUpperCase()]: '1' }]);
+    check(d.body.error?.code === -8 || d.body.error?.code === -5, `duplicate: ${JSON.stringify(d.body.error)}`);
+  });
+
+  let wd;
+  await test('withdrawal with blokun_send is idempotent (same request_id → same txid, also after restart)', async () => {
+    const to = await users.rpc('getnewaddress', 'alice-withdraw');
+    const r1 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
+    const r2 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
+    check(r1.txid === r2.txid && r2.duplicate === true && !r1.duplicate, JSON.stringify([r1, r2]));
+    wd = r1.txid;
+    await waitFor(async () => (await users.rpc('getrawmempool')).includes(wd), { what: 'withdrawal propagated' });
+    const g = await exchange.rpc('gettransaction', wd);
+    check(g.amount === '-2.50000000' && g.details[0].category === 'send', JSON.stringify(g).slice(0, 300));
+    await exchange.stop();
+    const again = await node({ datadir: exchange.datadir, relays: [relay.url], name: 'exchange2', args: ['-spendminconf=3'] });
+    started.push(again);
+    Object.assign(exchange, again);
+    const r3 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
+    check(r3.txid === wd && r3.duplicate, 'idempotent after restart');
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange, users], await height(miner));
+    check((await users.rpc('gettransaction', wd)).amount === '2.50000000', 'user received withdrawal');
+  });
+
+  await test('amounts are exact decimals; bad amounts and addresses get bitcoind error codes', async () => {
+    const to = await users.rpc('getnewaddress');
+    const res = await fetch(`http://127.0.0.1:${exchange.port}/`, { method: 'POST', headers: { authorization: exchange.auth }, body: `{"jsonrpc":"1.0","id":1,"method":"sendtoaddress","params":["${to}", 0.000000001]}` });
+    check((await res.json()).error.code === -3, 'more than 8 decimals');
+    const big = await exchange.raw('sendtoaddress', [to, '21000000.00000001']);
+    check(big.body.error.code === -3, 'above max money');
+    const bad = await exchange.raw('sendtoaddress', [to.slice(0, -1) + (to.endsWith('a') ? 'b' : 'a'), 1]);
+    check(bad.body.error.code === -5, 'checksum');
+    const mixed = await exchange.raw('validateaddress', [to.slice(0, 10).toUpperCase() + to.slice(10)]);
+    check(mixed.body.result.isvalid === false, 'mixed case rejected');
+    const upper = await exchange.raw('validateaddress', [to.toUpperCase()]);
+    check(upper.body.result.isvalid === true && upper.body.result.address === to, 'uppercase accepted, canonical lowercase returned');
+    const main = encodeAddress(networkParams('mainnet'), decodeAddress(net, to).addr);
+    check((await exchange.raw('validateaddress', [main])).body.result.isvalid === false, 'mainnet address on regtest');
+  });
+
+  await test('JSON-RPC transport: 401, parse error, unknown method, batch, named params, 2.0, body limit', async () => {
+    const url = `http://127.0.0.1:${exchange.port}/`;
+    check((await fetch(url, { method: 'POST', body: '{}' })).status === 401, '401');
+    check((await fetch(url, { method: 'POST', headers: { authorization: 'Basic ' + Buffer.from('x:y').toString('base64') }, body: '{}' })).status === 401, 'wrong password');
+    const pe = await fetch(url, { method: 'POST', headers: { authorization: exchange.auth }, body: '{nope' });
+    check(pe.status === 500 && (await pe.json()).error.code === -32700, 'parse error');
+    const nf = await exchange.raw('nosuchmethod');
+    check(nf.status === 404 && nf.body.error.code === -32601, 'method not found');
+    const batch = await (await fetch(url, { method: 'POST', headers: { authorization: exchange.auth }, body: JSON.stringify([{ id: 1, method: 'getblockcount' }, { id: 2, method: 'getbestblockhash' }]) })).json();
+    check(batch.length === 2 && batch[0].result === await height(miner) && batch[1].result.length === 64, 'batch');
+    const named = await (await fetch(url, { method: 'POST', headers: { authorization: exchange.auth }, body: JSON.stringify({ jsonrpc: '2.0', id: 'x', method: 'getblockhash', params: { height: 1 } }) })).json();
+    check(named.jsonrpc === '2.0' && named.result.length === 64 && named.id === 'x', 'named params / 2.0');
+    const huge = await fetch(url, { method: 'POST', headers: { authorization: exchange.auth }, body: 'x'.repeat(5_000_000) }).catch(() => ({ status: 413 }));
+    check(huge.status === 413, `body limit ${huge.status}`);
+    check((await (await fetch(`http://127.0.0.1:${exchange.port}/health`)).json()).status === 'ok', 'health');
+  });
+
+  await test('reorg: a confirmed deposit that is double-spent in a heavier branch is reported as removed', async () => {
+    // An attacker controls a key with coins and signs two conflicting transactions with it.
+    const attackerSeed = crypto.getRandomValues(new Uint8Array(32));
+    const master = await deriveMaster(attackerSeed);
+    const attackerAddr = deriveAddress(master, 0);
+    const fund = await miner.rpc('sendtoaddress', encodeAddress(net, attackerAddr), '30');
+    await waitFor(async () => (await users.rpc('getrawmempool')).includes(fund), { what: 'fund' });
+    await miner.rpc('blokun_generate', 1);
+    const h0 = await height(miner);
+    await synced([exchange], h0);
+    const fundRaw = await miner.rpc('getrawtransaction', fund, true);
+    const vout = fundRaw.vout.find((o) => o.scriptPubKey.hex === toHex(attackerAddr)).n;
+    const mk = async (toHexAddr) => {
+      const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(fund), prevIndex: vout, sig: new Uint8Array(1120) }], outputs: [{ value: 30 * 1e8, type: 1, addr: fromHex(toHexAddr) }] };
+      const id = await txidOf(tx);
+      tx.inputs[0].sig = sign(master, 0, await sighash(id, 0));
+      return { hex: toHex(encodeTx(tx)), txid: toHex(id) };
+    };
+    const victimAddr = decodeAddress(net, await exchange.rpc('getnewaddress', 'mallory')).hex;
+    const deposit = await mk(victimAddr);
+    const theft = await mk(toHex(deriveAddress(master, 1)));
+    // Private branch: an isolated attacker node on its own relay mines the theft.
+    const privRelay = await startRelay({ ratePerMinute: 100_000 });
+    const attacker = await node({ relays: [privRelay.url], name: 'attacker' });
+    // Give the attacker the public chain first (blocks file copy is the simplest isolated bootstrap).
+    const best = [];
+    for (let h = 1; h <= h0; h++) best.push(await miner.rpc('getblock', await miner.rpc('getblockhash', h), 0));
+    const bootstrap = join(mkdtempSync(join(tmpdir(), 'boot-')), 'chain.bin');
+    writeFileSync(bootstrap, Buffer.concat(best.map((hex, i) => { const b = Buffer.from(hex, 'hex'); const p = Buffer.alloc(8); p.writeUInt32BE(i + 1); p.writeUInt32BE(b.length, 4); return Buffer.concat([p, b]); })));
+    await attacker.stop();
+    const att = await node({ datadir: attacker.datadir, relays: [privRelay.url], name: 'attacker', args: [`-bootstrap=${bootstrap}`] });
+    await synced([att], h0);
+    await att.rpc('sendrawtransaction', theft.hex);
+    // Public: the deposit confirms once.
+    await users.rpc('sendrawtransaction', deposit.hex);
+    await waitFor(async () => (await exchange.rpc('getrawmempool')).includes(deposit.txid), { what: 'deposit relayed' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange], h0 + 1);
+    const before = await exchange.rpc('listsinceblock');
+    check((await exchange.rpc('gettransaction', deposit.txid)).confirmations === 1, 'deposit confirmed once');
+    await att.rpc('blokun_generate', 3); // heavier private branch with the theft
+    // The attacker publishes its branch on the public relay.
+    await att.stop();
+    // Its relay receipts say "already published"; drop them so it republishes on the public relay.
+    unlinkSync(join(attacker.datadir, 'regtest', 'relays.json'));
+    const att2 = await node({ datadir: attacker.datadir, relays: [relay.url], name: 'attacker2' });
+    await synced([exchange, att2], h0 + 3);
+    const since = await exchange.rpc('listsinceblock', before.lastblock);
+    check(since.removed.some((r) => r.txid === deposit.txid), `removed list: ${JSON.stringify(since.removed)}`);
+    const g = await exchange.rpc('gettransaction', deposit.txid);
+    check(g.confirmations === -1 && g.blokun_state === 'reorged-out' && g.walletconflicts.includes(theft.txid), JSON.stringify(g).slice(0, 400));
+    check(!(await exchange.rpc('listunspent', 0)).some((u) => u.txid === deposit.txid), 'reversed deposit not in listunspent');
+    await att2.stop(); await privRelay.close();
+  });
+
+  await test('encrypted wallet: addresses keep flowing from the keypool while locked; signing needs the passphrase', async () => {
+    const vault = await node({ relays: [relay.url], name: 'vault', args: ['-spendminconf=1'] });
+    await synced([vault], await height(miner));
+    const r = await vault.rpc('encryptwallet', 'correct horse battery staple');
+    check(/encrypted/.test(r), r);
+    const a = await vault.rpc('getnewaddress', 'locked-deposit');
+    check(decodeAddress(net, a).hex, 'address while locked');
+    const t = await miner.rpc('sendtoaddress', a, '3');
+    await waitFor(async () => (await vault.rpc('getrawmempool')).includes(t), { what: 'vault deposit' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([vault], await height(miner));
+    const to = await users.rpc('getnewaddress');
+    check((await vault.raw('sendtoaddress', [to, '1'])).body.error.code === -13, 'locked → -13');
+    check((await vault.raw('walletpassphrase', ['wrong passphrase!!', 10])).body.error.code === -14, 'wrong passphrase → -14');
+    await vault.rpc('walletpassphrase', 'correct horse battery staple', 30);
+    const w = await vault.rpc('sendtoaddress', to, '1');
+    check(w.length === 64, 'sent after unlock');
+    await vault.rpc('walletlock');
+    check((await vault.raw('blokun_backupphrase')).body.error.code === -13, 'phrase needs unlock');
+    await vault.stop();
+  });
+
+  await test('cold wallet: watch-only node + offline blokun-signer; the signer refuses a second transaction for the same key', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'signer-'));
+    const env = { ...process.env, BLOKUN_SIGNER_PASSPHRASE: 'signer passphrase for tests' };
+    const signer = (...a) => {
+      const r = spawnSync(process.execPath, [new URL('../blokun-signer.mjs', import.meta.url).pathname, ...a, `-dir=${dir}`, '-network=regtest'], { env, encoding: 'utf8' });
+      return r;
+    };
+    check(signer('init').status === 0, 'signer init');
+    const ex = signer('export', '-count=30', `-out=${join(dir, 'keys.json')}`);
+    check(ex.status === 0, ex.stderr);
+    const cold = await node({ relays: [relay.url], name: 'cold', args: ['-watchonly', '-spendminconf=1'] });
+    await synced([cold], await height(miner));
+    const imp = await cold.rpc('blokun_importsignerkeys', JSON.parse(readFileSync(join(dir, 'keys.json'), 'utf8')));
+    check(imp.imported === 30, JSON.stringify(imp));
+    const dep = await cold.rpc('getnewaddress', 'cold-1');
+    const t = await miner.rpc('sendtoaddress', dep, '20');
+    await waitFor(async () => (await cold.rpc('getrawmempool')).includes(t), { what: 'cold deposit' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([cold], await height(miner));
+    check((await cold.rpc('getbalances')).watchonly.trusted === '20.00000000', 'watch-only balance');
+    const to = await users.rpc('getnewaddress');
+    const pkg = await cold.rpc('blokun_createunsigned', { [to]: '5' }, 'cold-wd-1');
+    writeFileSync(join(dir, 'u.json'), JSON.stringify(pkg));
+    const s = signer('sign', `-in=${join(dir, 'u.json')}`, `-out=${join(dir, 's.json')}`, '-yes');
+    check(s.status === 0, s.stderr + s.stdout);
+    const signed = JSON.parse(readFileSync(join(dir, 's.json'), 'utf8'));
+    const sub = await cold.rpc('blokun_submitsigned', signed.txid, signed.hex);
+    check(sub.state === 'mempool', JSON.stringify(sub));
+    // A forged package reusing the same key for a different transaction must be refused.
+    const evil = { ...pkg };
+    const { tx } = decodeTx(fromHex(pkg.unsigned));
+    tx.outputs[0].value -= 1;
+    evil.unsigned = toHex(encodeTx(tx));
+    evil.txid = toHex(await txidOf(tx));
+    writeFileSync(join(dir, 'evil.json'), JSON.stringify(evil));
+    const e = signer('sign', `-in=${join(dir, 'evil.json')}`, `-out=${join(dir, 'e.json')}`, '-yes');
+    check(e.status !== 0 && /refusing/.test(e.stderr), `signer must refuse: ${e.stderr}`);
+    check(!existsSync(join(dir, 'e.json')), 'no output written');
+    await waitFor(async () => (await miner.rpc('getrawmempool')).includes(signed.txid), { what: 'cold withdrawal relayed' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([cold], await height(miner));
+    check((await users.rpc('gettransaction', signed.txid)).confirmations === 1, 'cold withdrawal confirmed');
+    await cold.stop();
+  });
+
+  await test('restore from the 17-word phrase finds the same coins (app-compatible derivation)', async () => {
+    const { phrase } = await exchange.rpc('blokun_backupphrase');
+    check(phrase.split(' ').length === 17, 'phrase');
+    const file = join(mkdtempSync(join(tmpdir(), 'phrase-')), 'p.txt');
+    writeFileSync(file, phrase, { mode: 0o600 });
+    const restored = await node({ relays: [relay.url], name: 'restored', args: [`-restorephrasefile=${file}`, '-spendminconf=3'] });
+    await synced([restored], await height(miner));
+    await waitFor(async () => JSON.stringify((await restored.rpc('getbalances')).mine) === JSON.stringify((await exchange.rpc('getbalances')).mine), { what: 'same balances', timeout: 30_000 });
+    // A restored wallet must not hand out addresses the original already used.
+    const fresh = await restored.rpc('getnewaddress');
+    check(!(await restored.rpc('validateaddress', fresh)).blokun_used, 'fresh address after restore');
+    await restored.stop();
+  });
+
+  console.log(`\n${passed} integration tests passed`);
+} catch (e) {
+  console.error('\nFAILED:', e.stack || e.message);
+  for (const n of started) if (n.lines.length) console.error(`--- ${n.name} (last lines)\n${n.lines.slice(-15).join('\n')}`);
+  process.exitCode = 1;
+} finally {
+  for (const n of started) await n.stop().catch(() => {});
+  await relay.close();
+}
