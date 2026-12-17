@@ -6,7 +6,7 @@
 // (o arquivo final é gerado por relay/build.mjs: biblioteca noble-schnorr + este código)
 
 const KINDS = new Set([4747, 4748]);
-const KIND_POOL = 4749;                // partes da pool: só no relay próprio (POOL=1), nunca no da Cloudflare
+const KIND_POOL = 4749;                // partes da pool: só com POOL=1 (servidor próprio e Cloudflare no plano pago)
 const KIND_LISTA = 4750;               // lista de endereços de um minerador da pool (idem)
 const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };

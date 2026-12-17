@@ -14,3 +14,8 @@ new_sqlite_classes = ["Relay"]
 [[routes]]
 pattern = "relay.blokun.org"
 custom_domain = true
+
+# Plano pago (Workers Paid, desde 17/12/2026): a pool também roda aqui, conferindo o Argon2id de cada parte.
+[vars]
+POOL = "1"
+NET_TAG = "blokun-1"
