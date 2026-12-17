@@ -41,7 +41,9 @@ for (const url of ALVOS) {
   ok(p.aceitos === 1, `aceita a oferta ${p.motivos.join('; ')}`);
   await dorme(2500);
   const filtro = { kinds: [KIND_OFERTA], '#t': [TAG_TESTE], authors: [pk], since: agora() - VALIDADE_S - 60, limit: 500 };
-  const l1 = await ler(url, filtro);
+  // Relays indexam com algum atraso: lê de novo algumas vezes antes de concluir que não guardou.
+  const lerAte = async (id) => { let l; for (let i = 0; i < 4; i++) { l = await ler(url, filtro); if (l.eventos.some((e) => e.id === id)) break; await dorme(3000); } return l; };
+  const l1 = await lerAte(ev.id);
   const volta = l1.eventos.find((e) => e.id === ev.id);
   ok(l1.como === 'EOSE', `responde a busca (${l1.como})`);
   ok(!!volta, 'devolve a oferta pelo filtro kind + #t');
@@ -54,7 +56,7 @@ for (const url of ALVOS) {
   const c = await publicarEvento(cancel, { relays: [url] });
   ok(c.aceitos === 1, `aceita o cancelamento ${c.motivos.join('; ')}`);
   await dorme(2500);
-  const l2 = await ler(url, filtro);
+  const l2 = await lerAte(cancel.id);
   ok(l2.eventos.some((e) => e.id === cancel.id), 'devolve o cancelamento');
   const velha = l2.eventos.some((e) => e.id === ev.id);
   console.log(`  ${velha ? '·' : '✓'} ${velha ? 'ainda guarda a versão antiga (o site usa a mais nova — sem efeito)' : 'substituiu a versão antiga'}`);
