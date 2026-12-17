@@ -21,6 +21,8 @@ class FakeRelay {
   constructor() { this.events = []; this.clients = new Set(); this.online = true; }
   match(f, ev) {
     if (f.kinds && !f.kinds.includes(ev.kind)) return false;
+    if (Number.isSafeInteger(f.since) && ev.created_at < f.since) return false;
+    if (Number.isSafeInteger(f.until) && ev.created_at > f.until) return false;
     for (const [k, vals] of Object.entries(f)) {
       if (!k.startsWith('#')) continue;
       const first = ev.tags.find((t) => t[0] === k.slice(1));
@@ -317,6 +319,62 @@ await test('relay com limite de taxa recusa blocos: o app reenvia e ninguém fic
     assert.ok(M.sync.published.has(hex), 'cada bloco precisa de confirmação de publicação');
   }
   M.sync.destroy(); N.sync.destroy();
+});
+
+await test('reconexão de quem já tem cadeia pede só a janela recente (cota do relay) e mesmo assim alcança a ponta', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const NET2 = { ...NET, genesisTime: now - 3 * 86400 };
+  const P = { now: NET2.genesisTime + 60 };
+  P.chain = await new Chain(memoryChainStore(), { net: NET2, clock: () => P.now }).init();
+  P.wallet = new KeyWallet(memoryKeyStore()); await P.wallet.createNew();
+  const r = new FakeRelay();
+  const sk = new Uint8Array(32); sk[31] = 9;
+  for (let k = 0; k < 80; k++) {
+    P.now += 1800;
+    const tpl = await P.chain.template(await P.wallet.minerAddress());
+    const hb = tpl.headerBytes.slice();
+    for (let nonce = 0; ; nonce++) {
+      hb[79] = (nonce >>> 8) & 255; hb[80] = nonce & 255;
+      if (hashMeetsTarget(new Uint8Array(await crypto.subtle.digest('SHA-256', hb)), tpl.target)) {
+        const bytes = encodeBlock({ ...tpl.header, nonce: hb.slice(73, 81) }, tpl.txs);
+        assert.equal((await P.chain.addBlock(bytes)).status, 'aceito');
+        const { toBase64 } = await import('../src/core/bytes.js');
+        // publicado na hora do bloco, como na rede de verdade
+        r.events.push(await makeEvent(sk, KIND_BLOCK, [['t', P.chain.net.id ? 'blokun-' + P.chain.net.id : 'x'], ['x', P.chain.tipHex], ['h', String(P.chain.height)]], toBase64(bytes), tpl.header.time));
+        break;
+      }
+    }
+  }
+  // a etiqueta 't' que o NostrSync usa
+  const probe = new NostrSync(P.chain, { relays: [], WebSocketImpl: fakeWebSocket(r), store: kv() });
+  for (const ev of r.events) ev.tags[0][1] = probe.tag;
+  const { toBase64 } = await import('../src/core/bytes.js');
+  r.events = await Promise.all(r.events.map((ev) => makeEvent(sk, ev.kind, ev.tags, ev.content, ev.created_at)));
+  // Q já tem os 40 primeiros blocos e reconecta
+  const Q = { now: P.now };
+  Q.chain = await new Chain(memoryChainStore(), { net: NET2, clock: () => Q.now }).init();
+  for (let h = 1; h <= 40; h++) assert.equal((await Q.chain.addBlock(P.chain.entryAt(h).bytes)).status, 'aceito');
+  const reqs = [];
+  const orig = r.handle.bind(r);
+  let enviados = 0;
+  r.handle = (ws, msg) => { if (msg[0] === 'REQ' && msg[1] === 'blokun') reqs.push(msg[2]); return orig(ws, msg); };
+  const origRecv = fakeWebSocket(r);
+  Q.sync = new NostrSync(Q.chain, { relays: ['wss://falso'], WebSocketImpl: origRecv, store: kv(), gapMs: 2 });
+  Q.sync.start();
+  assert.ok(await waitFor(() => Q.chain.tipHex === P.chain.tipHex, 30000), `Q parou na altura ${Q.chain.height} de ${P.chain.height}`);
+  assert.ok(reqs.length >= 1 && Number.isSafeInteger(reqs[0].since), 'a primeira assinatura de quem já tem cadeia leva since');
+  assert.equal(reqs[0].since, Q.chain.entryAt(40).header.time - 6 * 3600);
+  const lidos = r.events.filter((ev) => r.match(reqs[0], ev)).length;
+  assert.ok(lidos < 80, `leu ${lidos} de 80 blocos`);
+  // aparelho novo (sem cadeia) continua pedindo tudo
+  const Z = { now: P.now };
+  Z.chain = await new Chain(memoryChainStore(), { net: NET2, clock: () => Z.now }).init();
+  reqs.length = 0;
+  Z.sync = new NostrSync(Z.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(r), store: kv(), gapMs: 2 });
+  Z.sync.start();
+  assert.ok(await waitFor(() => Z.chain.tipHex === P.chain.tipHex, 30000), `Z parou na altura ${Z.chain.height}`);
+  assert.equal(reqs[0].since, undefined, 'aparelho sem cadeia pede o histórico recente completo');
+  Q.sync.destroy(); Z.sync.destroy(); void enviados;
 });
 
 for (const d of [A, B, C]) d.sync.destroy();

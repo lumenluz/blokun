@@ -149,7 +149,8 @@ export class Relay {
       const h = tag(ev, 'h');
       this.sql.exec('INSERT OR IGNORE INTO events (id, kind, created_at, t, x, h, json) VALUES (?, ?, ?, ?, ?, ?, ?)',
         ev.id, ev.kind, ev.created_at, tag(ev, 't'), tag(ev, 'x'), h === undefined ? null : Number(h), JSON.stringify(ev));
-      if (ev.kind === 4748) {
+      // Aparar o histórico de pagamentos lê todos eles: fazer de vez em quando, não a cada pagamento (cota de leitura).
+      if (ev.kind === 4748 && Math.random() < 0.02) {
         this.sql.exec(`DELETE FROM events WHERE kind = 4748 AND id NOT IN
           (SELECT id FROM events WHERE kind = 4748 ORDER BY created_at DESC LIMIT ${MAX_TX_KEEP})`);
       }

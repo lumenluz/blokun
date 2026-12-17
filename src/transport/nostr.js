@@ -19,6 +19,8 @@ import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
 export const RELAYS = ['wss://relay.blokun.org', 'wss://relay2.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+// Janela pedida ao reconectar quando o aparelho já tem cadeia (6 horas antes da ponta local).
+export const RECONNECT_WINDOW = 6 * 3600;
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 // Orçamento de conferência de pagamentos alheios: entradas por segundo e rajada máxima.
@@ -261,7 +263,7 @@ export class NostrSync {
     ws.onopen = () => {
       if (!this._isCurrent(c)) return;
       c.state = 'conectado'; c.attempt = 0; c.lastMsg = Date.now();
-      this._subscribe(c);
+      this._subscribe(c, this._sinceOnConnect());
       this._scheduleParents();
       this._status();
     };
@@ -332,6 +334,18 @@ export class NostrSync {
         if (!this._send(c, ['REQ', id, filter])) done(c);
       }
     });
+  }
+
+  /**
+   * Quem já tem cadeia pede só a janela recente ao (re)conectar: os blocos que faltarem vêm pela busca
+   * por altura/hash. Antes, cada reconexão relia os últimos 500 blocos + 200 pagamentos do relay, e com
+   * centenas de aparelhos isso estourou a cota diária de leitura do relay da Cloudflare (17/12/2026).
+   */
+  _sinceOnConnect() {
+    const tip = this.chain.tip;
+    if (!(this.chain.height > 0) || !tip?.header) return undefined;
+    const now = Math.floor(Date.now() / 1000);
+    return Math.min(tip.header.time, now) - RECONNECT_WINDOW;
   }
 
   _subscribe(connection, since) {
