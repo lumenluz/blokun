@@ -20,10 +20,17 @@ async function procurar(g) {
   for (let n = 0n; job && g === gen; n++) {
     const hb = Buffer.from(job.h);
     hb.writeBigUInt64BE(BigInt(Math.floor(Math.random() * 2 ** 40)) * 1000n + n, 73);
-    if (mentiroso) { await new Promise((r) => setTimeout(r, 300)); console.log('FOUND ' + job.id + ' ' + hb.toString('hex') + ' dev=0'); continue; }
     const hash = new Uint8Array(await argon2.hash(hb, { type: argon2.argon2id, memoryCost: NET.pow.memoryKiB, timeCost: NET.pow.time,
       parallelism: NET.pow.parallelism, hashLength: 32, salt: Buffer.from(POW_SALT), raw: true }));
     if (++total % 50 === 0) console.log('TOTAL ' + total);
-    if (g === gen && hashMeetsTarget(hash, job.t)) console.log('FOUND ' + job.id + ' ' + hb.toString('hex') + ' dev=0');
+    if (g !== gen) continue;
+    const atinge = hashMeetsTarget(hash, job.t);
+    if (!mentiroso && atinge) console.log('FOUND ' + job.id + ' ' + hb.toString('hex') + ' dev=0');
+    if (mentiroso) {
+      // Mentira 1: nonce que NÃO atinge o alvo. Mentira 2: nonce válido, mas com outro byte do cabeçalho trocado.
+      if (atinge) hb[5] ^= 1;
+      await new Promise((r) => setTimeout(r, 150));
+      console.log('FOUND ' + job.id + ' ' + hb.toString('hex') + ' dev=0');
+    }
   }
 }
