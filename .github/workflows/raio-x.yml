@@ -13,4 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node tools/supply.mjs saida --anterior https://blokun.org/api/supply.json && ls -la saida/api && for f in saida/api/*.txt; do echo "$f: [$(cat $f)]"; done
+      - run: |
+          node tools/supply.mjs saida --anterior https://blokun.org/api/supply.json
+          ls -la saida/api
+          for f in saida/api/*.txt; do echo "$f = [$(cat $f)]"; done
