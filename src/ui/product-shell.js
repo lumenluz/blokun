@@ -19,7 +19,7 @@ export function productNav(active){
   return nav;
 }
 export function productCommands(compact=false, extra){
-  const commands=[['cadeia',t('Transparência · blocos públicos'),'audit'],['guia',t('Como funciona · Mapa visual'),'star'],['trancar',t('Trancar'),'shield']];
+  const commands=[['cadeia',t('Transparência · blocos públicos'),'audit'],['p2p',t('Mercado P2P · comprar e vender'),'send'],['guia',t('Como funciona · Mapa visual'),'star'],['trancar',t('Trancar'),'shield']];
   const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':t('Operações'),title:t('Operações')},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   if(extra)panel.children[0].after(extra);
