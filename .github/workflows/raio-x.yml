@@ -1,0 +1,17 @@
+name: Raio-x da rede (diagnóstico)
+on:
+  push:
+    branches: [diagnostico]
+permissions:
+  contents: read
+jobs:
+  raio-x:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix relay --no-audit --no-fund
+      - run: node tools/raio-x.mjs
