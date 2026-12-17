@@ -1,4 +1,4 @@
-Blokun · Minerador da pool para Windows 64 bits
+Blokun Official Miner · minerador oficial da pool (Windows e Linux 64 bits)
 
 1. Em blokun.org, abra sua carteira e vá a Minerador do computador.
 2. Baixe o ZIP com os endereços de mineração e extraia todos os arquivos.
@@ -14,3 +14,18 @@ até poder gastar. As 17 palavras ficam na sua carteira.
 Para renovar os endereços, pare o minerador, substitua miner/enderecos.txt por
 uma lista nova da mesma carteira e inicie novamente. Guarde os arquivos da
 pasta dados para retomar o histórico e a lista da pool desta instalação.
+
+
+PLACA DE VÍDEO NVIDIA
+Windows: abra minerar-gpu.cmd. Linux: ./minerar-gpu.sh
+Antes da primeira vez, confira as placas: minerar-gpu.cmd --testar-gpu (Linux: ./minerar-gpu.sh --testar-gpu).
+Escolher placas: --gpus 0,1   Medir a velocidade por 60 s: --medir-gpu 60
+Precisa só do driver da NVIDIA (525 ou mais novo; 570 ou mais novo para a série RTX 50).
+
+SEGURANÇA
+Este minerador não guarda nenhuma chave secreta: ele só conhece os endereços públicos de enderecos.txt.
+Mesmo num servidor alugado (vast.ai e afins), quem tiver acesso à máquina não consegue gastar suas moedas.
+As 17 palavras ficam só na sua carteira. Nunca as digite num servidor.
+Cada resultado da placa é conferido de novo com o Argon2id oficial da rede antes de ir para a pool.
+
+O motor de placa de vídeo é baseado no BlunMiner (gacanga, licença Apache 2.0): veja gpu/NOTICE.

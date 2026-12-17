@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runInThisContext } from 'node:vm';
 import argon2 from 'argon2';
 import { addressFromText, addressToText } from '../src/core/address.js';
-import { hashMeetsTarget, HEADER_BYTES, POW_SALT, powHash } from '../src/core/block.js';
+import { hashMeetsTarget, HEADER_BYTES, POW_SALT, powHash, targetBytes } from '../src/core/block.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NET } from '../src/core/params.js';
@@ -19,6 +19,7 @@ import { PoolSessao } from '../src/pool/sessao.js';
 import { NostrSync, RELAYS } from '../src/transport/nostr.js';
 import { blockRecord, readBlockRecords, verifyBootstrap } from './chain-bootstrap.mjs';
 import { applyRelayHistory, readRelayHistory } from './relay-history.mjs';
+import { caminhoDoMotor, conferirPlacas, conferirResultado, MotorGpu, rodarComando, validarGpus } from './gpu.mjs';
 
 const dir = fileURLToPath(new URL('./', import.meta.url));
 const args = process.argv.slice(2);
@@ -29,6 +30,14 @@ const requestedThreads = threadsArg < 0 ? null : Number(args[threadsArg + 1]);
 if (requestedThreads !== null && (!Number.isInteger(requestedThreads) || requestedThreads < 1 || requestedThreads > maxThreads)) {
   throw new Error('--threads precisa estar entre 1 e ' + maxThreads + '.');
 }
+// Placa de vídeo NVIDIA (opcional): --gpu liga; --gpus 0,1 escolhe as placas; --lanes N ajusta a memória por placa.
+const valorDe = (nome, padrao) => { const i = args.indexOf(nome); return i < 0 ? padrao : args[i + 1]; };
+const usarGpu = args.includes('--gpu');
+const gpus = validarGpus(valorDe('--gpus', 'all'));
+const lanes = Number(valorDe('--lanes', 0));
+if (!Number.isInteger(lanes) || lanes < 0 || lanes > 65536) throw new Error('--lanes precisa ser um número inteiro (0 = automático).');
+// BLOKUN_TEST_MOTOR: só testes automáticos na rede de teste (motor falso no lugar da placa).
+const motorGpu = (process.env.BLOKUN_TEST_GENESIS && process.env.BLOKUN_TEST_MOTOR) || caminhoDoMotor(dir);
 
 const addrFile = join(dir, 'enderecos.txt');
 const stateDir = join(dir, 'dados');
@@ -146,7 +155,10 @@ async function mine(addresses) {
     log('Cópia inicial indisponível · sincronizando pelos relays.');
     log(error.message);
   }
-  const sync = new NostrSync(chain, { store });
+  // Só testes automáticos (rede de teste com BLOKUN_TEST_GENESIS): relay local no lugar dos públicos.
+  const relaysTeste = process.env.BLOKUN_TEST_GENESIS && process.env.BLOKUN_TEST_RELAYS
+    ? { relays: process.env.BLOKUN_TEST_RELAYS.split(',') } : {};
+  const sync = new NostrSync(chain, { store, ...relaysTeste });
   sync.start();
   let lastStatus = 0;
   function status(text) {
@@ -216,7 +228,7 @@ async function mine(addresses) {
     },
   };
   const pool = new PoolSessao({
-    chain, sk: sync.sk, guarda: poolStore,
+    chain, sk: sync.sk, guarda: poolStore, ...relaysTeste,
     async novosEnderecos(count) {
       const used = new Set(state.reserved ?? []);
       for (const outputs of chain.allOutputs.values()) for (const output of outputs) used.add(toHex(output.addr));
@@ -228,19 +240,60 @@ async function mine(addresses) {
   });
   await pool.iniciar();
 
-  const threads = requestedThreads ?? Math.min(16, maxThreads);
+  const threads = usarGpu ? 0 : requestedThreads ?? Math.min(16, maxThreads);
   let template = null;
   let updating = false;
   let submitting = false;
   let nonce = randomBytes(8).readBigUInt64BE();
   let hashes = 0;
-  log(threads + ' tarefas de CPU · ' + addresses.size + ' endereços carregados');
+  log((usarGpu ? 'Placa de vídeo NVIDIA' : threads + ' tarefas de CPU') + ' · ' + addresses.size + ' endereços carregados');
+
+  // Placa de vídeo: o motor só procura o nonce. Cada resultado volta para cá e é conferido com o
+  // Argon2id oficial e comparado byte a byte com o trabalho enviado antes de ir para a pool.
+  let trabalhoGpu = null, seqGpu = 0, motor = null;
+  if (usarGpu) {
+    motor = new MotorGpu(motorGpu, {
+      gpus, lanes, log,
+      onAchou: (id, header) => { void entregarGpu(id, header); },
+    });
+    for (const signal of ['SIGINT', 'SIGTERM']) process.prependOnceListener(signal, () => motor.parar());
+  }
+  function enviarTrabalhoGpu() {
+    if (!motor) return;
+    const current = template;
+    if (!current || submitting) { if (trabalhoGpu) { trabalhoGpu = null; motor.ocioso(); } return; }
+    if (trabalhoGpu?.template === current) return;
+    trabalhoGpu = { id: String(++seqGpu), template: current };
+    const header = new Uint8Array(current.candidate.cabecalho);
+    motor.trabalho(trabalhoGpu.id, header, targetBytes(current.candidate.alvoParte));
+  }
+  async function entregarGpu(id, header) {
+    const job = trabalhoGpu;
+    if (!job || job.id !== id || template !== job.template || submitting) return;
+    const { candidate } = job.template;
+    const conf = await conferirResultado(new Uint8Array(candidate.cabecalho), header, candidate.alvoParte, nativeHash, hashMeetsTarget);
+    if (!conf.ok) { log('Resultado da placa ignorado: ' + conf.motivo + '.'); return; }
+    const { hash } = conf;
+    if (template !== job.template || submitting) return;
+    submitting = true;
+    template = null;
+    trabalhoGpu = null;
+    motor.ocioso();
+    try {
+      const result = await pool.entregar(candidate, header, hash);
+      if (result.parte) log('Parte validada · aguardando confirmação do relay.');
+      else log('Parte recusada · ' + result.motivo);
+      if (result.bloco) log('Bloco encontrado pela pool #' + candidate.altura);
+    } finally { submitting = false; }
+    await refresh();
+  }
 
   async function refresh() {
     if (updating || submitting) return;
     void recoverStalledHistory();
     if (!ready() || !pool.pronta || !pool.relay.conectado) {
       template = null;
+      enviarTrabalhoGpu();
       status(ready() ? 'Aguardando sincronização da pool…' : 'Aguardando sincronização dos blocos…');
       return;
     }
@@ -254,7 +307,7 @@ async function mine(addresses) {
       template = { candidate, tip, partTip, at: Date.now() };
     } catch (error) {
       status(error.message);
-    } finally { updating = false; }
+    } finally { updating = false; enviarTrabalhoGpu(); }
   }
 
   async function worker() {
@@ -283,17 +336,22 @@ async function mine(addresses) {
   let sample = { at: Date.now(), hashes: 0 };
   setInterval(() => {
     const now = Date.now();
-    const rate = Math.round((hashes - sample.hashes) * 1000 / (now - sample.at));
+    const rate = motor ? Math.round(motor.total) : Math.round((hashes - sample.hashes) * 1000 / (now - sample.at));
     sample = { at: now, hashes };
     const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.relay.confirmadas + ' partes confirmadas pelo relay';
     log(line);
   }, 15_000);
   await refresh();
+  if (usarGpu) await new Promise(() => {}); // a placa trabalha pelo motor; os temporizadores mantêm o processo
   await Promise.all(Array.from({ length: threads }, () => worker()));
 }
 
 try {
+  if (args.includes('--listar-gpus')) process.exit(rodarComando(motorGpu, ['--list'], 'all'));
+  if (args.includes('--testar-gpu')) process.exit(rodarComando(motorGpu, ['--test', ...(lanes ? ['--lanes', String(lanes)] : [])], gpus));
+  if (args.includes('--medir-gpu')) process.exit(rodarComando(motorGpu, ['--bench', String(Number(valorDe('--medir-gpu', 60)) || 60)], gpus));
   await verifyHash();
+  if (usarGpu && !checking) for (const placa of conferirPlacas(motorGpu, gpus)) log(placa.replace(/^GPU /, 'Placa '));
   const addresses = await readAddresses();
   if (checking) {
     await loadBootstrap(await new Chain().init());

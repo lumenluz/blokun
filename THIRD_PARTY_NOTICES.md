@@ -12,3 +12,6 @@ O Blokun embute (vendoriza) três bibliotecas, sem buscá-las na internet:
 
 ## GGWave (experimental test-only dependency)
 Georgi Gerganov, MIT License. Upstream: https://github.com/ggerganov/ggwave ; upstream JavaScript binding blob `b9ca22672b85ebe916ec7baa344bde983421751c`. Unmodified copy under `tests/vendor/ggwave.cjs` with full license in `tests/vendor/ggwave.LICENSE`. Not included in the LUMEN application build.
+
+## BlunMiner (motor de placa de vídeo do Blokun Official Miner)
+© 2026 gacanga. Apache License 2.0 (`miner/gpu/LICENSE-Apache-2.0.txt`). Upstream: https://github.com/gacanga/BlunMiner, commit `bf3950509366aa47fc13c69efe93d3ebb3f3b8a3` (versão 1.0.2). Arquivos em `miner/gpu/` (`blun_core.h`, `blun_host.cpp`, `blun_kernels.cu`, `build_kernels.py`), com as mudanças descritas em `miner/gpu/NOTICE`. O executável `blokun-gpu` é montado a partir desse código pelo CI do Blokun.

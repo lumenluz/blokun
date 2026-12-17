@@ -1,0 +1,17 @@
+Blokun Official Miner · motor de placa de vídeo (GPU engine)
+
+This folder contains the GPU engine of BlunMiner, a solo GPU miner for Blokun (BLUN):
+  BlunMiner - Copyright 2026 gacanga. Licensed under the Apache License 2.0 (LICENSE-Apache-2.0.txt).
+  Source: https://github.com/gacanga/BlunMiner (commit bf3950509366aa47fc13c69efe93d3ebb3f3b8a3, version 1.0.2).
+  Original NOTICE: "The GPU engine (src/blun_host.cpp, src/blun_kernels.cu, src/blun_core.h) is original
+  work; the Argon2 fill kernel is derived from BntMiner (gacanga, Apache-2.0). The reference code was
+  written from RFC 9106 (Argon2) and RFC 7693 (BLAKE2b) and checked against real Blokun blocks."
+
+Changes made by the Blokun project (2026-12-17):
+  - blun_host.cpp: version string and help text renamed for the Blokun Official Miner; mining logic unchanged.
+  - build_kernels.py: input/output paths point to this folder.
+  - The executable is built from this source by the Blokun CI and named blokun-gpu / blokun-gpu.exe.
+  - It is driven by miner/gpu.mjs (Blokun, MIT), which mines through the official non-custodial pool to
+    public addresses only and re-checks every result with the network's own Argon2id before using it.
+
+The rest of the Blokun repository is licensed under the MIT License (see the LICENSE file at the root).
