@@ -1,15 +1,53 @@
-# Blokun
+# Blokun (BLUN)
 
-🇧🇷 [Leia em português](README.pt-BR.md)
+**Post-quantum money, block by block.**
 
-**Post-quantum money, block by block.** Blokun is a proof-of-work blockchain secured by hash-based signatures (W-OTS+), which a quantum computer cannot forge. The chain is public, and every device verifies all of it on its own, without trusting any server.
+[![Site and tests](https://github.com/lumenluz/blokun/actions/workflows/pages.yml/badge.svg)](https://github.com/lumenluz/blokun/actions/workflows/pages.yml)
+[![blokund node](https://github.com/lumenluz/blokun/actions/workflows/blokund.yml/badge.svg)](https://github.com/lumenluz/blokun/actions/workflows/blokund.yml)
+[![Supply data](https://github.com/lumenluz/blokun/actions/workflows/supply.yml/badge.svg)](https://github.com/lumenluz/blokun/actions/workflows/supply.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-c9a45c.svg)](LICENSE)
 
-> **The official network `blokun-1` has been live since Dec 11, 2026, 03:01 UTC.** There was no premine: the genesis block pays no one, and the first coins went to whoever mined first.
+**[Website](https://blokun.org)** · **[Explorer](https://blokun.org/#scan)** · **[For exchanges](#for-exchanges-and-listing-teams)** · **[Protocol](docs/PROTOCOL.md)** · **[Telegram](https://t.me/blokunorg)** · **[X](https://x.com/blokunorg)** · 🇧🇷 [Português](README.pt-BR.md)
 
-- **App, wallet and in-browser mining:** https://blokun.org
-- **Transparency (every block, transaction and address):** https://blokun.org/#scan
-- **Coin:** Blokun (**BLUN**) · 1 BLUN = 100,000,000 **kostab**
-- **Addresses:** start with `blk1…`
+Blokun is a proof-of-work blockchain whose transactions are signed with **hash-based W-OTS+ signatures**, which a quantum computer cannot forge. It has a fixed supply of 21 million coins, **no premine, no ICO and no team allocation**, and every device verifies the whole chain on its own instead of trusting a server.
+
+> **The official network `blokun-1` has been live since Dec 11, 2026, 03:01 UTC.** The genesis block pays no one: every BLUN in existence was mined.
+
+## At a glance
+
+| | |
+| --- | --- |
+| Coin | Blokun · ticker **BLUN** · 8 decimals (1 BLUN = 100,000,000 **kostab**) |
+| Supply | **21,000,000** maximum · 50 BLUN per block · halving every 210,000 blocks |
+| Distribution | 100% mining · no premine, ICO, sale, team, investor or treasury allocation |
+| Signatures | **W-OTS+** level 5 over SHA-256 (post-quantum, one-time keys) |
+| Proof of work | **Argon2id**, 4 MiB per attempt · LWMA difficulty every block · 10-minute target |
+| Addresses | start with `blk1…` · each address receives once |
+| Live data | [Explorer](https://blokun.org/#scan) · [circulating supply](https://blokun.org/api/circulating-supply.txt) · [supply.json](https://blokun.org/api/supply.json) |
+| Code | MIT licence · this repository |
+
+## For exchanges and listing teams
+
+Everything an exchange, custodian or data site needs to integrate and list BLUN, free of charge. **Blokun never charges listing fees and never works through listing agents.**
+
+| What | Where |
+| --- | --- |
+| **Integration guide** (start here) | [docs/EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md) |
+| Full node with Bitcoin Core-compatible JSON-RPC (`blokund`) | [node/](node) · Docker: [node/Dockerfile](node/Dockerfile) · summary: [node/README.md](node/README.md) |
+| Protocol specification | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+| Supply endpoints (plain numbers, refreshed every 30 min from the chain) | [`/api/circulating-supply.txt`](https://blokun.org/api/circulating-supply.txt) · [`/api/total-supply.txt`](https://blokun.org/api/total-supply.txt) · [`/api/max-supply.txt`](https://blokun.org/api/max-supply.txt) · [`/api/supply.json`](https://blokun.org/api/supply.json) |
+| Block explorer, with direct links | `https://blokun.org/#scan/tx/<txid>` · `#scan/bloco/<height or hash>` · `#scan/endereco/<address>` |
+| Genesis hash (mainnet `blokun-1`) | `06ce3a1d1f76440ac86c87f8d1295de8087a00210442cea5d48f5af9e5a25428` |
+| Contact | blokunkostab@gmail.com · [X @blokunorg](https://x.com/blokunorg) · [GitHub issues](https://github.com/lumenluz/blokun/issues) |
+
+**Integration in short**
+
+1. Run `blokund` (Node.js 22, no dependencies, or Docker). It speaks the same JSON-RPC as Bitcoin Core (`getnewaddress`, `listsinceblock`, `sendmany`, `getbalances`…), so existing UTXO tooling needs little change.
+2. **Show a new deposit address after every credited deposit.** Blokun addresses are one-time post-quantum keys; the node never hands out a used address, flags a second payment to the same address for manual review and refuses withdrawals to used addresses.
+3. Credit deposits after **at least 60 confirmations** while the network is young, and watch `getchaintips`.
+4. Test against a local `regtest` chain first: the repository includes integration tests, crash tests and an exchange back-office simulator.
+
+Every one of these points is explained, with commands, in the [integration guide](docs/EXCHANGE-INTEGRATION.md).
 
 ## Genesis block
 
@@ -35,13 +73,13 @@
 
 Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-## Mining
+## Use it
 
-1. Open **https://blokun.org** and create a wallet. Write the 17 words down **on paper**.
-2. Tap the mining button. The app uses several CPU cores.
-3. Keep the tab open and visible. On phones, mining only runs while the app is open with the screen on: the system freezes pages in the background.
-
-Each block pays its full reward to whoever found it. Each miner's chance is proportional to their share of the network's power.
+- **Wallet and mining:** open **https://blokun.org**, create a wallet and write the 17 words down **on paper**. Mining runs in the browser and, by default, through the official pool, so smaller miners get regular payouts. Keep the tab open and visible; on phones the system pauses pages in the background.
+- **Official pool:** non-custodial; each pool block pays the miners directly in the coinbase. The fee is **2%** of each pool block, public and optional: you can mine solo with no fee. Rules: [docs/POOL.md](docs/POOL.md).
+- **Windows miner:** in the wallet, open **Desktop miner** and download the ZIP with your wallet's 100 public addresses; extract it and run `minerar-pool.cmd`. Releases are built and checked on Windows by CI: [Releases](https://github.com/lumenluz/blokun/releases).
+- **P2P market:** [blokun.org/#mercado](https://blokun.org/#mercado) is a free offer board for buying and selling BLUN directly between people. Blokun does not take part in the trade, holds no money and guarantees nothing; offers are signed and checked on your device.
+- **Explorer:** [blokun.org/#scan](https://blokun.org/#scan) shows every block, transaction and address, network health charts, the next halving, coin distribution and mining concentration, all verified on your device.
 
 ## Verify the app was not tampered with
 
@@ -50,26 +88,37 @@ Every deploy prints the app's SHA-256 fingerprint in the GitHub Actions log and 
 ## Run and test
 
 ```bash
-npm test          # consensus, proof of work, wallet, sync
-npm run build     # builds dist/ (single-file app + PWA)
-npm run dev       # local server at http://localhost:5173
+npm test                 # consensus, proof of work, wallet, sync, pool, P2P market
+npm run build            # builds dist/ (single-file app + PWA)
+npm run dev              # local server at http://localhost:5173
+node node/test/run.mjs   # blokund: unit, integration and crash tests
 ```
 
-## Exchanges and custodians
+| Folder | Contents |
+| --- | --- |
+| `src/` | Consensus, wallet and the web app |
+| `node/` | `blokund` full node, CLI, offline signer, tests and exchange simulators |
+| `relay/` | The Blokun Nostr relay |
+| `docs/` | Protocol, exchange integration, pool and audit notes |
+| `tools/` | Public data jobs (supply endpoints) and diagnostics |
 
-Public supply data for CoinMarketCap, CoinGecko and exchanges (plain numbers, refreshed every 30 minutes from the chain): `https://blokun.org/api/circulating-supply.txt`, `total-supply.txt`, `max-supply.txt` and `supply.json`. Explorer links: `https://blokun.org/#scan/tx/<txid>`, `#scan/bloco/<height>`, `#scan/endereco/<address>`.
+## Status and roadmap
 
-`blokund` is a full node with a Bitcoin Core-compatible JSON-RPC, an exchange wallet built for one-time post-quantum keys, an offline signer for cold storage and a Docker image. Integration guide: [docs/EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md).
+**Done:** mainnet; browser wallet and miner; official non-custodial pool; Windows pool miner; explorer with direct links, charts and distribution; exchange node `blokund`; public supply endpoints; P2P offer board; Portuguese, English and Spanish interface.
 
-## Next steps
+**Next:**
 
+- A protocol upgrade so one signature can spend every output of an address (removes the one-deposit-per-address limitation for exchanges), tested on testnet and simulators before activation.
 - Wallet support for 2FA addresses (second device), using the type consensus already accepts.
-- Node software for servers (24/7, with an API).
 - Atomic swaps BLUN ⇄ BTC, with no intermediary.
-- The interface in more languages.
-- **Independent review** of the protocol and the code. No external audit has been done yet.
+- More interface languages.
+- **Independent review** of the protocol and the code. No external audit has been done yet; internal audit notes are in [docs/AUDITORIA.md](docs/AUDITORIA.md).
 
-"Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league.
+"Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league; the explorer shows Blokun's mining concentration openly.
+
+## Security
+
+Found a vulnerability? Please write to blokunkostab@gmail.com before disclosing it publicly. The team never sends the first private message, never sells coins and never asks for your 17 words.
 
 ## License
 

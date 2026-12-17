@@ -204,7 +204,7 @@ different transaction with a key that already signed. Its seed is encrypted with
 
 ## 8. Confirmations and network risk (read this)
 
-Blokun is weeks old and its hash rate is small and concentrated: in December 2026 a single miner
+Blokun launched on 11 Dec 2026 and its hash rate is small and concentrated: in December 2026 a single miner
 has produced more than half of recent blocks at times. A miner with more than half of the hash rate
 can rewrite recent history regardless of how many confirmations you wait. Until the network grows:
 
