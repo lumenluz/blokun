@@ -1,0 +1,148 @@
+// blokund · configuration: command line (-key=value, like bitcoind) and <datadir>/blokun.conf.
+
+import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { homedir, availableParallelism } from 'node:os';
+import { join, resolve } from 'node:path';
+import { networkParams, DEFAULT_RELAYS, DEFAULT_RPC_PORT } from './networks.mjs';
+import { parseAmount } from './amount.mjs';
+import { writeFileAtomic } from './storage.mjs';
+
+const MULTI = new Set(['relay', 'rpcallowip']);
+
+export const OPTIONS = {
+  datadir: 'Data directory (default ~/.blokun)',
+  conf: 'Config file (default <datadir>/blokun.conf)',
+  network: 'mainnet | testnet | regtest (or -testnet / -regtest)',
+  relay: 'Nostr relay URL (repeatable). Replaces the default list when given.',
+  addrelay: 'Extra relay added to the default list (repeatable)',
+  rpcbind: 'RPC listen address (default 127.0.0.1)',
+  rpcport: 'RPC port (mainnet 8747, testnet 18747, regtest 28747)',
+  rpcuser: 'RPC user (otherwise a cookie file is used)',
+  rpcpassword: 'RPC password',
+  rpcallowip: 'Allowed client IP or CIDR (repeatable, default 127.0.0.1)',
+  rpcmaxbody: 'Maximum request body in bytes (default 4000000)',
+  rpcworkqueue: 'Maximum concurrent RPC requests (default 64)',
+  disablewallet: 'Run without wallet',
+  watchonly: 'Create a watch-only wallet (keys stay in blokun-signer)',
+  restorephrasefile: 'On first start, restore the wallet from a file with the 17-word phrase',
+  spendminconf: 'Confirmations before received coins are spent (default 10)',
+  paytxfee: 'Fee rate in BLUN per 1,000 bytes (default 0)',
+  mintxfee: 'Minimum fee per transaction in BLUN (default 0)',
+  maxtxinputs: 'Maximum inputs per transaction (default 40, maximum 50)',
+  keypool: 'Addresses derived ahead of time (default 1000)',
+  verifythreads: 'Signature verification threads (default: cores - 1, max 8)',
+  bootstrap: 'Verified bootstrap file of blocks (same format as the PC miner)',
+  publishgap: 'Milliseconds between relay publications (default 600)',
+  regtestgenesis: 'regtest genesis unix time (default: set on first start)',
+  regtestmaturity: 'regtest coinbase maturity (default 100)',
+  debug: 'Verbose logs',
+};
+
+export function parseArgs(argv) {
+  const out = {};
+  for (const raw of argv) {
+    if (!raw.startsWith('-')) throw new Error(`Unexpected argument ${raw}`);
+    const a = raw.replace(/^-+/, '');
+    const eq = a.indexOf('=');
+    const key = (eq < 0 ? a : a.slice(0, eq)).toLowerCase();
+    const value = eq < 0 ? '1' : a.slice(eq + 1);
+    if (key === 'testnet' || key === 'regtest') { out.network = key; continue; }
+    if (key === 'help' || key === 'h' || key === '?') { out.help = '1'; continue; }
+    if (key === 'version') { out.version = '1'; continue; }
+    if (!Object.hasOwn(OPTIONS, key)) throw new Error(`Unknown option -${key} (see -help)`);
+    if (MULTI.has(key) || key === 'addrelay') (out[key] ??= []).push(value); else out[key] = value;
+  }
+  return out;
+}
+
+function parseConf(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const l = line.replace(/#.*/, '').trim();
+    if (!l) continue;
+    const eq = l.indexOf('=');
+    const key = (eq < 0 ? l : l.slice(0, eq)).trim().toLowerCase();
+    const value = eq < 0 ? '1' : l.slice(eq + 1).trim();
+    if (key === 'testnet' || key === 'regtest') { out.network = key; continue; }
+    if (!Object.hasOwn(OPTIONS, key)) throw new Error(`blokun.conf: unknown option ${key}`);
+    if (MULTI.has(key) || key === 'addrelay') (out[key] ??= []).push(value); else out[key] = value;
+  }
+  return out;
+}
+
+const flag = (v) => v !== undefined && v !== '0' && v !== 'false';
+const num = (v, def, name, min = 0, max = Number.MAX_SAFE_INTEGER) => {
+  if (v === undefined) return def;
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`-${name} must be an integer between ${min} and ${max}`);
+  return n;
+};
+
+export function loadConfig(argv) {
+  const args = parseArgs(argv);
+  if (args.help || args.version) return { help: !!args.help, version: !!args.version };
+  const base = resolve(args.datadir ?? join(homedir(), '.blokun'));
+  const confFile = args.conf ? resolve(args.conf) : join(base, 'blokun.conf');
+  const conf = existsSync(confFile) ? parseConf(readFileSync(confFile, 'utf8')) : {};
+  const o = { ...conf, ...args };
+  for (const k of MULTI) if (args[k]) o[k] = args[k];
+  const name = o.network ?? 'mainnet';
+  const datadir = name === 'mainnet' ? base : join(base, name);
+  mkdirSync(datadir, { recursive: true, mode: 0o700 });
+
+  let regtest = {};
+  if (name === 'regtest') {
+    const f = join(datadir, 'regtest.json');
+    let saved = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+    const genesisTime = o.regtestgenesis !== undefined ? num(o.regtestgenesis, 0, 'regtestgenesis', 1) : saved?.genesisTime ?? Math.floor(Date.now() / 1000) - 3600;
+    if (saved && saved.genesisTime !== genesisTime) throw new Error(`regtest data in ${datadir} was created with genesis ${saved.genesisTime}`);
+    if (!saved) { saved = { genesisTime }; writeFileAtomic(f, JSON.stringify(saved)); }
+    regtest = { genesisTime, maturity: num(o.regtestmaturity, 100, 'regtestmaturity', 1, 1000) };
+  }
+  const net = networkParams(name, regtest);
+
+  let relays = o.relay ?? [...DEFAULT_RELAYS[name]];
+  if (o.addrelay) relays = [...new Set([...relays, ...o.addrelay])];
+  for (const r of relays) if (!/^wss?:\/\/[^\s]+$/i.test(r)) throw new Error(`invalid relay URL ${r}`);
+  if (name !== 'regtest' && relays.some((r) => r.startsWith('ws://'))) throw new Error('Public networks need wss:// relays');
+
+  const rpcbind = o.rpcbind ?? '127.0.0.1';
+  const rpcallowip = o.rpcallowip ?? ['127.0.0.1/32', '::1'];
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(rpcbind);
+  if (!loopback && !o.rpcallowip) throw new Error('-rpcbind on a non-loopback address requires -rpcallowip');
+  if (!loopback && !o.rpcpassword) throw new Error('-rpcbind on a non-loopback address requires -rpcuser and -rpcpassword');
+  if ((o.rpcuser && !o.rpcpassword) || (!o.rpcuser && o.rpcpassword)) throw new Error('-rpcuser and -rpcpassword go together');
+  if (o.rpcpassword && o.rpcpassword.length < 16) throw new Error('-rpcpassword must have at least 16 characters');
+
+  const feeRate = o.paytxfee !== undefined ? Number(parseAmount(o.paytxfee, { allowZero: true })) : 0;
+  const minFee = o.mintxfee !== undefined ? Number(parseAmount(o.mintxfee, { allowZero: true })) : 0;
+
+  return {
+    net,
+    datadir,
+    relays,
+    bootstrap: o.bootstrap ? resolve(o.bootstrap) : null,
+    publishGapMs: num(o.publishgap, 600, 'publishgap', 0, 60_000),
+    verifyThreads: num(o.verifythreads, Math.max(0, Math.min(8, availableParallelism() - 1)), 'verifythreads', 0, 64),
+    disablewallet: flag(o.disablewallet),
+    watchonly: flag(o.watchonly),
+    restorePhraseFile: o.restorephrasefile ? resolve(o.restorephrasefile) : null,
+    walletPolicy: {
+      spendMinConf: num(o.spendminconf, 10, 'spendminconf', 1, 10_000),
+      maxInputs: num(o.maxtxinputs, 40, 'maxtxinputs', 1, 50),
+      feeRate, minFee,
+      keypool: num(o.keypool, 1000, 'keypool', 10, 1_000_000),
+    },
+    rpc: {
+      bind: rpcbind,
+      port: num(o.rpcport, DEFAULT_RPC_PORT[name], 'rpcport', 0, 65535),
+      user: o.rpcuser ?? null,
+      password: o.rpcpassword ?? null,
+      allowIps: rpcallowip,
+      cookieFile: join(datadir, '.cookie'),
+      maxBody: num(o.rpcmaxbody, 4_000_000, 'rpcmaxbody', 1024, 64_000_000),
+      workQueue: num(o.rpcworkqueue, 64, 'rpcworkqueue', 1, 10_000),
+    },
+    debug: flag(o.debug),
+  };
+}
