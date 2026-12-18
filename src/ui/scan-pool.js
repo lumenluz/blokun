@@ -37,33 +37,45 @@ function resumoCadeia(chain, taxa) {
   return { blocos, total, taxaPaga, semDono, mineradores: total - taxaPaga - semDono, pagamentos, ultimo };
 }
 
-// Lê as partes da última meia hora direto do relay da pool (sem login, só leitura).
-function forcaAoVivo(tag) {
+// Lê as partes da última meia hora direto dos relays da pool (sem login, só leitura). Junta os dois
+// (sem repetir) para a conta não zerar se um deles estiver atrás do outro.
+function partesDoRelay(url, tag, desde) {
   return new Promise((resolve) => {
-    let ws; const desde = Math.floor(Date.now() / 1000) - 1800; const evs = [];
+    let ws; const evs = [];
     const fim = (r) => { try { ws?.close(); } catch {} resolve(r); };
     const t = setTimeout(() => fim(null), 12_000);
-    try { ws = new WebSocket(POOL_RELAYS[0]); } catch { clearTimeout(t); return resolve(null); }
+    try { ws = new WebSocket(url); } catch { clearTimeout(t); return resolve(null); }
     ws.onopen = () => ws.send(JSON.stringify(['REQ', 'f', { kinds: [KIND_PARTE], '#t': [tag], since: desde, limit: 2000 }]));
     ws.onerror = () => { clearTimeout(t); fim(null); };
     ws.onmessage = (m) => {
       let d; try { d = JSON.parse(m.data); } catch { return; }
-      if (d[0] === 'EVENT') evs.push(d[2]);
-      if (d[0] !== 'EOSE') return;
-      clearTimeout(t);
-      let trabalho = 0; const raizes = new Set();
-      for (const e of evs) {
-        try {
-          const b = Uint8Array.from(atob(e.content), (c) => c.charCodeAt(0));
-          let o = 82; const lc = (b[o] << 8) | b[o + 1]; o += 2 + lc; const nr = b[o]; o += 1 + 32 * nr + 2;
-          const bits = ((b[o + 69] << 24) | (b[o + 70] << 16) | (b[o + 71] << 8) | b[o + 72]) >>> 0;
-          trabalho += Number((1n << 256n) / (compactToTarget(bits) + 1n));
-          raizes.add(toHex(b.slice(o + 37, o + 69)));
-        } catch {}
-      }
-      fim({ forca: trabalho / 1800, participantes: raizes.size, partes: evs.length });
+      if (d[0] === 'EVENT' && d[2]?.content) evs.push(d[2]);
+      if (d[0] === 'EOSE') { clearTimeout(t); fim(evs); }
     };
   });
+}
+
+async function forcaAoVivo(tag) {
+  const desde = Math.floor(Date.now() / 1000) - 1800;
+  const respostas = await Promise.all(POOL_RELAYS.map((url) => partesDoRelay(url, tag, desde)));
+  if (respostas.every((r) => r === null)) return null;
+  const porId = new Map();
+  for (const r of respostas) for (const e of r || []) if (!porId.has(e.id)) porId.set(e.id, e);
+  // a mesma parte pode chegar com envelopes diferentes: conta cada cabeçalho uma vez só
+  let trabalho = 0; const raizes = new Set(), cabecalhos = new Set();
+  for (const e of porId.values()) {
+    try {
+      const b = Uint8Array.from(atob(e.content), (c) => c.charCodeAt(0));
+      const cab = toHex(b.slice(1, 82));
+      if (cabecalhos.has(cab)) continue;
+      cabecalhos.add(cab);
+      let o = 82; const lc = (b[o] << 8) | b[o + 1]; o += 2 + lc; const nr = b[o]; o += 1 + 32 * nr + 2;
+      const bits = ((b[o + 69] << 24) | (b[o + 70] << 16) | (b[o + 71] << 8) | b[o + 72]) >>> 0;
+      trabalho += Number((1n << 256n) / (compactToTarget(bits) + 1n));
+      raizes.add(toHex(b.slice(o + 37, o + 69)));
+    } catch {}
+  }
+  return { forca: trabalho / 1800, participantes: raizes.size, partes: cabecalhos.size };
 }
 
 export function scanPoolPanel(ctx, cleanup) {
