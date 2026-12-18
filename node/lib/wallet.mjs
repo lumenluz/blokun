@@ -39,6 +39,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const werr = (code, msg) => new RpcError(code, msg);
 
 export class ExchangeWallet {
+  #closed = false;
   /**
    * @param {object} o
    * @param {object} o.net         network params
@@ -83,6 +84,7 @@ export class ExchangeWallet {
 
   /** Opens the journal. Creates a fresh wallet when empty (unless `create` is false). */
   async open({ create = true, restoreSeed = null, watchOnly = false } = {}) {
+    await this.journal.acquireWriter();
     const records = this.journal.read();
     for (const r of records) this.#apply(r);
     if (!records.length) {
@@ -158,7 +160,12 @@ export class ExchangeWallet {
   }
 
   async #unlockWith(seed) {
-    this.master = await deriveMaster(seed);
+    const master = await deriveMaster(seed);
+    if (this.#closed) {
+      master.fill(0); seed.fill(0);
+      throw new Error('Wallet is closed');
+    }
+    this.master = master;
     this.seedBytes = seed;
   }
 
@@ -567,13 +574,16 @@ export class ExchangeWallet {
     const intent = this.intents.get(txid);
     if (intent.signedHex) return fromHex(intent.signedHex);
     this.#needKeys();
+    const master = this.master;
     const { tx } = decodeTx(fromHex(intent.unsignedHex));
     const id = await txidOf(tx);
     if (toHex(id) !== txid) throw new Error(`journal: intent ${txid} does not hash to its id`);
     for (let i = 0; i < tx.inputs.length; i++) {
       const [, addrHex, index] = intent.inputs[i];
       if (this.used.get(addrHex) !== txid) throw new Error(`refusing to sign: key ${addrHex} is bound to ${this.used.get(addrHex)}`);
-      const sig = wotsSign(this.master, index, await sighash(id, i));
+      const digest = await sighash(id, i);
+      if (this.master !== master) throw new Error('Wallet signing session changed');
+      const sig = wotsSign(master, index, digest);
       tx.inputs[i].sig = sig; tx.inputs[i].sigs = [sig];
     }
     const bytes = encodeTx(tx);
@@ -647,7 +657,14 @@ export class ExchangeWallet {
     return { keys: this.keys.size, imported: this.imported.size, pool: this.pool.length, nextIndex: this.nextIndex, usedKeys: this.used.size, intents: this.intents.size };
   }
 
-  close() { clearTimeout(this.unlockTimer); this.offChain?.(); this.journal.close(); }
+  close() {
+    this.#closed = true;
+    clearTimeout(this.unlockTimer);
+    this.master?.fill(0); this.seedBytes?.fill(0);
+    this.master = null; this.seedBytes = null;
+    this.offChain?.();
+    this.journal.close();
+  }
 }
 
 export { phraseToSeed, confirmations };

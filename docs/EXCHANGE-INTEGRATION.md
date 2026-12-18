@@ -57,7 +57,8 @@ is activated, the rules above apply.
 
 ## 3. Running the node
 
-Requirements: Node.js 22.5+ (no npm dependencies) or Docker. 2 CPU cores and 2 GB RAM are enough
+Requirements: Node.js 22.13+ (no npm dependencies) or Docker. Node.js 22.5–22.12 needs
+`--experimental-sqlite` for `blokund` with a wallet and for `blokun-signer`. 2 CPU cores and 2 GB RAM are enough
 today. Outbound access to the relays on port 443. No inbound ports are needed.
 
 ```bash
@@ -201,10 +202,25 @@ different transaction with a key that already signed. Its seed is encrypted with
   point the key can only ever produce that transaction; after a crash the node re-signs the same
   transaction (signatures are deterministic) and broadcasts it.
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
-  (`backupwallet`). The phrase alone restores all coins (`-restorephrasefile`), with the same
-  derivation as the Blokun app.
+  (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
+  Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
 * Encrypt hot wallets with `encryptwallet`; addresses keep coming from the keypool while locked,
   signing needs `walletpassphrase`.
+
+### One writer per custody journal
+
+On a local filesystem, `blokund` and `blokun-signer` take an exclusive writer lock before reading the
+wallet journal. A second instance for that journal fails to start. The lock is released by the operating
+system after the original process exits, including an unexpected termination. The adjacent
+`*.lock.sqlite` file contains only the lock database. Keep it in place while any instance might be using it.
+Stop older binaries before upgrading, because they do not participate in the lock. Run observation-only
+replicas with `-disablewallet` and their own data directories.
+
+Independent copies of a journal have independent locks. For a handover between servers, disable signing
+and automatic restarts on the old host, verify that it can no longer sign, then transfer the latest verified
+journal. Reconcile pending withdrawals against the journal and the chain before enabling the replacement.
+If shutdown or journal completeness is uncertain, keep signing paused. Use a separate seed for staging
+and never open the production custody seed in the browser wallet.
 
 ## 8. Confirmations and network risk (read this)
 

@@ -80,6 +80,24 @@ await ta('journal: fsync group commit, torn last line is cut, corruption elsewhe
   assert.throws(() => new Journal(f).read(), /corrupted record/);
 });
 
+await ta('journal ownership is exclusive and a closed writer cannot append after handover', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'blokund-lock-')), 'wallet.log');
+  const owner = new Journal(file);
+  const successor = new Journal(file);
+  await owner.acquireWriter();
+  try {
+    owner.appendSync({ status: 'reserved' });
+    await assert.rejects(successor.acquireWriter(), /already in use/);
+  } finally { owner.close(); }
+  try {
+    await successor.acquireWriter();
+    assert.deepEqual(successor.read(), [{ status: 'reserved' }]);
+    assert.throws(() => owner.appendSync({ status: 'closed' }), /journal is closed/);
+    successor.appendSync({ status: 'signed' });
+    assert.deepEqual(successor.read(), [{ status: 'reserved' }, { status: 'signed' }]);
+  } finally { successor.close(); }
+});
+
 t('size model: ExchangeWallet.txSize equals the encoded size', () => {
   for (const [ins, outs] of [[1, 1], [1, 2], [40, 2], [3, 255]]) {
     const tx = { coinbase: null, inputs: Array.from({ length: ins }, () => ({ prevTxid: new Uint8Array(32), prevIndex: 0, sig: new Uint8Array(1120) })), outputs: Array.from({ length: outs }, () => ({ value: 1, type: 1, addr: new Uint8Array(32) })) };

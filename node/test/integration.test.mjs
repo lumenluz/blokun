@@ -9,6 +9,7 @@ import { installRuntime } from '../lib/runtime.mjs';
 import { networkParams } from '../lib/networks.mjs';
 import { decodeAddress, encodeAddress } from '../lib/addr.mjs';
 import { deriveAddress, sign } from '../lib/wots-native.mjs';
+import { Journal } from '../lib/storage.mjs';
 
 installRuntime();
 const { encodeTx, txidOf, sighash, decodeTx } = await import('../../src/core/tx.js');
@@ -50,6 +51,15 @@ const users = await node({ relays: [relay.url], name: 'users', args: ['-spendmin
 const exchange = await node({ relays: [relay.url], name: 'exchange', args: ['-spendminconf=3'] });
 
 try {
+  await test('a second node cannot open an active wallet directory', async () => {
+    const result = spawnSync(process.execPath, ['--no-warnings', new URL('../blokund.mjs', import.meta.url).pathname,
+      '-regtest', `-datadir=${exchange.datadir}`, '-rpcport=0'], { encoding: 'utf8', timeout: 10_000 });
+    check(result.status === 1 && /Wallet journal already in use/.test(result.stderr), 'second process refused');
+    check(!result.stdout.includes('RPC listening'), 'second node never opened RPC');
+    const a = await exchange.rpc('getnewaddress', 'original-owner');
+    check(decodeAddress(net, a).hex, 'original owner is still operational');
+  });
+
   await test('regtest mining pays fresh addresses; peers sync through the relay', async () => {
     await miner.rpc('blokun_generate', 25);
     await synced([miner, users, exchange], 25);
@@ -275,6 +285,13 @@ try {
       return r;
     };
     check(signer('init').status === 0, 'signer init');
+    const signerJournal = new Journal(join(dir, 'signer.log'));
+    await signerJournal.acquireWriter();
+    try {
+      const blocked = signer('export', '-count=1', `-out=${join(dir, 'blocked.json')}`);
+      check(blocked.status === 1 && /Wallet journal already in use/.test(blocked.stderr), 'second offline process refused');
+      check(!existsSync(join(dir, 'blocked.json')), 'no output from second offline process');
+    } finally { signerJournal.close(); }
     const ex = signer('export', '-count=30', `-out=${join(dir, 'keys.json')}`);
     check(ex.status === 0, ex.stderr);
     const cold = await node({ relays: [relay.url], name: 'cold', args: ['-watchonly', '-spendminconf=1'] });
