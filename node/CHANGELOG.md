@@ -14,6 +14,8 @@ Wallet and custody changes. The protocol and consensus rules are unchanged.
   on a local disk. Stop 0.1.0 processes before upgrading: they do not take the lock.
 * **Requires Node.js 22.13+** (or 22.5–22.12 with `--experimental-sqlite`). The Docker image already
   meets this.
+* **Faster recovery after a crash.** A withdrawal signed just before the node died, but not yet
+  published, is put back on the network as soon as the node restarts (before: up to 60 s later).
 * Documentation: reorganisation risk and withdrawal settlement are described without absolute
   guarantees; server handover procedure for custody wallets.
 

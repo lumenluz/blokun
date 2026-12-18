@@ -92,6 +92,16 @@ export class BlokunNode {
     // Own transactions: finish signatures interrupted by a crash, then keep them in the mempool.
     if (this.wallet) {
       for (const bytes of await this.wallet.resumeIntents()) await this.chain.addTx(bytes).catch(() => null);
+      // Signed before a crash but possibly never published: back into the mempool now (the relays
+      // publish it as soon as they connect), and once more when the first sync completes.
+      await this.rebroadcast().catch((e) => this.log('warn', e.message));
+      const afterSync = setInterval(() => {
+        if (!this.synced) return;
+        clearInterval(afterSync);
+        this.rebroadcast().catch((e) => this.log('warn', e.message));
+      }, 1_000);
+      afterSync.unref();
+      this.timers.push(afterSync);
       this.#every(60_000, () => this.rebroadcast());
       // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
       // full scan once caught up, then the recent window every 30 s.

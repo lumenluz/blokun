@@ -65,6 +65,11 @@ try {
     crashes++;
     ex = await node({ datadir: ex.datadir, relays: [relay.url], name: `exchange-after-${fault}`, args: ['-spendminconf=1'] });
     await waitFor(async () => (await ex.rpc('blokun_status')).synced, { what: 'sync' });
+    if (fault === 'after-sign') {
+      // Signed before the crash, never published: the restarted node must put it back on the
+      // network by itself, without waiting for the periodic rebroadcast or an operator retry.
+      await waitFor(async () => (await miner.rpc('getrawmempool')).length === 1, { what: 'signed tx republished after restart', timeout: 15_000 });
+    }
     const r = await ex.rpc('blokun_send', { [to]: '0.5' }, id);
     check(r.duplicate === true, `${fault}: retried request returns the recorded transaction`);
     results.set(id, r.txid);
