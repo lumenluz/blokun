@@ -57,7 +57,8 @@ is activated, the rules above apply.
 
 ## 3. Running the node
 
-Requirements: Node.js 22.5+ (no npm dependencies) or Docker. 2 CPU cores and 2 GB RAM are enough
+Requirements: Node.js 22.13+ (no npm dependencies) or Docker. Node.js 22.5–22.12 needs
+`--experimental-sqlite` for `blokund` with a wallet and for `blokun-signer`. 2 CPU cores and 2 GB RAM are enough
 today. Outbound access to the relays on port 443. No inbound ports are needed.
 
 ```bash
@@ -123,7 +124,7 @@ point) and returns them as JSON numbers with 8 decimals.
 
 | Method | Purpose |
 | --- | --- |
-| `blokun_send outputs request_id [subtract_fee_from]` | **Idempotent withdrawal.** The same `request_id` always returns the same txid, also after crashes and restarts. `outputs` is `{address: amount}` or `[{address, amount}]`. Use this instead of `sendtoaddress`. |
+| `blokun_send outputs request_id [subtract_fee_from]` | **Idempotent withdrawal.** Retry the original request to recover its txid after a crash or restart. `outputs` is `{address: amount}` or `[{address, amount}]`. Use this for exchange withdrawals. |
 | `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
 | `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
 | `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
@@ -165,15 +166,19 @@ callbacks are not needed with this polling loop.
 {"jsonrpc":"2.0","id":1,"method":"blokun_send","params":{"outputs":{"blk1…":"12.5","blk1…":"0.3"},"request_id":"wd-2026-000123"}}
 ```
 
-* Debit the user and persist your withdrawal row **before** calling; use its id as `request_id`.
-  On timeout or any transport error, call again with the same id.
+* Persist the user's debit and approved withdrawal before calling. Use the withdrawal's id as `request_id`.
+  On timeout or a transport error, retry with the same id, recipients, amounts and fee allocation.
+  New requests with an id are bound to those details in the wallet journal. A conflicting retry returns `-8`.
+  This also applies to `blokun_createunsigned`. Existing journal entries without this binding keep their original retry behavior.
+  Keep the approved details in the exchange ledger for both old and new requests.
 * Validate the destination first with `validateaddress` (`isvalid`, `blokun_used`).
 * Batch: one transaction can pay up to 254 destinations (≈ 13 KB for 200 outputs).
-* The node selects only coins with `-spendminconf` confirmations (own change: 1 confirmation).
-  Set `-spendminconf` **at or above** the confirmations you require to credit deposits; then a
-  reorganisation can never invalidate a withdrawal that spent a deposit.
-* `gettransaction <txid>` → `confirmations ≥ 1` means paid. The node keeps unconfirmed own
-  transactions in the mempool and re-announces them after restarts and reorganisations.
+* The node selects received coins with `-spendminconf` confirmations (own change: 1 confirmation).
+  Set `-spendminconf` **at or above** the confirmations you require to credit deposits. A deeper
+  reorganisation can still invalidate the source of a withdrawal. Reconcile credits and withdrawals against the best chain.
+* With `gettransaction <txid>`, `confirmations ≥ 1` means inclusion in the best chain seen by the node.
+  Apply your withdrawal settlement policy to that count. The node keeps its unconfirmed transactions
+  in the mempool and re-announces them after restarts and reorganisations.
 
 ### Cold storage
 
@@ -197,10 +202,28 @@ different transaction with a key that already signed. Its seed is encrypted with
   point the key can only ever produce that transaction; after a crash the node re-signs the same
   transaction (signatures are deterministic) and broadcasts it.
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
-  (`backupwallet`). The phrase alone restores all coins (`-restorephrasefile`), with the same
-  derivation as the Blokun app.
+  (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
+  Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
 * Encrypt hot wallets with `encryptwallet`; addresses keep coming from the keypool while locked,
   signing needs `walletpassphrase`.
+
+### One writer per custody journal
+
+Keep the wallet journal on a local disk. SQLite locks are not reliable on network filesystems (NFS, SMB),
+so the guard below does not protect a journal stored there.
+
+On a local filesystem, `blokund` and `blokun-signer` take an exclusive writer lock before reading the
+wallet journal. A second instance for that journal fails to start. The lock is released by the operating
+system after the original process exits, including an unexpected termination. The adjacent
+`*.lock.sqlite` file contains only the lock database. Keep it in place while any instance might be using it.
+Stop older binaries before upgrading, because they do not participate in the lock. Run observation-only
+replicas with `-disablewallet` and their own data directories.
+
+Independent copies of a journal have independent locks. For a handover between servers, disable signing
+and automatic restarts on the old host, verify that it can no longer sign, then transfer the latest verified
+journal. Reconcile pending withdrawals against the journal and the chain before enabling the replacement.
+If shutdown or journal completeness is uncertain, keep signing paused. Use a separate seed for staging
+and never open the production custody seed in the browser wallet.
 
 ## 8. Confirmations and network risk (read this)
 

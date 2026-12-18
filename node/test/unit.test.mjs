@@ -12,7 +12,7 @@ import { ExchangeWallet } from '../lib/wallet.mjs';
 
 installRuntime();
 const { addressToText, addressFromText } = await import('../../src/core/address.js');
-const { encodeTx } = await import('../../src/core/tx.js');
+const { encodeTx, txidOf } = await import('../../src/core/tx.js');
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log(`  ✓ ${name}`); };
@@ -80,12 +80,55 @@ await ta('journal: fsync group commit, torn last line is cut, corruption elsewhe
   assert.throws(() => new Journal(f).read(), /corrupted record/);
 });
 
+await ta('journal ownership is exclusive and a closed writer cannot append after handover', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'blokund-lock-')), 'wallet.log');
+  const owner = new Journal(file);
+  const successor = new Journal(file);
+  await owner.acquireWriter();
+  try {
+    owner.appendSync({ status: 'reserved' });
+    await assert.rejects(successor.acquireWriter(), /already in use/);
+  } finally { owner.close(); }
+  try {
+    await successor.acquireWriter();
+    assert.deepEqual(successor.read(), [{ status: 'reserved' }]);
+    assert.throws(() => owner.appendSync({ status: 'closed' }), /journal is closed/);
+    successor.appendSync({ status: 'signed' });
+    assert.deepEqual(successor.read(), [{ status: 'reserved' }, { status: 'signed' }]);
+  } finally { successor.close(); }
+});
+
 t('size model: ExchangeWallet.txSize equals the encoded size', () => {
   for (const [ins, outs] of [[1, 1], [1, 2], [40, 2], [3, 255]]) {
     const tx = { coinbase: null, inputs: Array.from({ length: ins }, () => ({ prevTxid: new Uint8Array(32), prevIndex: 0, sig: new Uint8Array(1120) })), outputs: Array.from({ length: outs }, () => ({ value: 1, type: 1, addr: new Uint8Array(32) })) };
     assert.equal(ExchangeWallet.txSize(ins, outs), encodeTx(tx).length);
   }
   assert.ok(ExchangeWallet.txSize(50, 2) < 64_000, '50 inputs fit the 64 KB transaction cap');
+});
+
+await ta('old watch-only journal resumes the recorded request without changing its bytes', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'blokund-legacy-')), 'wallet.log');
+  const journal = new Journal(file);
+  const addr = new Uint8Array(32).fill(7);
+  const prevTxid = new Uint8Array(32).fill(9);
+  const unsigned = { coinbase: null, inputs: [{ prevTxid, prevIndex: 0, sig: new Uint8Array(1120) }], outputs: [{ addr, value: 50 }] };
+  const txid = Buffer.from(await txidOf(unsigned)).toString('hex');
+  const bytes = Buffer.from(encodeTx(unsigned)).toString('hex');
+  const addressHex = Buffer.from(addr).toString('hex');
+  journal.appendSync({ t: 'init', v: 1, net: main.id, watchOnly: true }, {
+    t: 'spend', kind: 'offline', txid, req: 'legacy-deposit-withdrawal', fee: 0, c: 1,
+    tx: bytes, inputs: [[`${Buffer.from(prevTxid).toString('hex')}:0`, 'ab'.repeat(32), 0]],
+  });
+  journal.close();
+  const before = readFileSync(file);
+  const wallet = new ExchangeWallet({ file, net: main, chain: { onChange: () => () => {}, allOutputs: new Map() } });
+  try {
+    await wallet.open();
+    const replay = await wallet.createUnsigned({ requestId: 'legacy-deposit-withdrawal', outputs: [{ addrHex: addressHex, value: 50n }] });
+    assert.equal(replay.txid, txid);
+    assert.equal(replay.unsigned, bytes);
+    assert.deepEqual(readFileSync(file), before);
+  } finally { wallet.close(); }
 });
 
 console.log(`${n} unit tests passed`);

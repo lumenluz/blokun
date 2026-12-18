@@ -6,7 +6,7 @@
   "license": "MIT",
   "private": true,
   "bin": { "blokund": "blokund.mjs", "blokun-cli": "blokun-cli.mjs", "blokun-signer": "blokun-signer.mjs" },
-  "engines": { "node": ">=22.5" },
+  "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node blokund.mjs",
     "test": "node test/run.mjs"

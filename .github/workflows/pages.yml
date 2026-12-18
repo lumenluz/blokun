@@ -15,6 +15,17 @@ jobs:
   windows:
     name: Validar minerador no Windows
     uses: ./.github/workflows/native-pool-miner.yml
+  custody:
+    name: Validar custódia e recuperação em regtest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix relay --no-audit --no-fund
+      - run: node node/test/run.mjs
   validate:
     name: Validar versão web
     needs: windows
@@ -29,9 +40,19 @@ jobs:
       - run: npm ci --prefix relay --no-audit --no-fund
       - run: npm test
       - name: Conferir 1.000 clientes e recuperação do relay local
-        run: node sim/relay-carga.mjs 1000
+        run: |
+          node sim/relay-carga.mjs 1000 > "$RUNNER_TEMP/blokun-relay-carga.jsonl"
+          cat "$RUNNER_TEMP/blokun-relay-carga.jsonl"
       - name: Simular filas e retomadas em 30 dias virtuais
-        run: node sim/capacidade.mjs
+        run: |
+          node sim/capacidade.mjs > "$RUNNER_TEMP/blokun-capacidade.json"
+          jq '{days, servicePerMinute, scenarios: (.scenarios | length), maxClients: ([.scenarios[].clients] | max)}' "$RUNNER_TEMP/blokun-capacidade.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testes-de-carga-blokun
+          path: |
+            ${{ runner.temp }}/blokun-relay-carga.jsonl
+            ${{ runner.temp }}/blokun-capacidade.json
       - uses: actions/download-artifact@v4
         with:
           name: blokun-minerador-pool-windows-x64
@@ -78,7 +99,7 @@ jobs:
           path: dist
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: validate
+    needs: [validate, custody]
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -458,7 +458,7 @@ export function buildMethods(node, { stop }) {
     const r = await doSend(outs, { requestId, subtractFeeFrom: subtract });
     const intent = wallet().intents.get(r.txid);
     return { txid: r.txid, fee: amountJSON(intent?.fee ?? r.fee ?? 0), duplicate: !!r.duplicate, state: chain().mempool.has(r.txid) ? 'mempool' : chain().txLoc.has(r.txid) ? 'confirmed' : 'pending-broadcast' };
-  }, 'Idempotent withdrawal: the same request_id always returns the same txid. outputs: {address: amount} or [{address, amount}].');
+  }, 'Idempotent withdrawal: replay the same request_id and withdrawal details to recover the original txid. outputs: {address: amount} or [{address, amount}].');
   def('blokun_consolidate', ['max_inputs'], async (mi) => {
     requireSynced();
     const w = wallet();

@@ -8,10 +8,10 @@
 //  KV          small JSON settings file written atomically (temp file + fsync + rename).
 
 import {
-  closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, writeSync,
+  closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { readBlockRecords, blockRecord } from '../../miner/chain-bootstrap.mjs';
 
 function fsyncDir(dir) {
@@ -71,6 +71,10 @@ export class BlockFile {
 const sum = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 export class Journal {
+  #writer = null;
+  #openingWriter = null;
+  #closed = false;
+
   constructor(file) {
     this.file = file;
     this.pending = [];
@@ -78,8 +82,40 @@ export class Journal {
     mkdirSync(dirname(file), { recursive: true });
   }
 
+  async acquireWriter() {
+    this.#assertOpen();
+    if (this.#writer) return;
+    this.#openingWriter ??= this.#openWriter();
+    try { await this.#openingWriter; }
+    finally { this.#openingWriter = null; }
+  }
+
+  async #openWriter() {
+    let DatabaseSync;
+    try { ({ DatabaseSync } = await import('node:sqlite')); }
+    catch (cause) { throw new Error('Wallet journals require node:sqlite (Node.js 22.13+ or Node.js 22.5+ with --experimental-sqlite)', { cause }); }
+    this.#assertOpen();
+    const path = existsSync(this.file) ? realpathSync(this.file) : join(realpathSync(dirname(this.file)), basename(this.file));
+    // Only the OS-backed lock is stored here. The wallet data stays in the append-only journal.
+    const writer = new DatabaseSync(`${path}.lock.sqlite`);
+    try { writer.exec('BEGIN IMMEDIATE'); }
+    catch (error) {
+      writer.close();
+      if ((error.errcode & 0xff) === 5 || (error.errcode & 0xff) === 6) {
+        throw new Error(`Wallet journal already in use: ${path}`, { cause: error });
+      }
+      throw error;
+    }
+    this.#writer = writer;
+  }
+
+  #assertOpen() {
+    if (this.#closed) throw new Error('Wallet journal is closed');
+  }
+
   /** Reads every record. Throws on corruption before the final line. */
   read() {
+    this.#assertOpen();
     if (!existsSync(this.file)) return [];
     const text = readFileSync(this.file, 'utf8');
     const out = [];
@@ -107,6 +143,7 @@ export class Journal {
 
   /** Appends and fsyncs synchronously. Use inside critical sections that must not interleave. */
   appendSync(...records) {
+    this.#assertOpen();
     if (!records.length) return;
     this.fd ??= openSync(this.file, 'a', 0o600);
     const text = records.map((r) => { const j = JSON.stringify(r); return `${sum(j)}\t${j}\n`; }).join('');
@@ -134,7 +171,12 @@ export class Journal {
     }
   }
 
-  close() { if (this.fd !== undefined) { closeSync(this.fd); this.fd = undefined; } }
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    try { if (this.fd !== undefined) closeSync(this.fd); }
+    finally { this.#writer?.close(); }
+  }
 }
 
 export class KV {

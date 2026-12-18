@@ -37,6 +37,12 @@ export class BlokunNode {
     this.blocks = new BlockFile(join(cfg.datadir, 'blocks', 'blocks.dat'), net.maxBlockBytes);
     this.chain = new Chain(this.blocks.chainStore(), { net, clock: this.clock });
     this.seen = trackOutputAddresses(this.chain);
+    if (!cfg.disablewallet) {
+      const { DerivePool } = await import('./derive-pool.mjs');
+      this.derivePool = cfg.watchonly ? null : new DerivePool(Math.max(1, cfg.verifyThreads));
+      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
+      await this.wallet.journal.acquireWriter();
+    }
     let lastLog = 0;
     await this.chain.init({
       onProgress: (done, total, phase) => {
@@ -55,10 +61,7 @@ export class BlokunNode {
     }
 
     this.history = new History(this);
-    if (!cfg.disablewallet) {
-      const { DerivePool } = await import('./derive-pool.mjs');
-      this.derivePool = cfg.watchonly ? null : new DerivePool(Math.max(1, cfg.verifyThreads));
-      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
+    if (this.wallet) {
       let restoreSeed = null;
       if (cfg.restorePhraseFile) {
         const { phraseToSeed } = await import('../../src/core/seed.js');

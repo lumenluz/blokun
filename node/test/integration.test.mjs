@@ -9,6 +9,7 @@ import { installRuntime } from '../lib/runtime.mjs';
 import { networkParams } from '../lib/networks.mjs';
 import { decodeAddress, encodeAddress } from '../lib/addr.mjs';
 import { deriveAddress, sign } from '../lib/wots-native.mjs';
+import { Journal } from '../lib/storage.mjs';
 
 installRuntime();
 const { encodeTx, txidOf, sighash, decodeTx } = await import('../../src/core/tx.js');
@@ -50,6 +51,15 @@ const users = await node({ relays: [relay.url], name: 'users', args: ['-spendmin
 const exchange = await node({ relays: [relay.url], name: 'exchange', args: ['-spendminconf=3'] });
 
 try {
+  await test('a second node cannot open an active wallet directory', async () => {
+    const result = spawnSync(process.execPath, ['--no-warnings', new URL('../blokund.mjs', import.meta.url).pathname,
+      '-regtest', `-datadir=${exchange.datadir}`, '-rpcport=0'], { encoding: 'utf8', timeout: 10_000 });
+    check(result.status === 1 && /Wallet journal already in use/.test(result.stderr), 'second process refused');
+    check(!result.stdout.includes('RPC listening'), 'second node never opened RPC');
+    const a = await exchange.rpc('getnewaddress', 'original-owner');
+    check(decodeAddress(net, a).hex, 'original owner is still operational');
+  });
+
   await test('regtest mining pays fresh addresses; peers sync through the relay', async () => {
     await miner.rpc('blokun_generate', 25);
     await synced([miner, users, exchange], 25);
@@ -127,9 +137,18 @@ try {
   let wd;
   await test('withdrawal with blokun_send is idempotent (same request_id → same txid, also after restart)', async () => {
     const to = await users.rpc('getnewaddress', 'alice-withdraw');
-    const r1 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
-    const r2 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
+    const attempts = await Promise.all([
+      exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001'),
+      exchange.rpc('blokun_send', [{ address: to.toUpperCase(), amount: '2.50000000' }], 'wd-0001'),
+    ]);
+    const r1 = attempts.find(r => !r.duplicate);
+    const r2 = attempts.find(r => r.duplicate);
     check(r1.txid === r2.txid && r2.duplicate === true && !r1.duplicate, JSON.stringify([r1, r2]));
+    const other = await users.rpc('getnewaddress');
+    for (const params of [[{ [other]: '2.5' }, 'wd-0001'], [{ [to]: '2.50000001' }, 'wd-0001'], [{ [to]: '2.5' }, 'wd-0001', [0]]]) {
+      const mismatch = await exchange.raw('blokun_send', params);
+      check(mismatch.body.error?.code === -8, 'same request ID with different withdrawal details');
+    }
     wd = r1.txid;
     await waitFor(async () => (await users.rpc('getrawmempool')).includes(wd), { what: 'withdrawal propagated' });
     const g = await exchange.rpc('gettransaction', wd);
@@ -138,8 +157,11 @@ try {
     const again = await node({ datadir: exchange.datadir, relays: [relay.url], name: 'exchange2', args: ['-spendminconf=3'] });
     started.push(again);
     Object.assign(exchange, again);
+    await waitFor(async () => (await exchange.rpc('blokun_status')).synced, { what: 'exchange synced after restart' });
     const r3 = await exchange.rpc('blokun_send', { [to]: '2.5' }, 'wd-0001');
     check(r3.txid === wd && r3.duplicate, 'idempotent after restart');
+    const mismatch = await exchange.raw('blokun_send', [{ [to]: '2.50000001' }, 'wd-0001']);
+    check(mismatch.body.error?.code === -8, 'withdrawal details are bound after restart');
     await miner.rpc('blokun_generate', 1);
     await synced([exchange, users], await height(miner));
     check((await users.rpc('gettransaction', wd)).amount === '2.50000000', 'user received withdrawal');
@@ -263,6 +285,13 @@ try {
       return r;
     };
     check(signer('init').status === 0, 'signer init');
+    const signerJournal = new Journal(join(dir, 'signer.log'));
+    await signerJournal.acquireWriter();
+    try {
+      const blocked = signer('export', '-count=1', `-out=${join(dir, 'blocked.json')}`);
+      check(blocked.status === 1 && /Wallet journal already in use/.test(blocked.stderr), 'second offline process refused');
+      check(!existsSync(join(dir, 'blocked.json')), 'no output from second offline process');
+    } finally { signerJournal.close(); }
     const ex = signer('export', '-count=30', `-out=${join(dir, 'keys.json')}`);
     check(ex.status === 0, ex.stderr);
     const cold = await node({ relays: [relay.url], name: 'cold', args: ['-watchonly', '-spendminconf=1'] });
@@ -277,6 +306,9 @@ try {
     check((await cold.rpc('getbalances')).watchonly.trusted === '20.00000000', 'watch-only balance');
     const to = await users.rpc('getnewaddress');
     const pkg = await cold.rpc('blokun_createunsigned', { [to]: '5' }, 'cold-wd-1');
+    const replay = await cold.rpc('blokun_createunsigned', [{ address: to, amount: '5.00000000' }], 'cold-wd-1');
+    check(replay.unsigned === pkg.unsigned && replay.txid === pkg.txid, 'offline replay returns the original intent');
+    check((await cold.raw('blokun_createunsigned', [{ [to]: '5.00000001' }, 'cold-wd-1'])).body.error?.code === -8, 'offline intent binds the authorised amount');
     writeFileSync(join(dir, 'u.json'), JSON.stringify(pkg));
     const s = signer('sign', `-in=${join(dir, 'u.json')}`, `-out=${join(dir, 's.json')}`, '-yes');
     check(s.status === 0, s.stderr + s.stdout);

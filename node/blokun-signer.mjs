@@ -33,11 +33,17 @@ const opt = Object.fromEntries(rest.map((a) => { const s = a.replace(/^-+/, '');
 const die = (m) => { console.error(`error: ${m}`); process.exit(1); };
 if (!opt.dir) die('-dir=<signer directory> is required');
 const journal = new Journal(join(opt.dir, 'signer.log'));
+await journal.acquireWriter().catch(error => die(error.message));
 const state = { box: null, used: new Map(), exported: 0 };
 for (const r of journal.read()) {
   if (r.t === 'init') state.box = r.box;
   if (r.t === 'export') state.exported = Math.max(state.exported, r.to);
-  if (r.t === 'sign') for (const i of r.keys) state.used.set(i, r.txid);
+  if (r.t === 'sign') {
+    for (const i of r.keys) {
+      if (state.used.has(i) && state.used.get(i) !== r.txid) die('signer journal contains conflicting reservations');
+      state.used.set(i, r.txid);
+    }
+  }
 }
 
 function passphrase() {
@@ -87,7 +93,12 @@ if (cmd === 'init') {
   if (pkg.inputs.length !== tx.inputs.length) die('input list does not match the transaction');
   const { master } = await unlock();
   // Every input must be one of our keys, at the index the node claims, and unused (or bound to this txid).
+  const indexes = new Set();
   for (const [i, inp] of pkg.inputs.entries()) {
+    if (!Number.isSafeInteger(inp.index) || inp.index < 0 || inp.index > 0xffffffff || indexes.has(inp.index)) {
+      die('the withdrawal must use a different valid one-time key for each input');
+    }
+    indexes.add(inp.index);
     const a = decodeAddress(n, inp.address);
     if (a.error) die(`input ${i}: ${a.error}`);
     if (toHex(deriveAddress(master, inp.index)) !== a.hex) die(`input ${i}: key index ${inp.index} does not own ${inp.address}`);
