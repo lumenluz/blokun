@@ -146,11 +146,11 @@ const SVG_CHANNELS = `
   <text x="77" y="114" text-anchor="middle" fill="#ffb547" font-size="10" font-family="monospace">PIN autoriza</text>
   <path d="M136 100 L182 100" stroke="#ffb547" stroke-width="1.6"/>
   <rect x="182" y="30" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="52" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.damus.io</text>
+  <text x="238" y="52" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.blokun.org</text>
   <rect x="182" y="83" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="105" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">nos.lol</text>
+  <text x="238" y="105" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay2.blokun.org</text>
   <rect x="182" y="136" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="158" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.primal.net</text>
+  <text x="238" y="158" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="sans-serif">Relays Nostr públicos</text>
   <path d="M182 47 L160 100 L182 153" stroke="#ffb547" stroke-width="1.2" stroke-opacity=".6"/>
   <path d="M294 47 C330 47, 330 100, 360 100 M294 100 L360 100 M294 153 C330 153, 330 100, 360 100" stroke="#7ef0ff" stroke-width="1.3" stroke-dasharray="4 3"/>
   <rect x="360" y="72" width="122" height="56" rx="12" fill="#0d1018" stroke="#7ef0ff" stroke-width="1.6"/>
@@ -161,6 +161,181 @@ const SVG_CHANNELS = `
   <text x="569" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Bloco</text>
   <text x="569" y="114" text-anchor="middle" fill="#6ef2b0" font-size="10" font-family="monospace">confirmado</text>
 </svg>`;
+
+const SVG_MINERS = `
+<svg viewBox="0 0 640 250" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <defs>
+    <linearGradient id="m-flow" x1="0" x2="1"><stop offset="0" stop-color="#7ef0ff" stop-opacity=".15"/><stop offset="1" stop-color="#ffb547" stop-opacity=".8"/></linearGradient>
+    <radialGradient id="m-pool" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#ffb547" stop-opacity=".3"/><stop offset="1" stop-color="#ffb547" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g>
+    <rect x="16" y="22" width="150" height="54" rx="12" fill="#0d1119" stroke="#7ef0ff" stroke-opacity=".55"/>
+    <rect x="30" y="34" width="18" height="30" rx="4" stroke="#7ef0ff" stroke-width="1.4"/><circle cx="39" cy="59" r="1.6" fill="#7ef0ff"/>
+    <text x="60" y="46" fill="#eef0f6" font-size="11.5" font-weight="600" font-family="sans-serif">Navegador</text>
+    <text x="60" y="62" fill="#7ef0ff" font-size="10.5" font-family="monospace">sem instalar nada</text>
+  </g>
+  <g>
+    <rect x="16" y="98" width="150" height="54" rx="12" fill="#0d1119" stroke="#ffb547" stroke-opacity=".6"/>
+    <rect x="28" y="113" width="26" height="22" rx="3" stroke="#ffb547" stroke-width="1.4"/><circle cx="37" cy="124" r="4" stroke="#ffb547"/><circle cx="47" cy="124" r="4" stroke="#ffb547"/>
+    <text x="62" y="122" fill="#eef0f6" font-size="11.5" font-weight="600" font-family="sans-serif">Placa de vídeo</text>
+    <text x="62" y="138" fill="#ffb547" font-size="10.5" font-family="monospace">Windows · Linux</text>
+  </g>
+  <g>
+    <rect x="16" y="174" width="150" height="54" rx="12" fill="#0d1119" stroke="#6ef2b0" stroke-opacity=".55"/>
+    <path d="M30 210h26a7 7 0 000-14 10 10 0 00-19-3 6 6 0 00-7 17z" stroke="#6ef2b0" stroke-width="1.4"/>
+    <text x="64" y="198" fill="#eef0f6" font-size="11.5" font-weight="600" font-family="sans-serif">Nuvem</text>
+    <text x="64" y="214" fill="#6ef2b0" font-size="10.5" font-family="monospace">vast.ai · 1 comando</text>
+  </g>
+  <path d="M166 49 C210 49, 214 112, 246 118 M166 125 L246 125 M166 201 C210 201, 214 138, 246 132" stroke="url(#m-flow)" stroke-width="2"/>
+  <circle cx="330" cy="125" r="78" fill="url(#m-pool)"/>
+  <rect x="246" y="86" width="168" height="78" rx="16" fill="#141210" stroke="#ffb547" stroke-width="1.8"/>
+  <text x="330" y="112" text-anchor="middle" fill="#ffd99a" font-size="12.5" font-weight="600" font-family="sans-serif">Pool oficial</text>
+  <text x="330" y="130" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="monospace">sem custódia · PPLNS 6 h</text>
+  <text x="330" y="146" text-anchor="middle" fill="#ffb547" font-size="10.5" font-family="monospace">taxa da pool 2%</text>
+  <path d="M330 164 V198" stroke="#7d8191" stroke-dasharray="3 4"/>
+  <text x="330" y="214" text-anchor="middle" fill="#7d8191" font-size="10.5" font-family="monospace">ou sozinho · 0% de taxa</text>
+  <path d="M414 125 H448" stroke="#ffb547" stroke-width="2"/><polygon points="448,120 457,125 448,130" fill="#ffb547"/>
+  <polygon points="498,92 530,108 530,144 498,160 466,144 466,108" fill="#141312" stroke="#ffb547" stroke-width="1.8"/>
+  <path d="M498 92v34m0 0l32-18m-32 18l-32-18m32 18v34" stroke="#ffd99a" stroke-opacity=".6" stroke-width="1.2"/>
+  <text x="498" y="180" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="sans-serif">Bloco novo</text>
+  <path d="M534 125 H566" stroke="#6ef2b0" stroke-width="1.8"/>
+  <rect x="566" y="100" width="62" height="50" rx="10" fill="#0a1614" stroke="#6ef2b0" stroke-opacity=".8"/>
+  <text x="597" y="122" text-anchor="middle" fill="#6ef2b0" font-size="10" font-weight="600" font-family="sans-serif">Direto</text>
+  <text x="597" y="137" text-anchor="middle" fill="#eef0f6" font-size="10" font-family="sans-serif">na carteira</text>
+</svg>`;
+
+const SVG_TIMELINE = `
+<svg viewBox="0 0 640 260" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <defs>
+    <linearGradient id="t-risk" x1="0" x2="1"><stop offset="0" stop-color="#ff5d6c" stop-opacity="0"/><stop offset=".35" stop-color="#ff5d6c" stop-opacity=".18"/><stop offset="1" stop-color="#ff5d6c" stop-opacity=".42"/></linearGradient>
+    <radialGradient id="t-q" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ff5d6c" stop-opacity=".55"/><stop offset="1" stop-color="#ff5d6c" stop-opacity="0"/></radialGradient>
+    <radialGradient id="t-b" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#6ef2b0" stop-opacity=".5"/><stop offset="1" stop-color="#6ef2b0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="150" y="112" width="470" height="20" rx="10" fill="url(#t-risk)"/>
+  <text x="390" y="155" text-anchor="middle" fill="#ff9ba5" font-size="10" font-family="monospace">chaves públicas de curva elíptica gravadas para sempre</text>
+  <path d="M24 122 H616" stroke="#ffffff" stroke-opacity=".22" stroke-width="1.5"/>
+  <g>
+    <circle cx="44" cy="122" r="7" fill="#0d1119" stroke="#ff9ba5" stroke-width="1.8"/>
+    <text x="44" y="96" text-anchor="middle" fill="#ff9ba5" font-size="13" font-weight="700" font-family="monospace">1994</text>
+    <text x="44" y="184" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Algoritmo de Shor</text>
+    <text x="44" y="199" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">quebra curvas</text>
+    <text x="44" y="211" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">elípticas (teoria)</text>
+  </g>
+  <g>
+    <circle cx="160" cy="122" r="7" fill="#0d1119" stroke="#ffb547" stroke-width="1.8"/>
+    <text x="160" y="96" text-anchor="middle" fill="#ffb547" font-size="13" font-weight="700" font-family="monospace">2009</text>
+    <text x="160" y="184" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Bitcoin nasce</text>
+    <text x="160" y="199" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">assina com ECDSA</text>
+    <text x="160" y="211" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">(curva elíptica)</text>
+  </g>
+  <g>
+    <circle cx="300" cy="122" r="7" fill="#0d1119" stroke="#7ef0ff" stroke-width="1.8"/>
+    <text x="300" y="96" text-anchor="middle" fill="#7ef0ff" font-size="13" font-weight="700" font-family="monospace">2024</text>
+    <text x="300" y="184" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">NIST publica padrões</text>
+    <text x="300" y="199" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">pós-quânticos</text>
+    <text x="300" y="211" text-anchor="middle" fill="#7d8191" font-size="10" font-family="monospace">FIPS 203 · 204 · 205</text>
+  </g>
+  <g>
+    <circle cx="430" cy="122" r="26" fill="url(#t-b)"/>
+    <circle cx="430" cy="122" r="9" fill="#6ef2b0"/>
+    <text x="430" y="90" text-anchor="middle" fill="#6ef2b0" font-size="14" font-weight="700" font-family="monospace">2026</text>
+    <text x="430" y="184" text-anchor="middle" fill="#6ef2b0" font-size="11" font-weight="600" font-family="sans-serif">Blokun nasce</text>
+    <text x="430" y="199" text-anchor="middle" fill="#eef0f6" font-size="10" font-family="sans-serif">pós-quântico</text>
+    <text x="430" y="211" text-anchor="middle" fill="#eef0f6" font-size="10" font-family="sans-serif">desde o bloco 0</text>
+  </g>
+  <g>
+    <circle cx="566" cy="122" r="34" fill="url(#t-q)"/>
+    <circle cx="566" cy="122" r="11" fill="#1a0c10" stroke="#ff5d6c" stroke-width="2" stroke-dasharray="3 3"/>
+    <text x="566" y="127" text-anchor="middle" fill="#ff5d6c" font-size="12" font-weight="700" font-family="monospace">Q</text>
+    <text x="566" y="86" text-anchor="middle" fill="#ff5d6c" font-size="13" font-weight="700" font-family="monospace">Dia Q</text>
+    <text x="566" y="184" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Computador quântico</text>
+    <text x="566" y="199" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">grande o bastante</text>
+    <text x="566" y="211" text-anchor="middle" fill="#ff9ba5" font-size="10" font-family="sans-serif">data desconhecida</text>
+  </g>
+  <text x="320" y="246" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">Quem ainda assina com curva elíptica precisa migrar antes do Dia Q. O Blokun já começou do lado seguro.</text>
+</svg>`;
+
+const SVG_HARVEST = `
+<svg viewBox="0 0 640 250" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <text x="24" y="26" fill="#ff9ba5" font-size="11.5" font-weight="600" font-family="sans-serif">Redes de curva elíptica</text>
+  <rect x="20" y="36" width="600" height="84" rx="14" fill="#140c10" stroke="#ff5d6c" stroke-opacity=".3"/>
+  <rect x="36" y="56" width="112" height="44" rx="9" fill="#1a1014" stroke="#ff9ba5" stroke-opacity=".6"/>
+  <text x="92" y="75" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Chave pública</text>
+  <text x="92" y="90" text-anchor="middle" fill="#ff9ba5" font-size="10" font-family="monospace">exposta na cadeia</text>
+  <path d="M150 78 H184" stroke="#ff5d6c" stroke-width="1.6"/><polygon points="184,74 191,78 184,82" fill="#ff5d6c"/>
+  <rect x="194" y="56" width="112" height="44" rx="9" fill="#1a1014" stroke="#ff9ba5" stroke-opacity=".6"/>
+  <text x="250" y="75" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Guardada</text>
+  <text x="250" y="90" text-anchor="middle" fill="#ff9ba5" font-size="10" font-family="monospace">para sempre</text>
+  <path d="M308 78 H342" stroke="#ff5d6c" stroke-width="1.6" stroke-dasharray="4 3"/><polygon points="342,74 349,78 342,82" fill="#ff5d6c"/>
+  <circle cx="380" cy="78" r="22" fill="#1a0c10" stroke="#ff5d6c" stroke-width="1.8"/>
+  <path d="M368 78a12 5 0 1024 0a12 5 0 10-24 0M374 69l12 18M386 69l-12 18" stroke="#ff5d6c" stroke-width="1.2"/>
+  <text x="380" y="113" text-anchor="middle" fill="#ff5d6c" font-size="10" font-family="monospace">Dia Q</text>
+  <path d="M404 78 H438" stroke="#ff5d6c" stroke-width="1.6"/><polygon points="438,74 445,78 438,82" fill="#ff5d6c"/>
+  <rect x="448" y="56" width="156" height="44" rx="9" fill="#2a0e14" stroke="#ff5d6c" stroke-width="1.6"/>
+  <text x="526" y="75" text-anchor="middle" fill="#ff9ba5" font-size="10.5" font-weight="600" font-family="sans-serif">Chave privada calculada</text>
+  <text x="526" y="90" text-anchor="middle" fill="#eef0f6" font-size="10" font-family="monospace">moedas em risco</text>
+
+  <text x="24" y="148" fill="#6ef2b0" font-size="11.5" font-weight="600" font-family="sans-serif">Blokun</text>
+  <rect x="20" y="158" width="600" height="84" rx="14" fill="#08130f" stroke="#6ef2b0" stroke-opacity=".35"/>
+  <rect x="36" y="178" width="112" height="44" rx="9" fill="#0b1814" stroke="#6ef2b0" stroke-opacity=".7"/>
+  <text x="92" y="197" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Chave de uso único</text>
+  <text x="92" y="212" text-anchor="middle" fill="#6ef2b0" font-size="10" font-family="monospace">só hashes SHA-256</text>
+  <path d="M150 200 H184" stroke="#6ef2b0" stroke-width="1.6"/><polygon points="184,196 191,200 184,204" fill="#6ef2b0"/>
+  <rect x="194" y="178" width="112" height="44" rx="9" fill="#0b1814" stroke="#6ef2b0" stroke-opacity=".7"/>
+  <text x="250" y="197" text-anchor="middle" fill="#eef0f6" font-size="10.5" font-family="sans-serif">Troco em</text>
+  <text x="250" y="212" text-anchor="middle" fill="#6ef2b0" font-size="10" font-family="monospace">chave nova</text>
+  <path d="M308 200 H342" stroke="#ff5d6c" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <path d="M380 180 L404 188 V204 C404 216 392 222 380 226 C368 222 356 216 356 204 V188 Z" fill="#6ef2b0" fill-opacity=".16" stroke="#6ef2b0" stroke-width="1.8"/>
+  <path d="M370 202l7 7 13-14" stroke="#6ef2b0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M404 200 H438" stroke="#6ef2b0" stroke-width="1.6"/><polygon points="438,196 445,200 438,204" fill="#6ef2b0"/>
+  <rect x="448" y="178" width="156" height="44" rx="9" fill="#0b1f18" stroke="#6ef2b0" stroke-width="1.6"/>
+  <text x="526" y="197" text-anchor="middle" fill="#6ef2b0" font-size="10.5" font-weight="600" font-family="sans-serif">Shor não se aplica</text>
+  <text x="526" y="212" text-anchor="middle" fill="#eef0f6" font-size="10" font-family="monospace">moedas protegidas</text>
+</svg>`;
+
+const SVG_WOTS = `
+<svg viewBox="0 0 640 230" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <text x="320" y="24" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Por dentro de uma assinatura W-OTS+</text>
+  <text x="70" y="52" text-anchor="middle" fill="#ffb547" font-size="10" font-family="monospace">segredo</text>
+  <text x="570" y="52" text-anchor="middle" fill="#7ef0ff" font-size="10" font-family="monospace">chave pública</text>
+  <g stroke-width="1.4">
+    <path d="M86 74 H554 M86 108 H554 M86 142 H554 M86 176 H554" stroke="#ffffff" stroke-opacity=".12"/>
+  </g>
+  <g fill="#0d1119" stroke="#7d8191" stroke-opacity=".7">
+    <circle cx="70" cy="74" r="7" stroke="#ffb547"/><circle cx="70" cy="108" r="7" stroke="#ffb547"/><circle cx="70" cy="142" r="7" stroke="#ffb547"/><circle cx="70" cy="176" r="7" stroke="#ffb547"/>
+    <circle cx="140" cy="74" r="5"/><circle cx="210" cy="74" r="5"/><circle cx="280" cy="74" r="5"/><circle cx="350" cy="74" r="5"/><circle cx="420" cy="74" r="5"/><circle cx="490" cy="74" r="5"/>
+    <circle cx="140" cy="108" r="5"/><circle cx="210" cy="108" r="5"/><circle cx="280" cy="108" r="5"/><circle cx="350" cy="108" r="5"/><circle cx="420" cy="108" r="5"/><circle cx="490" cy="108" r="5"/>
+    <circle cx="140" cy="142" r="5"/><circle cx="210" cy="142" r="5"/><circle cx="280" cy="142" r="5"/><circle cx="350" cy="142" r="5"/><circle cx="420" cy="142" r="5"/><circle cx="490" cy="142" r="5"/>
+    <circle cx="140" cy="176" r="5"/><circle cx="210" cy="176" r="5"/><circle cx="280" cy="176" r="5"/><circle cx="350" cy="176" r="5"/><circle cx="420" cy="176" r="5"/><circle cx="490" cy="176" r="5"/>
+    <circle cx="570" cy="74" r="7" stroke="#7ef0ff"/><circle cx="570" cy="108" r="7" stroke="#7ef0ff"/><circle cx="570" cy="142" r="7" stroke="#7ef0ff"/><circle cx="570" cy="176" r="7" stroke="#7ef0ff"/>
+  </g>
+  <g fill="#ffb547" stroke="#ffd99a"><circle cx="280" cy="74" r="6"/><circle cx="140" cy="108" r="6"/><circle cx="420" cy="142" r="6"/><circle cx="210" cy="176" r="6"/></g>
+  <path d="M86 74 H275 M86 108 H135 M86 142 H415 M86 176 H205" stroke="#ffb547" stroke-opacity=".5" stroke-width="2"/>
+  <text x="320" y="204" text-anchor="middle" fill="#ffd99a" font-size="10" font-family="sans-serif">● a assinatura revela um ponto de cada cadeia de hash SHA-256</text>
+  <text x="320" y="221" text-anchor="middle" fill="#7d8191" font-size="10.5" font-family="sans-serif">qualquer pessoa confere aplicando o hash até a chave pública · por isso cada chave assina uma vez só</text>
+</svg>`;
+
+const COMPARE_COLUMNS = ['Blokun', 'Bitcoin', 'Ethereum', 'Solana'];
+// Cada célula: [texto, tom] · tom: 'bad' (risco), 'warn' (ressalva), 'good' (vantagem), '' (neutro).
+const COMPARE_ROWS = [
+  ['Assinatura', [['W-OTS+ (hash SHA-256)', 'good'], ['ECDSA / Schnorr (curva elíptica)', 'bad'], ['ECDSA (curva elíptica)', 'bad'], ['Ed25519 (curva elíptica)', 'bad']]],
+  ['Algoritmo de Shor (quântico)', [['Não se aplica', 'good'], ['Quebra a assinatura', 'bad'], ['Quebra a assinatura', 'bad'], ['Quebra a assinatura', 'bad']]],
+  ['Chave pública exposta', [['Cada chave assina uma vez só', 'good'], ['Sim, ao gastar (no Taproot, no próprio endereço)', 'bad'], ['Sim, após a primeira transação', 'bad'], ['Sim, o endereço é a chave pública', 'bad']]],
+  ['Precisa migrar para a era quântica?', [['Não · nasceu pós-quântico', 'good'], ['Sim · propostas em debate', 'warn'], ['Sim · plano em andamento', 'warn'], ['Sim', 'warn']]],
+  ['Consenso', [['Prova de trabalho (Argon2id, CPU e GPU)', 'good'], ['Prova de trabalho (SHA-256, ASIC)', ''], ['Prova de participação', ''], ['Prova de participação', '']]],
+  ['Lançamento', [['Sem pré-mineração (2026)', 'good'], ['Sem pré-mineração (2009)', 'good'], ['Venda antecipada (2014)', 'warn'], ['Alocações iniciais para equipe e investidores', 'warn']]],
+  ['Minerar no navegador', [['Sim, e também GPU e nuvem', 'good'], ['Não', ''], ['Não se aplica', ''], ['Não se aplica', '']]],
+];
+
+function compareTable(text) {
+  return h('div', { class: 'guide-compare-wrap' },
+    h('table', { class: 'guide-compare' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), ...COMPARE_COLUMNS.map(name =>
+        h('th', { class: name === 'Blokun' ? 'is-blokun' : '' }, name)))),
+      h('tbody', {}, ...COMPARE_ROWS.map(([label, cells]) => h('tr', {},
+        h('th', { scope: 'row' }, text(label)),
+        ...cells.map(([value, tone], i) => h('td', { class: `${tone ? 'tone-' + tone : ''}${i === 0 ? ' is-blokun' : ''}` }, text(value))))))));
+}
 
 const SCENARIOS = [
   {
@@ -345,6 +520,7 @@ export function guideView({ publicMode = false } = {}) {
     coin: n(COIN),
     words: n(WORD_COUNT),
     signature: n(SIG_BYTES),
+    memory: n(NET.pow.memoryKiB / 1024) + ' MiB',
     launch: new Date(NETWORKS.principal.genesisTime * 1000).toLocaleDateString(language(), {
       dateStyle: 'long', timeZone: 'America/Sao_Paulo',
     }),
@@ -379,7 +555,8 @@ export function guideView({ publicMode = false } = {}) {
         ...[
           ['ideia', 'Ideia'],
           ['mineracao', 'Cubos e Mineração'],
-          ['quantico', 'Blokun vs Bitcoin'],
+          ['era', 'Era quântica'],
+          ['quantico', 'Hoje vs Blokun'],
           ['caminhos', 'Como o pagamento viaja'],
           ['cenarios', 'E se acontecer…?'],
         ].map(([id, label]) => h('button', { type: 'button', class: 'pill-b', onclick: () => jump(id) }, text(label)))),
@@ -406,21 +583,43 @@ export function guideView({ publicMode = false } = {}) {
         h('div', {}, h('b', {}, 'LWMA ' + facts.window), h('span', {}, text('Dificuldade se adapta a cada bloco'))),
         h('div', {}, h('b', {}, text('{maturity} blocos')), h('span', {}, text('Maturação antes de gastar')))),
       h('p', { class: 'guide-note' }, text('A emissão depende dos blocos minerados. A dificuldade se ajusta para um alvo de {minutes} por bloco. A prova Argon2id usa memória a cada tentativa.')),
+      diagram(SVG_MINERS, 'Três jeitos de minerar (navegador, placa de vídeo e nuvem) alimentando a pool oficial sem custódia, que paga direto na carteira', text),
+      h('div', { class: 'guide-grid-3' },
+        h('div', { class: 'guide-card' }, h('b', {}, text('Mineração para todos')), h('p', {}, text('O Argon2id usa {memory} de memória a cada tentativa. Isso dificulta máquinas especializadas (ASIC) e mantém processadores e placas de vídeo comuns competitivos.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Pool sem custódia')), h('p', {}, text('Quando a pool acha um bloco, o próprio bloco paga cada participante direto na carteira. Ninguém segura as moedas de ninguém. A taxa de 2% é pública; minerar sozinho não tem taxa.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Minerador oficial e nuvem')), h('p', {}, text('Minerador de placa de vídeo para Windows e Linux, com código aberto. Para servidores alugados, um comando de uma linha usa só endereços públicos: as palavras secretas nunca saem do seu aparelho.')))),
       h('p', { class: 'guide-tech' }, text('Prova de trabalho Argon2id · Halving a cada {halving} blocos · 1 BLUN = {coin} kostab'))),
+
+    h('section', { id: 'guide-era', class: 'panel guide-section' },
+      h('div', { class: 'guide-head' },
+        h('span', { class: 'guide-kicker' }, text('03 · A ERA QUÂNTICA')),
+        h('h2', {}, text('O relógio quântico já está correndo'))),
+      diagram(SVG_TIMELINE, 'Linha do tempo: algoritmo de Shor (1994), Bitcoin (2009), padrões pós-quânticos do NIST (2024), Blokun (2026) e o Dia Q, de data desconhecida', text),
+      h('p', { class: 'guide-note' }, text('Quase todas as criptomoedas de hoje assinam com curvas elípticas. Um computador quântico grande o bastante, rodando o algoritmo de Shor, calcularia a chave privada a partir da chave pública. Ninguém sabe quando esse dia chega, mas governos e grandes redes já tratam a migração como prioridade.')),
+      diagram(SVG_HARVEST, 'Em redes de curva elíptica, a chave pública exposta fica guardada e pode ser quebrada no Dia Q; no Blokun, cada chave é de uso único e baseada só em hash', text),
+      h('div', { class: 'guide-grid-2' },
+        h('div', { class: 'guide-card' }, h('b', {}, text('Guarde agora, quebre depois')), h('p', {}, text('Tudo o que vai para uma blockchain fica lá para sempre. Uma chave pública exposta hoje pode ser atacada no futuro, mesmo que ninguém consiga quebrá-la agora.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Do lado seguro desde o bloco 0')), h('p', {}, text('O Blokun não precisa trocar de assinatura nem pedir que ninguém mova moedas às pressas. Todas as transações, desde a gênese, já usam assinaturas por hash.'))))),
+
 
     h('section', { id: 'guide-quantico', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
-        h('span', { class: 'guide-kicker' }, text('03 · PROVA PÓS-QUÂNTICA')),
-        h('h2', {}, text('Por que o Blokun resiste à computação quântica'))),
+        h('span', { class: 'guide-kicker' }, text('04 · HOJE VS BLOKUN')),
+        h('h2', {}, text('As tecnologias de hoje e a do Blokun'))),
+      compareTable(text),
       diagram(SVG_QUANTUM, 'Comparação entre assinaturas de curva elíptica do Bitcoin e assinaturas W-OTS+ de uso único da Blokun', text),
+      diagram(SVG_WOTS, 'Cadeias de hash de uma assinatura W-OTS+: a assinatura revela um ponto de cada cadeia e qualquer pessoa confere aplicando o hash até a chave pública', text),
       h('div', { class: 'guide-grid-2' },
-        h('div', { class: 'guide-card' }, h('b', {}, text('Como as assinaturas diferem')), h('p', {}, text('O Bitcoin usa assinaturas de curva elíptica. Um computador quântico suficientemente potente poderia usar o algoritmo de Shor contra elas. A Blokun usa W-OTS+ com SHA-256 para assinar transações.'))),
-        h('div', { class: 'guide-card' }, h('b', {}, text('Transparência técnica')), h('p', {}, text('Cada chave assina uma só vez e o troco vai para um endereço novo. A segurança do histórico também depende de como a potência de mineração se distribui.')))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Por que hash resiste')), h('p', {}, text('Contra funções de hash, o melhor ataque quântico conhecido (Grover) só dá um ganho de raiz quadrada. Um hash de 256 bits continua com cerca de 128 bits de segurança, muito além do alcance de qualquer máquina.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Família padronizada')), h('p', {}, text('O W-OTS+ é a assinatura de uso único que existe dentro do XMSS (RFC 8391) e do SLH-DSA, padrão pós-quântico publicado pelo NIST em 2024 (FIPS 205).'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Sem migração, sem pressa')), h('p', {}, text('Redes de curva elíptica terão de trocar as assinaturas e convencer cada dono a mover as moedas antes do Dia Q. No Blokun, essa troca nunca precisa acontecer.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('O preço, com transparência')), h('p', {}, text('Assinaturas maiores ({signature} bytes) e cada endereço recebe uma vez. A carteira cuida disso sozinha: gera endereços novos e manda o troco para uma chave nova.')))),
+      h('p', { class: 'guide-note' }, text('Comparação técnica, não recomendação de investimento. Outras redes também usam assinaturas por hash, como a QRL. O Blokun une isso a prova de trabalho Argon2id, lançamento sem pré-mineração e mineração no navegador.')),
       h('p', { class: 'guide-tech' }, text('W-OTS+ nível 5 · {signature} bytes por assinatura · hashes de 256 bits'))),
 
     h('section', { id: 'guide-caminhos', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },
-        h('span', { class: 'guide-kicker' }, text('04 · TRANSPORTE')),
+        h('span', { class: 'guide-kicker' }, text('05 · TRANSPORTE')),
         h('h2', {}, text('Como um pagamento viaja'))),
       diagram(SVG_CHANNELS, 'A carteira assina, os relays repassam, cada aparelho valida e um bloco grava', text),
       h('div', { class: 'guide-grid-2' },
@@ -431,7 +630,7 @@ export function guideView({ publicMode = false } = {}) {
 
     h('section', { id: 'guide-cenarios', class: 'guide-section guide-scenarios' },
       h('div', { class: 'guide-head' },
-        h('span', { class: 'guide-kicker' }, text('05 · MAPA DE CENÁRIOS')),
+        h('span', { class: 'guide-kicker' }, text('06 · MAPA DE CENÁRIOS')),
         h('h2', {}, text('E se acontecer…?')),
         h('p', { class: 'whisper' }, text('Toque em cada cenário para abrir o fluxograma visual.'))),
       ...SCENARIOS.map((item, idx) => scenarioCard(item, text, idx === 0))),
