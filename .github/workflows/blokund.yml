@@ -24,9 +24,12 @@ jobs:
         run: node --no-warnings node/sim/exchange-sim.mjs --minutes=4 --users=40 --relay=production
       - name: Carga de RPC
         run: node --no-warnings node/sim/rpc-load.mjs
-      - uses: actions/upload-artifact@v4
+      - name: Guardar relatórios (também quando um teste falha)
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: blokund-resultados
+          if-no-files-found: warn
           path: |
             node/sim/exchange-sim-result.json
             node/sim/rpc-load-result.json

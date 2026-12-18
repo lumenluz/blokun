@@ -255,6 +255,69 @@ try {
     await att2.stop(); await privRelay.close();
   });
 
+  await test('reorg: a credited deposit mined again in the new branch comes back below the credit depth; it is held and released only at full depth', async () => {
+    const CONF = 3;
+    const h0 = await height(miner);
+    await synced([exchange, users], h0);
+    // Isolated branch that starts at h0, before the deposit exists.
+    const privRelay = await startRelay({ ratePerMinute: 100_000 });
+    const best = [];
+    for (let h = 1; h <= h0; h++) best.push(await miner.rpc('getblock', await miner.rpc('getblockhash', h), 0));
+    const bootstrap = join(mkdtempSync(join(tmpdir(), 'boot-')), 'chain.bin');
+    writeFileSync(bootstrap, Buffer.concat(best.map((hex, i) => { const b = Buffer.from(hex, 'hex'); const p = Buffer.alloc(8); p.writeUInt32BE(i + 1); p.writeUInt32BE(b.length, 4); return Buffer.concat([p, b]); })));
+    const fresh = await node({ relays: [privRelay.url], name: 'branch-init' });
+    await fresh.stop();
+    const att = await node({ datadir: fresh.datadir, relays: [privRelay.url], name: 'branch', args: [`-bootstrap=${bootstrap}`] });
+    await synced([att], h0);
+    // Public chain: an honest deposit confirms CONF times and is credited.
+    const addr = await exchange.rpc('getnewaddress', 'remined');
+    const txid = await users.rpc('sendtoaddress', addr, '2');
+    await waitFor(async () => (await miner.rpc('getrawmempool')).includes(txid), { what: 'deposit relayed' });
+    const raw = await miner.rpc('getrawtransaction', txid);
+    await miner.rpc('blokun_generate', CONF);
+    await synced([exchange], h0 + CONF);
+    // The exchange ledger rule from docs/EXCHANGE-INTEGRATION.md, keyed by txid:vout.
+    const credited = new Set();
+    let cursor = null;
+    const poll = async () => {
+      const r = await exchange.rpc('listsinceblock', cursor, CONF, false, true);
+      for (const row of r.transactions) {
+        if (row.category !== 'receive' || row.address !== addr) continue;
+        const key = `${row.txid}:${row.vout}`;
+        if (row.confirmations >= CONF) credited.add(key); else credited.delete(key); // below depth → held
+      }
+      for (const row of r.removed) credited.delete(`${row.txid}:${row.vout}`);
+      cursor = r.lastblock;
+      return r;
+    };
+    await poll();
+    check(credited.size === 1, 'deposit credited at full depth');
+    // The branch mines CONF empty blocks, then the same deposit, then nothing: CONF + 1 blocks, heavier.
+    await att.rpc('blokun_generate', CONF);
+    await att.rpc('sendrawtransaction', raw);
+    await att.rpc('blokun_generate', 1);
+    await att.stop();
+    unlinkSync(join(att.datadir, 'regtest', 'relays.json'));
+    const pub = await node({ datadir: att.datadir, relays: [relay.url], name: 'branch-public' });
+    await synced([exchange, miner], h0 + CONF + 1);
+    await waitFor(async () => (await exchange.rpc('getbestblockhash')) === (await pub.rpc('getbestblockhash')), { what: 'exchange on the new branch' });
+    const after = await poll();
+    const row = after.transactions.find((t) => t.txid === txid);
+    check(row && row.confirmations === 1, `deposit listed again with 1 confirmation: ${JSON.stringify(row)}`);
+    check(!after.removed.some((t) => t.txid === txid), 'not in removed (it is still on the best chain)');
+    check(credited.size === 0, 'credit held below the depth');
+    await pub.stop(); await privRelay.close();
+    // It is released again only once it is CONF deep.
+    await miner.rpc('blokun_generate', CONF - 2);
+    await synced([exchange], h0 + CONF + 1 + CONF - 2);
+    await poll();
+    check(credited.size === 0, `still held at ${CONF - 1} confirmations`);
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange], h0 + 2 * CONF);
+    await poll();
+    check(credited.size === 1, 'released at full depth');
+  });
+
   await test('encrypted wallet: addresses keep flowing from the keypool while locked; signing needs the passphrase', async () => {
     const vault = await node({ relays: [relay.url], name: 'vault', args: ['-spendminconf=1'] });
     await synced([vault], await height(miner));

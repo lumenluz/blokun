@@ -65,12 +65,19 @@ try {
     crashes++;
     ex = await node({ datadir: ex.datadir, relays: [relay.url], name: `exchange-after-${fault}`, args: ['-spendminconf=1'] });
     await waitFor(async () => (await ex.rpc('blokun_status')).synced, { what: 'sync' });
+    let signedTxid = null;
     if (fault === 'after-sign') {
-      // Signed before the crash, never published: the restarted node must put it back on the
-      // network by itself, without waiting for the periodic rebroadcast or an operator retry.
-      await waitFor(async () => (await miner.rpc('getrawmempool')).length === 1, { what: 'signed tx republished after restart', timeout: 15_000 });
+      // Signed before the crash, never published: the restarted node must put that exact
+      // transaction back on the network by itself, before any operator retry and without waiting
+      // for the periodic rebroadcast.
+      await waitFor(async () => {
+        signedTxid = (await ex.rpc('listtransactions', '*', 20)).find((t) => t.category === 'send' && t.address === to)?.txid ?? null;
+        return !!signedTxid;
+      }, { what: 'restarted node lists the signed withdrawal', timeout: 15_000 });
+      await waitFor(async () => (await miner.rpc('getrawmempool')).includes(signedTxid), { what: 'original signed txid reaches the miner after restart', timeout: 15_000 });
     }
     const r = await ex.rpc('blokun_send', { [to]: '0.5' }, id);
+    if (signedTxid) check(r.txid === signedTxid, `after-sign: retry returns the republished txid (${signedTxid} vs ${r.txid})`);
     check(r.duplicate === true, `${fault}: retried request returns the recorded transaction`);
     results.set(id, r.txid);
     await waitFor(async () => (await miner.rpc('getrawmempool')).includes(r.txid), { what: `${fault} tx relayed`, timeout: 90_000 });

@@ -40,8 +40,16 @@ const fmt = (k) => { const neg = k < 0n; const a = neg ? -k : k; return `${neg ?
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const stats = { deposits: 0, depositKostab: 0n, credited: 0, withdrawRequests: 0, withdrawConfirmed: 0, crashes: 0, reorgs: [], strandedDeposits: 0, reversals: 0, rpcErrors: 0, retries: 0 };
+const stats = { deposits: 0, depositKostab: 0n, credited: 0, withdrawRequests: 0, withdrawConfirmed: 0, crashes: 0, reorgs: [], strandedDeposits: 0, reversals: 0, holds: 0, rpcErrors: 0, retries: 0 };
 const latency = new Map();
+// If the run aborts before the final report (a timeout, a crash of the simulator itself), still leave a
+// report behind so CI keeps the evidence.
+let reportWritten = false;
+process.on('exit', (code) => {
+  if (reportWritten) return;
+  const partial = JSON.stringify({ aborted: true, exitCode: code, stats }, (_, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
+  try { writeFileSync(new URL('./exchange-sim-result.json', import.meta.url), partial); } catch {}
+});
 function timed(method, ms) { const l = latency.get(method) ?? []; l.push(ms); latency.set(method, l); }
 
 // ------------------------------------------------------------------ network
@@ -100,8 +108,16 @@ for (let u = 0; u < USERS; u++) { accounts.set(u, { balance: 0n, address: null }
 async function pollDeposits() {
   const r = await ex('listsinceblock', lastBlock || null, CONF, false, true);
   for (const row of r.transactions) {
-    if (row.category !== 'receive' || row.confirmations < CONF) continue;
+    if (row.category !== 'receive') continue;
     const key = `${row.txid}:${row.vout}`;
+    if (row.confirmations < CONF) {
+      // A credited deposit can come back below the credit depth: its block was reorganised away and
+      // the same transaction was mined again in the new branch. It is listed in `transactions`, not in
+      // `removed`. Hold it (take the credit back) until it reaches the depth again.
+      const c = credited.get(key);
+      if (c) { accounts.get(c.user).balance -= c.amount; credited.delete(key); stats.holds++; log(`HOLD: deposit ${key.slice(0, 16)}… of user ${c.user} back at ${row.confirmations} confirmation(s), credit held`); }
+      continue;
+    }
     if (credited.has(key) || manualReview.has(key)) continue;
     const user = addrOwner.get(row.address);
     if (user === undefined) continue;
@@ -304,7 +320,11 @@ for (let i = 0; i < 60; i++) {
   if (!open && !mem && i > CONF + 2) break;
 }
 for (let i = 0; i < SPENDMINCONF + 2; i++) { await miner.rpc('blokun_generate', 1); await sleep(300); }
-await waitFor(async () => (await exchange.rpc('getblockcount')) === (await miner.rpc('getblockcount')), { what: 'final sync' });
+// Reconcile only when every node is on the same best block (same hash, not just the same height).
+await waitFor(async () => {
+  const tip = await miner.rpc('getbestblockhash');
+  return (await exchange.rpc('getbestblockhash')) === tip && (await users.rpc('getbestblockhash')) === tip;
+}, { what: 'final sync (same tip hash)' });
 await pollDeposits();
 
 // ------------------------------------------------------------------ invariants
@@ -353,12 +373,14 @@ let diagnostics;
 if (failures.length) {
   const notBooked = [...chainDeposits].filter(([k, d]) => tip - d.height + 1 >= CONF && !credited.has(k) && !manualReview.has(k));
   const bookedOffChain = [...credited].filter(([k]) => !chainDeposits.has(k));
+  const belowConf = [...credited].filter(([k]) => chainDeposits.has(k) && tip - chainDeposits.get(k).height + 1 < CONF);
   diagnostics = {
+    creditedBelowConf: { count: belowConf.length, rows: belowConf.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
     tips: { exchange: await exchange.rpc('getbestblockhash'), miner: await miner.rpc('getbestblockhash') },
     balances: b,
     exchangeMempool: await exchange.rpc('getrawmempool'),
-    depositsOnChainNotBooked: { count: notBooked.length, total: fmt(notBooked.reduce((x, [, d]) => x + d.amount, 0n)), rows: notBooked.slice(0, 20).map(([k, d]) => ({ key: k, amount: fmt(d.amount), height: d.height })) },
-    creditedButNotOnChain: { count: bookedOffChain.length, total: fmt(bookedOffChain.reduce((x, [, c]) => x + c.amount, 0n)), rows: bookedOffChain.slice(0, 20).map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
+    depositsOnChainNotBooked: { count: notBooked.length, total: fmt(notBooked.reduce((x, [, d]) => x + d.amount, 0n)), rows: notBooked.map(([k, d]) => ({ key: k, amount: fmt(d.amount), height: d.height })) },
+    creditedButNotOnChain: { count: bookedOffChain.length, total: fmt(bookedOffChain.reduce((x, [, c]) => x + c.amount, 0n)), rows: bookedOffChain.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
     openWithdrawals: [...withdrawals].filter(([, w]) => w.state !== 'confirmed').map(([id, w]) => ({ id, state: w.state, txid: w.txid, amount: fmt(w.amount) })),
   };
 }
@@ -369,12 +391,13 @@ const report = {
   minutes: MINUTES, users: USERS, relay: RELAY_MODE, height: tip,
   deposits: stats.deposits, credited: stats.credited, strandedDepositsInManualReview: stats.strandedDeposits,
   withdrawals: { requested: stats.withdrawRequests, confirmed: stats.withdrawConfirmed },
-  crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
+  crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, holds: stats.holds, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
   walletClean: fmt(walletClean), ledger: fmt(ledger), stranded: b.blokun_stranded, keyUsed: b.blokun_key_used, addressesAudited: spentBy.size,
   rpcLatency: lat, failures, ...(diagnostics ? { diagnostics } : {}),
 };
 console.log(JSON.stringify(report, null, 2));
 writeFileSync(new URL('./exchange-sim-result.json', import.meta.url), JSON.stringify(report, null, 2));
+reportWritten = true;
 console.log(failures.length ? `\n✗ ${failures.length} invariant(s) failed` : '\n✓ all invariants hold');
 for (const n of nodes) await n.stop().catch(() => {});
 await relay.close();
