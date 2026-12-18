@@ -87,6 +87,8 @@ wss.on('connection', (raw, req) => {
 });
 
 // ---------- espelho: puxa o histórico e acompanha ao vivo os outros relays ----------
+// Com a pool ligada, espelha também listas e partes (o relay da Cloudflare também é relay da pool).
+const KINDS_ESPELHO = relay.pool ? [4747, 4748, 4749, 4750] : [4747, 4748];
 const mirrors = new Map();
 function mirror(url) {
   const m = { state: 'conectando', until: null };
@@ -94,11 +96,12 @@ function mirror(url) {
   const connect = () => {
     let ws;
     try { ws = new WebSocket(url); } catch { return setTimeout(connect, 30_000); }
-    const page = () => ws.send(JSON.stringify(['REQ', 'hist', { kinds: [4747, 4748], '#t': [NET_TAG], limit: 500, ...(m.until ? { until: m.until } : {}) }]));
+    m.ws = ws;
+    const page = () => ws.send(JSON.stringify(['REQ', 'hist', { kinds: KINDS_ESPELHO, '#t': [NET_TAG], limit: 500, ...(m.until ? { until: m.until } : {}) }]));
     let got = 0, oldest = Infinity;
     ws.on('open', () => {
       m.state = 'ligado';
-      ws.send(JSON.stringify(['REQ', 'live', { kinds: [4747, 4748], '#t': [NET_TAG], since: Math.floor(Date.now() / 1000) - 600 }]));
+      ws.send(JSON.stringify(['REQ', 'live', { kinds: KINDS_ESPELHO, '#t': [NET_TAG], since: Math.floor(Date.now() / 1000) - 600 }]));
       page();
     });
     ws.on('message', async (data) => {
@@ -119,5 +122,15 @@ function mirror(url) {
   connect();
 }
 for (const u of UPSTREAM) mirror(u.trim());
+// Pool: o que chega direto de um minerador também segue para os relays espelhados (a Cloudflare), para
+// os dois relays da pool terem a mesma cadeia de partes mesmo com mineradores que só falam com este.
+const repassarOriginal = relay.broadcast.bind(relay);
+relay.broadcast = (de, ev) => {
+  repassarOriginal(de, ev);
+  if (!de || !relay.pool || (ev.kind !== 4749 && ev.kind !== 4750)) return;
+  for (const m of mirrors.values()) {
+    if (m.ws?.readyState === WebSocket.OPEN) { try { m.ws.send(JSON.stringify(['EVENT', ev])); } catch { /* reconecta sozinho */ } }
+  }
+};
 
 server.listen(PORT, HOST, () => console.log(`Blokun relay em ${HOST || ''}:${server.address().port} · banco ${DB} · espelhando ${UPSTREAM.join(', ')} · partes da pool: ${argon2 ? 'prova de trabalho conferida (Argon2id)' : 'SEM conferir a prova de trabalho (falta a biblioteca argon2)'}`));

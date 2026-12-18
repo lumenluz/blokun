@@ -17,7 +17,7 @@ function abrir(url) {
   });
 }
 
-async function buscarTudo(ws, kind) {
+async function buscarTudo(ws, kind, since) {
   const vistos = new Map();
   let ate;
   for (let pagina = 0; pagina < 400; pagina++) {
@@ -31,7 +31,7 @@ async function buscarTudo(ws, kind) {
         if (d[0] === 'EVENT') lista.push(d[2]);
         if (d[0] === 'EOSE' || d[0] === 'CLOSED') { clearTimeout(t); ok(lista); }
       };
-      ws.send(JSON.stringify(['REQ', id, { kinds: [kind], '#t': [TAG], limit: 1000, ...(ate !== undefined ? { until: ate } : {}) }]));
+      ws.send(JSON.stringify(['REQ', id, { kinds: [kind], '#t': [TAG], limit: 1000, ...(since ? { since } : {}), ...(ate !== undefined ? { until: ate } : {}) }]));
     });
     ws.send(JSON.stringify(['CLOSE', id]));
     let novos = 0, min = Infinity;
@@ -71,6 +71,21 @@ async function copiar(src, dst, eventos) {
   return contagem;
 }
 
+// Modo delta (agendado a cada poucos minutos): só o que o destino ainda não tem das últimas horas,
+// com conexões novas a cada rodada (uma conexão parada por muito tempo pode cair sem aviso).
+if (process.argv.includes('--delta')) {
+  const horas = Number(process.argv[process.argv.indexOf('--delta') + 1]) || 3;
+  const since = Math.floor(Date.now() / 1000) - horas * 3600;
+  const src = await abrir(origem), dst = await abrir(destino);
+  const temNoDestino = new Set([...(await buscarTudo(dst, 4750)), ...(await buscarTudo(dst, 4749, since))].map((e) => e.id));
+  const listasNovas = (await buscarTudo(src, 4750)).filter((e) => !temNoDestino.has(e.id));
+  const partesNovas = (await buscarTudo(src, 4749, since)).filter((e) => !temNoDestino.has(e.id)).sort((a, b) => h(a) - h(b) || a.created_at - b.created_at);
+  console.log(`delta ${origem} → ${destino}: ${listasNovas.length} listas, ${partesNovas.length} partes`);
+  if (listasNovas.length || partesNovas.length) console.log(JSON.stringify(await copiar(src, dst, [...listasNovas, ...partesNovas])));
+  src.close(); dst.close();
+  process.exit(0);
+}
+
 const src = await abrir(origem);
 const dst = await abrir(destino);
 const listas = await buscarTudo(src, 4750);
@@ -80,11 +95,13 @@ console.log('listas:', JSON.stringify(await copiar(src, dst, listas)));
 console.log('partes:', JSON.stringify(await copiar(src, dst, partes)));
 // acompanha as novas até a troca dos mineradores
 const fim = Date.now() + Number(minutosVivo) * 60_000;
+src.close(); dst.close();
 while (Date.now() < fim) {
   await sleep(60_000);
+  const src = await abrir(origem), dst = await abrir(destino);
   const novas = (await buscarTudo(src, 4750)).filter((e) => !enviados.has(e.id));
   const novasPartes = (await buscarTudo(src, 4749)).filter((e) => !enviados.has(e.id)).sort((a, b) => h(a) - h(b));
   if (novas.length || novasPartes.length) console.log(new Date().toISOString(), 'novas:', JSON.stringify(await copiar(src, dst, [...novas, ...novasPartes])));
+  src.close(); dst.close();
 }
-src.close(); dst.close();
 console.log('fim');

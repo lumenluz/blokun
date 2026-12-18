@@ -69,7 +69,7 @@ function fixture({ count, anchorAt, closedHistory = false }) {
       queueMicrotask(() => this.onclose?.());
     }
   }
-  const relay = new PoolRelay({ cadeia: chain, sk: new Uint8Array(32), tag: 'teste', WebSocketImpl: LocalWebSocket });
+  const relay = new PoolRelay({ cadeia: chain, sk: new Uint8Array(32), tag: 'teste', relays: ['wss://pool-teste'], WebSocketImpl: LocalWebSocket });
   relay._denovo = () => {}; // a indisponibilidade é tratada pelo próprio dispositivo de teste
   relay.start();
   return { relay, pages, parts, chain, socket };
