@@ -51,6 +51,7 @@ export class PoolRelay {
     this.listasPorRaiz = new Map(); // raiz → envelope da lista de endereços
     this.listasEnviadas = new Set(); // url + raiz já reenviadas a um relay
     this.minhasListas = [];
+    this.minhasRecentes = new Map(); // id → envelope das últimas partes deste aparelho
   }
 
   _guardarEvento(ev) {
@@ -303,6 +304,8 @@ export class PoolRelay {
       const ok = msg[2] === true || String(msg[3] || '').startsWith('duplicate');
       const motivo = String(msg[3] || '');
       const desconhecida = motivo.includes('anterior desconhecida');
+      // parte minha que este relay não guardou (mesmo que o outro já tenha confirmado): cura este relay
+      if (!ok && desconhecida && !this.pendentes.has(sub) && this.minhasRecentes.has(sub)) { this._curar(c, this.minhasRecentes.get(sub)); return; }
       if (!this.pendentes.has(sub)) return;
       const p = this.pendentes.get(sub);
       if (ok) { this.pendentes.delete(sub); this.confirmadas++; this.aoMudar(); }
@@ -360,6 +363,8 @@ export class PoolRelay {
   async publicarParte(bytes, hex, altura) {
     const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
+    this.minhasRecentes.set(ev.id, ev);
+    if (this.minhasRecentes.size > 200) this.minhasRecentes.delete(this.minhasRecentes.keys().next().value);
     this._guardarEvento(ev);
     this._enviar(ev);
   }
