@@ -1,5 +1,6 @@
 import { translations } from './language-catalog.js';
 import { guideTranslations } from './guide-catalog.js';
+import { zhHansTranslations } from './language-catalog-zh.js';
 
 export const DEFAULT_LANGUAGE = 'pt-BR';
 export const LANGUAGE_KEY = 'blokun.language';
@@ -7,6 +8,7 @@ export const LANGUAGES = Object.freeze([
   { code: 'pt-BR', name: 'Português', flag: '🇧🇷' },
   { code: 'en', name: 'English', flag: '🇬🇧' },
   { code: 'es', name: 'Español', flag: '🇪🇸' },
+  { code: 'zh-Hans', name: '简体中文', flag: '🇸🇬' },
 ].map(Object.freeze));
 
 export function supportedLanguage(code) {
@@ -39,7 +41,8 @@ export function applyDocumentLanguage(doc = document) {
     t('Blokun — blockchain pós-quântica. Assinaturas por hash, mineração no navegador e cadeia pública conferida em cada aparelho.'));
 }
 
-const catalog = new Map([...translations, ...guideTranslations].map(([source, en, es]) => [source, { en, es }]));
+const zhHans = new Map(zhHansTranslations);
+const catalog = new Map([...translations, ...guideTranslations].map(([source, en, es]) => [source, { en, es, 'zh-Hans': zhHans.get(source) ?? en }]));
 const placeholder = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
 
 // Interpola somente para exibição. Os valores nunca são interpretados como HTML.

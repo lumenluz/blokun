@@ -6,11 +6,6 @@
       "dir": "ltr"
     },
     {
-      "code": "zh-Hans",
-      "name": "简体中文",
-      "dir": "ltr"
-    },
-    {
       "code": "hi",
       "name": "हिन्दी",
       "dir": "ltr"
@@ -51,7 +46,6 @@
       "source": "Escolher idioma",
       "translations": {
         "fr": "Choisir la langue",
-        "zh-Hans": "选择语言",
         "hi": "भाषा चुनें",
         "bn": "ভাষা বেছে নিন",
         "ru": "Выбрать язык",
@@ -65,7 +59,6 @@
       "source": "entrar",
       "translations": {
         "fr": "Se connecter",
-        "zh-Hans": "登录",
         "hi": "साइन इन करें",
         "bn": "সাইন ইন করুন",
         "ru": "Войти",
@@ -79,7 +72,6 @@
       "source": "Criar carteira nova",
       "translations": {
         "fr": "Créer un portefeuille",
-        "zh-Hans": "创建新钱包",
         "hi": "नया वॉलेट बनाएँ",
         "bn": "নতুন ওয়ালেট তৈরি করুন",
         "ru": "Создать кошелёк",
@@ -93,7 +85,6 @@
       "source": "Já tenho uma carteira",
       "translations": {
         "fr": "J’ai déjà un portefeuille",
-        "zh-Hans": "我已有钱包",
         "hi": "मेरे पास पहले से वॉलेट है",
         "bn": "আমার ইতিমধ্যে একটি ওয়ালেট আছে",
         "ru": "У меня уже есть кошелёк",
@@ -107,7 +98,6 @@
       "source": "Restaurar carteira",
       "translations": {
         "fr": "Restaurer le portefeuille",
-        "zh-Hans": "恢复钱包",
         "hi": "वॉलेट पुनर्स्थापित करें",
         "bn": "ওয়ালেট পুনরুদ্ধার করুন",
         "ru": "Восстановить кошелёк",
@@ -121,7 +111,6 @@
       "source": "Digite as {count} palavras do seu cartão de backup",
       "translations": {
         "fr": "Saisissez les {count} mots de votre carte de sauvegarde",
-        "zh-Hans": "输入备份卡上的 {count} 个单词",
         "hi": "अपने बैकअप कार्ड पर लिखे {count} शब्द दर्ज करें",
         "bn": "ব্যাকআপ কার্ডে লেখা {count}টি শব্দ লিখুন",
         "ru": "Введите {count} слов с резервной карточки",
@@ -135,7 +124,6 @@
       "source": "Uma palavra em cada caixa, na ordem do cartão. Cada palavra tem 5 letras. Pode digitar sem espaço, ou colar a frase inteira na primeira caixa: o app separa sozinho.",
       "translations": {
         "fr": "Saisissez un mot de cinq lettres par case, dans l’ordre de la carte. Vous pouvez aussi coller la phrase entière dans la première case. L’application répartira les mots.",
-        "zh-Hans": "按照备份卡上的顺序，每个输入框填写一个五个字母的单词。也可以将完整短语粘贴到第一个输入框，应用会自动拆分。",
         "hi": "कार्ड पर दिए गए क्रम में हर खाने में पाँच अक्षरों वाला एक शब्द दर्ज करें। आप पूरा वाक्यांश पहले खाने में पेस्ट भी कर सकते हैं। ऐप शब्दों को अलग कर देगा।",
         "bn": "কার্ডের ক্রম অনুযায়ী প্রতিটি ঘরে পাঁচ অক্ষরের একটি শব্দ লিখুন। পুরো বাক্যাংশ প্রথম ঘরে পেস্ট করতে পারেন। অ্যাপ শব্দগুলো আলাদা করে দেবে।",
         "ru": "Введите в каждое поле по одному слову из пяти букв в порядке, указанном на карточке. Можно вставить всю фразу в первое поле: приложение разделит слова.",
@@ -149,7 +137,6 @@
       "source": "Alguma palavra da frase é inválida. Confira seu cartão.",
       "translations": {
         "fr": "Un des mots de récupération est invalide. Vérifiez votre carte.",
-        "zh-Hans": "有一个恢复单词无效。请核对备份卡。",
         "hi": "पुनर्प्राप्ति के शब्दों में से एक अमान्य है। अपना कार्ड जाँचें।",
         "bn": "পুনরুদ্ধারের একটি শব্দ সঠিক নয়। আপনার কার্ডটি মিলিয়ে দেখুন।",
         "ru": "Одно из слов восстановления недопустимо. Сверьтесь с карточкой.",
@@ -163,7 +150,6 @@
       "source": "A palavra {word} pode ter uma letra trocada. Você digitou {from}. Uma correção possível é {to} (letra {letter}: {old} → {next}). Confira no cartão. ",
       "translations": {
         "fr": "Le mot {word} contient peut-être une faute. Vous avez saisi {from}. Une correction possible est {to} (lettre {letter} : {old} → {next}). Vérifiez votre carte. ",
-        "zh-Hans": "第 {word} 个单词可能有一个字母写错了。你输入了 {from}。一种可能的更正是 {to}（第 {letter} 个字母：{old} → {next}）。请核对备份卡。 ",
         "hi": "शब्द {word} में कोई अक्षर गलत हो सकता है। आपने {from} दर्ज किया। एक संभावित सुधार {to} है (अक्षर {letter}: {old} → {next})। कार्ड से मिलाएँ। ",
         "bn": "{word} নম্বর শব্দে একটি অক্ষর ভুল হতে পারে। আপনি {from} লিখেছেন। একটি সম্ভাব্য সংশোধন {to} ({letter} নম্বর অক্ষর: {old} → {next})। কার্ডের সঙ্গে মিলিয়ে দেখুন। ",
         "ru": "В слове {word} может быть опечатка. Вы ввели {from}. Возможное исправление: {to} (буква {letter}: {old} → {next}). Сверьтесь с карточкой. ",
@@ -177,7 +163,6 @@
       "source": "digite sua senha",
       "translations": {
         "fr": "Saisissez votre code PIN",
-        "zh-Hans": "输入 PIN 码",
         "hi": "अपना PIN दर्ज करें",
         "bn": "আপনার PIN লিখুন",
         "ru": "Введите PIN-код",
@@ -191,7 +176,6 @@
       "source": "senha errada",
       "translations": {
         "fr": "Code PIN incorrect",
-        "zh-Hans": "PIN 码错误",
         "hi": "गलत PIN",
         "bn": "ভুল PIN",
         "ru": "Неверный PIN-код",
@@ -205,7 +189,6 @@
       "source": "Esqueceu a senha? Você pode apagar a carteira deste aparelho e restaurar com as {count} palavras. Sem as palavras, as moedas se perdem. Continuar?",
       "translations": {
         "fr": "Code PIN oublié ? Vous pouvez effacer le portefeuille de cet appareil et le restaurer avec vos {count} mots de récupération. Sans ces mots, vous perdrez l’accès à vos fonds. Continuer ?",
-        "zh-Hans": "忘记 PIN 码了吗？可以从此设备删除钱包，然后用 {count} 个恢复单词找回钱包。如果没有这些单词，你将无法访问资金。继续吗？",
         "hi": "PIN भूल गए? आप इस डिवाइस से वॉलेट मिटाकर अपने {count} पुनर्प्राप्ति शब्दों से उसे फिर स्थापित कर सकते हैं। इन शब्दों के बिना आप अपने फ़ंड तक नहीं पहुँच पाएँगे। जारी रखें?",
         "bn": "PIN ভুলে গেছেন? আপনি এই ডিভাইস থেকে ওয়ালেট মুছে আপনার {count}টি পুনরুদ্ধার শব্দ দিয়ে আবার ফিরিয়ে আনতে পারেন। শব্দগুলো ছাড়া আপনার তহবিলে আর প্রবেশ করতে পারবেন না। চালিয়ে যাবেন?",
         "ru": "Забыли PIN-код? Можно удалить кошелёк с этого устройства и восстановить его с помощью {count} слов восстановления. Без этих слов вы потеряете доступ к средствам. Продолжить?",
@@ -219,7 +202,6 @@
       "source": "Sair apaga as chaves DESTE aparelho. Sem as {count} palavras, você pode perder acesso às moedas. Continuar?",
       "translations": {
         "fr": "Cette action supprime les clés de CET appareil. Sans vos {count} mots de récupération, vous pourriez perdre l’accès à vos fonds. Continuer ?",
-        "zh-Hans": "此操作将删除此设备上的密钥。如果没有 {count} 个恢复单词，你可能无法再访问资金。继续吗？",
         "hi": "इस कार्रवाई से इसी डिवाइस की कुंजियाँ मिट जाएँगी। अपने {count} पुनर्प्राप्ति शब्दों के बिना आप फ़ंड तक पहुँच खो सकते हैं। जारी रखें?",
         "bn": "এই কাজটি থেকে এই ডিভাইসের চাবিগুলো মুছে যাবে। আপনার {count}টি পুনরুদ্ধার শব্দ না থাকলে তহবিলে প্রবেশাধিকার হারাতে পারেন। চালিয়ে যাবেন?",
         "ru": "Это удалит ключи с этого устройства. Без {count} слов восстановления вы можете потерять доступ к средствам. Продолжить?",
@@ -233,7 +215,6 @@
       "source": "Guarde suas {count} palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).",
       "translations": {
         "fr": "Conservez vos {count} mots sur papier. Ne les partagez jamais. Utilisez le portefeuille sur un seul appareil à la fois (chaque clé W-OTS+ ne signe qu’une fois).",
-        "zh-Hans": "将 {count} 个恢复单词记在纸上，切勿分享。同一时间只在一台设备上使用钱包（每个 W-OTS+ 密钥只能签名一次）。",
         "hi": "अपने {count} शब्द कागज़ पर लिखकर रखें। उन्हें कभी साझा न करें। एक समय में केवल एक डिवाइस पर वॉलेट इस्तेमाल करें (हर W-OTS+ कुंजी केवल एक बार हस्ताक्षर करती है)।",
         "bn": "আপনার {count}টি শব্দ কাগজে লিখে রাখুন। কখনো কাউকে দেবেন না। একবারে শুধু একটি ডিভাইসে ওয়ালেট ব্যবহার করুন (প্রতিটি W-OTS+ চাবি দিয়ে একবারই স্বাক্ষর করুন)।",
         "ru": "Храните {count} слов на бумаге. Никому их не сообщайте. Используйте кошелёк только на одном устройстве одновременно (каждый ключ W-OTS+ подписывает только один раз).",
@@ -247,7 +228,6 @@
       "source": "Endereço do destinatário",
       "translations": {
         "fr": "Adresse du destinataire",
-        "zh-Hans": "收款方地址",
         "hi": "प्राप्तकर्ता का पता",
         "bn": "প্রাপকের ঠিকানা",
         "ru": "Адрес получателя",
@@ -261,7 +241,6 @@
       "source": "Ler QR do endereço",
       "translations": {
         "fr": "Scanner le code QR de l’adresse",
-        "zh-Hans": "扫描地址二维码",
         "hi": "पते का QR कोड स्कैन करें",
         "bn": "ঠিকানার QR কোড স্ক্যান করুন",
         "ru": "Сканировать QR-код адреса",
@@ -275,7 +254,6 @@
       "source": "Valor em BLUN",
       "translations": {
         "fr": "Montant en BLUN",
-        "zh-Hans": "BLUN 金额",
         "hi": "BLUN में राशि",
         "bn": "BLUN-এ পরিমাণ",
         "ru": "Сумма в BLUN",
@@ -289,7 +267,6 @@
       "source": "Saldo confirmado insuficiente.",
       "translations": {
         "fr": "Solde confirmé insuffisant.",
-        "zh-Hans": "已确认余额不足。",
         "hi": "पुष्ट शेष राशि पर्याप्त नहीं है।",
         "bn": "নিশ্চিত ব্যালান্স পর্যাপ্ত নয়।",
         "ru": "Недостаточно подтверждённых средств.",
@@ -303,7 +280,6 @@
       "source": "Revisar envio",
       "translations": {
         "fr": "Vérifier le paiement",
-        "zh-Hans": "核对付款",
         "hi": "भुगतान की समीक्षा करें",
         "bn": "পেমেন্ট পর্যালোচনা করুন",
         "ru": "Проверить платёж",
@@ -317,7 +293,6 @@
       "source": "Enviar {amount} BLUN",
       "translations": {
         "fr": "Envoyer {amount} BLUN",
-        "zh-Hans": "发送 {amount} BLUN",
         "hi": "{amount} BLUN भेजें",
         "bn": "{amount} BLUN পাঠান",
         "ru": "Отправить {amount} BLUN",
@@ -331,7 +306,6 @@
       "source": "Taxa {fee} BLUN · Total {total} BLUN",
       "translations": {
         "fr": "Frais : {fee} BLUN · Total : {total} BLUN",
-        "zh-Hans": "手续费 {fee} BLUN · 合计 {total} BLUN",
         "hi": "शुल्क {fee} BLUN · कुल {total} BLUN",
         "bn": "ফি {fee} BLUN · মোট {total} BLUN",
         "ru": "Комиссия {fee} BLUN · Итого {total} BLUN",
@@ -345,7 +319,6 @@
       "source": "Pagamento assinado · entrega ainda não confirmada",
       "translations": {
         "fr": "Paiement signé · remise non confirmée",
-        "zh-Hans": "付款已签名 · 送达尚未确认",
         "hi": "भुगतान पर हस्ताक्षर हो गए हैं · डिलीवरी की पुष्टि अभी नहीं हुई है",
         "bn": "পেমেন্ট স্বাক্ষরিত · প্রাপকের কাছে পৌঁছানো এখনো নিশ্চিত নয়",
         "ru": "Платёж подписан · доставка ещё не подтверждена",
@@ -359,7 +332,6 @@
       "source": "Aguardando inclusão em bloco local",
       "translations": {
         "fr": "En attente d’inclusion dans un bloc de la chaîne locale",
-        "zh-Hans": "等待纳入本地链的区块",
         "hi": "स्थानीय चेन के ब्लॉक में शामिल होने की प्रतीक्षा है",
         "bn": "স্থানীয় চেইনের একটি ব্লকে অন্তর্ভুক্তির অপেক্ষায়",
         "ru": "Ожидает включения в блок локальной цепочки",
@@ -373,7 +345,6 @@
       "source": "Incluído no bloco local #{height}",
       "translations": {
         "fr": "Inclus dans le bloc local nº {height}",
-        "zh-Hans": "已纳入本地区块 #{height}",
         "hi": "स्थानीय ब्लॉक #{height} में शामिल",
         "bn": "স্থানীয় ব্লক #{height}-এ অন্তর্ভুক্ত",
         "ru": "Включён в локальный блок № {height}",
@@ -387,7 +358,6 @@
       "source": "Recebimento offline sem caução · risco de gasto duplo. Confira a inclusão deste pagamento em bloco.",
       "translations": {
         "fr": "Réception hors ligne sans garantie · risque de double dépense. Vérifiez que ce paiement est inclus dans un bloc.",
-        "zh-Hans": "离线收款无保证金 · 存在双花风险。请核实这笔付款已纳入区块。",
         "hi": "बिना ज़मानत के ऑफ़लाइन प्राप्ति · दोहरे खर्च का जोखिम है। जाँचें कि यह भुगतान किसी ब्लॉक में शामिल है।",
         "bn": "জামানত ছাড়া অফলাইন গ্রহণ · দ্বৈত ব্যয়ের ঝুঁকি রয়েছে। এই পেমেন্টটি কোনো ব্লকে অন্তর্ভুক্ত হয়েছে কি না যাচাই করুন।",
         "ru": "Получение офлайн без залога · риск двойной траты. Убедитесь, что этот платёж включён в блок.",

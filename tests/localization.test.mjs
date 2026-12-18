@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { translations } from '../src/ui/language-catalog.js';
 import { guideTranslations } from '../src/ui/guide-catalog.js';
+import { zhHansTranslations } from '../src/ui/language-catalog-zh.js';
 import { LANGUAGE_KEY, LANGUAGES, language, messageParts, readLanguage, setLanguage, t } from '../src/ui/i18n.js';
 import { formatPaymentAmount, formatPaymentInput, parsePaymentInput } from '../src/ui/payment-locale.js';
 import { addressToText } from '../src/core/address.js';
@@ -16,12 +17,24 @@ const fields = source => [...source.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/g)].map
 for (const [source, ...variants] of [...translations, ...guideTranslations]) {
   assert.ok(!keys.has(source), 'Chave repetida: ' + source);
   keys.add(source);
-  assert.equal(variants.length, LANGUAGES.length - 1);
+  assert.equal(variants.length, 2, 'Inglês e espanhol: ' + source);
   for (const variant of variants) {
     assert.ok(variant.trim());
     assert.deepEqual(fields(variant), fields(source), 'Marcadores de ' + source);
   }
 }
+
+const zhKeys = new Set();
+for (const [source, text] of zhHansTranslations) {
+  assert.ok(keys.has(source), 'zh-Hans: chave inexistente no app: ' + source);
+  assert.ok(!zhKeys.has(source), 'zh-Hans: chave repetida: ' + source);
+  zhKeys.add(source);
+  assert.ok(text.trim(), 'zh-Hans vazio: ' + source);
+  assert.deepEqual(fields(text), fields(source), 'zh-Hans: marcadores de ' + source);
+  for (const token of source.match(/\bBLUN\b|W-OTS\+/g) ?? []) assert.ok(text.includes(token), 'zh-Hans: ' + token + ' em ' + source);
+}
+assert.equal(zhKeys.size, keys.size, 'zh-Hans precisa cobrir todo o catálogo');
+assert.ok(LANGUAGES.some(({ code }) => code === 'zh-Hans'));
 
 const draft = JSON.parse(readFileSync(new URL('../docs/localizacao/lote-2-rascunho.json', import.meta.url), 'utf8'));
 const draftCodes = draft.languages.map(({ code }) => code);
@@ -63,7 +76,7 @@ await fixture.restore(legacyPhrase);
 const canonicalAddress = await addressToText(await fixture.minerAddress());
 const canonicalMaster = toHex(fixture.master);
 const value = 123_456_789;
-const inputs = { 'pt-BR': '1,23456789', en: '1.23456789', es: '1,23456789' };
+const inputs = { 'pt-BR': '1,23456789', en: '1.23456789', es: '1,23456789', 'zh-Hans': '1.23456789' };
 const from = '11'.repeat(32);
 const recipient = Uint8Array.from({ length: 32 }, () => 29);
 const fee = 10_000;
@@ -86,7 +99,7 @@ for (const { code } of LANGUAGES) {
   assert.equal(parsePaymentInput(inputs[code]), value);
   assert.equal(parsePaymentInput(inputs[code], { internet: true }), value);
   assert.equal(formatPaymentAmount(value), inputs[code]);
-  assert.equal(formatPaymentInput(123_456_789_012), code === 'en' ? '1234.56789012' : '1234,56789012');
+  assert.equal(formatPaymentInput(123_456_789_012), code === 'en' || code === 'zh-Hans' ? '1234.56789012' : '1234,56789012');
   assert.equal(parsePaymentInput(formatPaymentInput(123_456_789_012)), 123_456_789_012);
   assert.throws(() => parsePaymentInput('1,234.56789', { internet: true }));
   assert.throws(() => parsePaymentInput('0.123456789', { internet: true }));
@@ -106,4 +119,8 @@ assert.equal(parsePaymentInput('1.250,50', { code: 'pt-BR' }), parseLMN('1.250,5
 assert.equal(parsePaymentInput('1.25', { code: 'pt-BR', internet: true }), 125_000_000);
 assert.throws(() => parsePaymentInput('1,25', { code: 'en' }));
 assert.throws(() => parsePaymentInput('1.25', { code: 'es' }));
+assert.throws(() => parsePaymentInput('1,25', { code: 'zh-Hans' }));
+setLanguage('zh-Hans', storage);
+assert.equal(t('Enviar {amount} BLUN', { amount: '1.23' }), '发送 1.23 BLUN');
+assert.equal(t('frase sem tradução'), 'frase sem tradução');
 console.log('✓ Idiomas: catálogos, preferência isolada, recuperação e valores exatos nos fluxos online/offline');
