@@ -6,6 +6,10 @@ on:
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
+    inputs:
+      horas:
+        description: Quantas horas para trás comparar
+        default: '3'
 
 permissions:
   contents: read
@@ -23,4 +27,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node tools/copiar-pool.mjs wss://relay2.blokun.org wss://relay.blokun.org 0 --delta 3
+      - run: node tools/copiar-pool.mjs wss://relay2.blokun.org wss://relay.blokun.org 0 --delta ${{ inputs.horas || '3' }}
