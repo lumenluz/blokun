@@ -328,6 +328,7 @@ for (const [id, w] of withdrawals) {
 }
 // no exchange key ever spent twice (best chain), and every exchange-signed input belongs to one txid
 const spentBy = new Map();
+const chainDeposits = new Map(); // txid:vout → output paid to a user deposit address on the best chain
 const tip = await miner.rpc('getblockcount');
 for (let h = 1; h <= tip; h++) {
   const blk = await miner.rpc('getblock', await miner.rpc('getblockhash', h), 2);
@@ -337,11 +338,30 @@ for (let h = 1; h <= tip; h++) {
     if (prev && prev !== t.txid && addrOwner.has(vin.prevout.address)) failures.push(`exchange address ${vin.prevout.address} spent by ${prev} and ${t.txid}`);
     spentBy.set(vin.prevout.address, t.txid);
   }
+  for (const t of blk.tx) t.vout.forEach((o, n) => {
+    const a = o.scriptPubKey?.address;
+    if (a && addrOwner.has(a)) chainDeposits.set(`${t.txid}:${n}`, { amount: K(o.value), height: h });
+  });
 }
 const deep = stats.reorgs.find((r) => r.depth > CONF);
 if (deep?.adopted && stats.reversals < 1) failures.push('deep reorg adopted but no reversal booked');
 const shallow = stats.reorgs.find((r) => r.depth <= CONF);
 if (shallow?.adopted && credited.has(`${shallow.deposit}:0`)) failures.push('shallow reorg: deposit was credited before CONF');
+
+// Diagnostics, printed only when an invariant fails, so a failing CI run explains itself.
+let diagnostics;
+if (failures.length) {
+  const notBooked = [...chainDeposits].filter(([k, d]) => tip - d.height + 1 >= CONF && !credited.has(k) && !manualReview.has(k));
+  const bookedOffChain = [...credited].filter(([k]) => !chainDeposits.has(k));
+  diagnostics = {
+    tips: { exchange: await exchange.rpc('getbestblockhash'), miner: await miner.rpc('getbestblockhash') },
+    balances: b,
+    exchangeMempool: await exchange.rpc('getrawmempool'),
+    depositsOnChainNotBooked: { count: notBooked.length, total: fmt(notBooked.reduce((x, [, d]) => x + d.amount, 0n)), rows: notBooked.slice(0, 20).map(([k, d]) => ({ key: k, amount: fmt(d.amount), height: d.height })) },
+    creditedButNotOnChain: { count: bookedOffChain.length, total: fmt(bookedOffChain.reduce((x, [, c]) => x + c.amount, 0n)), rows: bookedOffChain.slice(0, 20).map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
+    openWithdrawals: [...withdrawals].filter(([, w]) => w.state !== 'confirmed').map(([id, w]) => ({ id, state: w.state, txid: w.txid, amount: fmt(w.amount) })),
+  };
+}
 
 const pct = (arr, p) => { const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]?.toFixed(1); };
 const lat = Object.fromEntries([...latency].map(([m, l]) => [m, { calls: l.length, p50_ms: Number(pct(l, 0.5)), p99_ms: Number(pct(l, 0.99)) }]));
@@ -351,7 +371,7 @@ const report = {
   withdrawals: { requested: stats.withdrawRequests, confirmed: stats.withdrawConfirmed },
   crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
   walletClean: fmt(walletClean), ledger: fmt(ledger), stranded: b.blokun_stranded, keyUsed: b.blokun_key_used, addressesAudited: spentBy.size,
-  rpcLatency: lat, failures,
+  rpcLatency: lat, failures, ...(diagnostics ? { diagnostics } : {}),
 };
 console.log(JSON.stringify(report, null, 2));
 writeFileSync(new URL('./exchange-sim-result.json', import.meta.url), JSON.stringify(report, null, 2));
