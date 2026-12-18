@@ -44,6 +44,8 @@ try {
   let partes = 0, blocos = 0;
   while (blocos < 2) {
     now.t += 4;
+    // depois da queda do relay 1, espera o relay 2 terminar de sincronizar (o minerador real faz o mesmo)
+    for (let i = 0; i < 100 && !A.pronta; i++) await new Promise((r) => setTimeout(r, 100));
     const cand = await A.candidato();
     const hb = cand.cabecalho.slice();
     for (let k = 0; ; k++) {

@@ -16,6 +16,18 @@ const HISTORICO_PARTES = 1600;
 const HISTORICO_MAXIMO = 4800;
 const REANCORAR_INTERVALO = 10_000;
 const novoCursor = () => ({ vistos: new Set(), ate: undefined, terminou: false, fila: [] });
+const CACHE_EVENTOS = 6000;       // envelopes de partes recentes, para curar um relay que ficou para trás
+const CURAS_POR_MINUTO = 30;      // abaixo do limite por IP do relay (40 partes por minuto)
+
+/** Anterior e raiz da lista (hex), lidas da meta dentro dos bytes da parte. */
+function metaDaParte(b) {
+  if (b.length < 90 || b[0] !== 1) return null;
+  let o = 82; const lc = (b[o] << 8) | b[o + 1]; o += 2 + lc; const nr = b[o]; o += 1 + 32 * nr;
+  if (o + 2 > b.length) return null;
+  const lm = (b[o] << 8) | b[o + 1]; o += 2;
+  if (lm < 74 || o + lm > b.length || b[o] !== 2) return null;
+  return { anterior: toHex(b.subarray(o + 1, o + 33)), raiz: toHex(b.subarray(o + 37, o + 69)) };
+}
 
 export class PoolRelay {
   /**
@@ -34,6 +46,49 @@ export class PoolRelay {
     this.confirmadas = 0;
     this.recusadas = 0;
     this.ultimaAncoragem = -Infinity;
+    this.eventosPorX = new Map();   // x (hash da parte) → envelope assinado, como chegou
+    this.curando = new Map();       // id do envelope reenviado → { url, filho }
+    this.curas = new Map();         // url → { minuto, n }
+    this.listasPorRaiz = new Map(); // raiz → envelope da lista de endereços
+    this.listasEnviadas = new Set(); // url + raiz já reenviadas a um relay
+    this.minhasListas = [];
+  }
+
+  _guardarEvento(ev) {
+    const x = tagDe(ev, 'x');
+    if (!x || this.eventosPorX.has(x)) return;
+    this.eventosPorX.set(x, ev);
+    if (this.eventosPorX.size > CACHE_EVENTOS) this.eventosPorX.delete(this.eventosPorX.keys().next().value);
+  }
+
+  /**
+   * Um relay recusou uma parte porque não conhece a anterior (ficou para trás, ou um minerador antigo só
+   * falou com o outro relay). Quem tem a cadeia reenvia a esse relay o envelope original da anterior, como
+   * chegou (assinado por quem minerou), e depois a parte de novo. O relay confere tudo outra vez.
+   */
+  _curar(c, ev) {
+    let meta;
+    try { meta = metaDaParte(fromBase64(ev.content)); } catch { return false; }
+    const pai = meta && this.eventosPorX.get(meta.anterior);
+    if (!pai) return false;
+    // a lista de endereços de quem minerou a anterior também pode faltar nesse relay
+    let metaPai = null;
+    try { metaPai = metaDaParte(fromBase64(pai.content)); } catch { /* */ }
+    for (const raiz of [meta.raiz, metaPai?.raiz]) {
+      const lista = raiz && this.listasPorRaiz.get(raiz);
+      if (!lista || this.listasEnviadas.has(c.url + raiz)) continue;
+      this.listasEnviadas.add(c.url + raiz);
+      try { c.ws.send(JSON.stringify(['EVENT', lista])); } catch { /* */ }
+    }
+    const agora = Math.floor(Date.now() / 60_000);
+    const cota = this.curas.get(c.url) || { minuto: agora, n: 0 };
+    if (cota.minuto !== agora) { cota.minuto = agora; cota.n = 0; }
+    if (cota.n >= CURAS_POR_MINUTO) return false;
+    cota.n++; this.curas.set(c.url, cota);
+    this.curando.set(pai.id, { url: c.url, filho: ev, ev: pai });
+    if (this.curando.size > 2000) this.curando.delete(this.curando.keys().next().value);
+    try { c.ws.send(JSON.stringify(['EVENT', pai])); } catch { return false; }
+    return true;
   }
 
   get conectado() { return [...this.conns.values()].some((c) => c.ws.readyState === 1); }
@@ -77,6 +132,9 @@ export class PoolRelay {
       if (!this._ativa(c)) return;
       tentativa = 0;
       for (const ev of this.fila.splice(0)) this._enviar(ev);
+      // com mais de um relay, o que estava na fila só foi para o primeiro que abriu: as listas
+      // deste aparelho vão para cada relay que conecta (repetir não faz mal, o relay ignora a cópia)
+      for (const lista of this.minhasListas) { try { ws.send(JSON.stringify(['EVENT', lista])); } catch { /* */ } }
       void this._sincronizar(c).catch(() => { try { ws.close(); } catch { /* */ } });
       this.aoMudar();
     };
@@ -208,12 +266,32 @@ export class PoolRelay {
       else if (sub === 'vivo') c.ws.close();
       return;
     }
-    if (tipo === 'OK' && this.pendentes.has(sub)) {
+    if (tipo === 'OK') {
       const ok = msg[2] === true || String(msg[3] || '').startsWith('duplicate');
+      const motivo = String(msg[3] || '');
+      const desconhecida = motivo.includes('anterior desconhecida');
+      // envelope reenviado para curar este relay: aceito, manda de novo a parte que dependia dele
+      const cura = this.curando.get(sub);
+      if (cura && cura.url === c.url) {
+        this.curando.delete(sub);
+        if (ok) { try { c.ws.send(JSON.stringify(['EVENT', cura.filho])); } catch { /* */ } }
+        else if (desconhecida) { this.curando.set(sub, cura); this._curar(c, cura.ev); } // a anterior também falta: cura um nível acima
+        if (!this.pendentes.has(sub)) return;
+      }
+      if (!this.pendentes.has(sub)) return;
+      const p = this.pendentes.get(sub);
       if (ok) { this.pendentes.delete(sub); this.confirmadas++; this.aoMudar(); }
-      else if (/^(invalid|blocked)/.test(String(msg[3] || ''))) { this.pendentes.delete(sub); this.recusadas++; this.ultimaRecusa = msg[3]; this.aoMudar(); }
+      else if (/^(invalid|blocked)/.test(motivo)) {
+        if (desconhecida && this._curar(c, p.ev)) { /* fica pendente: volta depois da cura */ }
+        else {
+          // só conta como recusada se todos os relays ligados recusaram
+          (p.recusas ??= new Set()).add(c.url);
+          const ligados = [...this.conns.values()].filter((x) => x.ws.readyState === 1).map((x) => x.url);
+          if (ligados.every((u) => p.recusas.has(u))) { this.pendentes.delete(sub); this.recusadas++; this.ultimaRecusa = motivo; this.aoMudar(); }
+        }
+      }
       // rate-limited ou erro passageiro: fica pendente e é reenviada
-      if (globalThis.process?.env?.BLOKUN_POOL_DEBUG && !ok) console.log('[pool] relay respondeu:', msg[3]);
+      if (globalThis.process?.env?.BLOKUN_POOL_DEBUG && !ok) console.log('[pool] relay respondeu:', motivo, c.url);
     }
   }
 
@@ -222,8 +300,13 @@ export class PoolRelay {
       if (index > 0 && index % 48 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       if (!this._ativa(c)) return;
       let bytes; try { bytes = fromBase64(ev.content); } catch { continue; }
-      if (ev.kind === KIND_LISTA) await this.cadeia.adicionarLista(bytes);
+      if (ev.kind === KIND_LISTA) {
+        const raiz = tagDe(ev, 'x');
+        if (raiz && !this.listasPorRaiz.has(raiz)) this.listasPorRaiz.set(raiz, ev);
+        await this.cadeia.adicionarLista(bytes);
+      }
       else if (ev.kind === KIND_PARTE) {
+        this._guardarEvento(ev);
         const r = await this.cadeia.adicionar(bytes);
         if (r.status === 'aceita') this.recebidas++;
         else if (globalThis.process?.env?.BLOKUN_POOL_DEBUG) console.log('[pool] parte recebida:', r.status, r.motivo || '');
@@ -241,7 +324,10 @@ export class PoolRelay {
   /** Publica a lista de endereços do minerador (uma vez; repetir não faz mal). */
   async publicarLista(bytes) {
     const raiz = toHex(await sha256(bytes));
-    this._enviar(await makeEvent(this.sk, KIND_LISTA, [['t', this.tag], ['x', raiz]], toBase64(bytes)));
+    const ev = await makeEvent(this.sk, KIND_LISTA, [['t', this.tag], ['x', raiz]], toBase64(bytes));
+    if (!this.listasPorRaiz.has(raiz)) this.listasPorRaiz.set(raiz, ev);
+    if (!this.minhasListas.some((l) => tagDe(l, 'x') === raiz)) this.minhasListas.push(ev);
+    this._enviar(ev);
     return raiz;
   }
 
@@ -249,6 +335,7 @@ export class PoolRelay {
   async publicarParte(bytes, hex, altura) {
     const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
+    this._guardarEvento(ev);
     this._enviar(ev);
   }
 }
