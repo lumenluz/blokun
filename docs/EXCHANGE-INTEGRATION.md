@@ -209,6 +209,9 @@ different transaction with a key that already signed. Its seed is encrypted with
 
 ### One writer per custody journal
 
+Keep the wallet journal on a local disk. SQLite locks are not reliable on network filesystems (NFS, SMB),
+so the guard below does not protect a journal stored there.
+
 On a local filesystem, `blokund` and `blokun-signer` take an exclusive writer lock before reading the
 wallet journal. A second instance for that journal fails to start. The lock is released by the operating
 system after the original process exits, including an unexpected termination. The adjacent

@@ -1,0 +1,22 @@
+# blokund changelog
+
+## 0.2.0 — 18 Dec 2026
+
+Wallet and custody changes. The protocol and consensus rules are unchanged.
+
+* **`request_id` is bound to the withdrawal.** New `blokun_send` and `blokun_createunsigned` requests
+  record a SHA-256 digest of destinations, amounts and fee allocation in the journal. A retry with the
+  same id and the same details returns the original txid. A retry with the same id and different details
+  now fails with `-8` (before, it silently returned the original txid). Journal entries written by 0.1.0
+  keep their old retry behaviour.
+* **One writer per wallet journal.** `blokund` and `blokun-signer` take an exclusive lock
+  (`<journal>.lock.sqlite`) before opening the journal; a second instance fails to start. Keep the journal
+  on a local disk. Stop 0.1.0 processes before upgrading: they do not take the lock.
+* **Requires Node.js 22.13+** (or 22.5–22.12 with `--experimental-sqlite`). The Docker image already
+  meets this.
+* Documentation: reorganisation risk and withdrawal settlement are described without absolute
+  guarantees; server handover procedure for custody wallets.
+
+## 0.1.0 — 17 Dec 2026
+
+First release of the exchange node.

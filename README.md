@@ -42,7 +42,7 @@ Everything an exchange, custodian or data site needs to integrate and list BLUN,
 
 **Integration in short**
 
-1. Run `blokund` (Node.js 22, no dependencies, or Docker). It speaks the same JSON-RPC as Bitcoin Core (`getnewaddress`, `listsinceblock`, `sendmany`, `getbalances`…), so existing UTXO tooling needs little change.
+1. Run `blokund` (Node.js 22.13+, no dependencies, or Docker). It speaks the same JSON-RPC as Bitcoin Core (`getnewaddress`, `listsinceblock`, `sendmany`, `getbalances`…), so existing UTXO tooling needs little change.
 2. **Show a new deposit address after every credited deposit.** Blokun addresses are one-time post-quantum keys; the node never hands out a used address, flags a second payment to the same address for manual review and refuses withdrawals to used addresses.
 3. Credit deposits after **at least 60 confirmations** while the network is young, and watch `getchaintips`.
 4. Test against a local `regtest` chain first: the repository includes integration tests, crash tests and an exchange back-office simulator.
