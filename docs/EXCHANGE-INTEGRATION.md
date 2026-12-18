@@ -153,6 +153,10 @@ Differences from Bitcoin Core worth knowing:
    * credit `category: "receive"` rows with `confirmations ≥ CONFIRMATIONS`, keyed by `txid:vout`
      (idempotent), **unless** the row has `blokun_stranded: true` (manual review);
    * for every row in `removed` that you credited, reverse the credit (a reorganisation removed it);
+   * if a row you already credited comes back in `transactions` with `confirmations < CONFIRMATIONS`,
+     hold the credit until it is deep enough again. This happens when its block was reorganised away and
+     the same transaction was mined again in the new branch: it is still on the best chain, so it is not
+     in `removed`;
    * store the returned `lastblock` for the next call (it is `CONFIRMATIONS − 1` blocks behind the
      tip on purpose, so recent blocks are re-scanned and reorganisations are always seen).
 3. After crediting, give the user a **new** deposit address.

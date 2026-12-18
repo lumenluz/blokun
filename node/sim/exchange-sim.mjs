@@ -40,8 +40,16 @@ const fmt = (k) => { const neg = k < 0n; const a = neg ? -k : k; return `${neg ?
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const stats = { deposits: 0, depositKostab: 0n, credited: 0, withdrawRequests: 0, withdrawConfirmed: 0, crashes: 0, reorgs: [], strandedDeposits: 0, reversals: 0, rpcErrors: 0, retries: 0 };
+const stats = { deposits: 0, depositKostab: 0n, credited: 0, withdrawRequests: 0, withdrawConfirmed: 0, crashes: 0, reorgs: [], strandedDeposits: 0, reversals: 0, holds: 0, rpcErrors: 0, retries: 0 };
 const latency = new Map();
+// If the run aborts before the final report (a timeout, a crash of the simulator itself), still leave a
+// report behind so CI keeps the evidence.
+let reportWritten = false;
+process.on('exit', (code) => {
+  if (reportWritten) return;
+  const partial = JSON.stringify({ aborted: true, exitCode: code, stats }, (_, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
+  try { writeFileSync(new URL('./exchange-sim-result.json', import.meta.url), partial); } catch {}
+});
 function timed(method, ms) { const l = latency.get(method) ?? []; l.push(ms); latency.set(method, l); }
 
 // ------------------------------------------------------------------ network
@@ -99,18 +107,7 @@ for (let u = 0; u < USERS; u++) { accounts.set(u, { balance: 0n, address: null }
 
 async function pollDeposits() {
   const r = await ex('listsinceblock', lastBlock || null, CONF, false, true);
-  for (const row of r.transactions) {
-    if (row.category !== 'receive' || row.confirmations < CONF) continue;
-    const key = `${row.txid}:${row.vout}`;
-    if (credited.has(key) || manualReview.has(key)) continue;
-    const user = addrOwner.get(row.address);
-    if (user === undefined) continue;
-    if (row.blokun_stranded) { manualReview.set(key, { user, amount: K(row.amount) }); stats.strandedDeposits++; continue; }
-    credited.set(key, { user, amount: K(row.amount) });
-    accounts.get(user).balance += K(row.amount);
-    stats.credited++;
-    if (accounts.get(user).address === row.address) await depositAddress(user); // rotate after use
-  }
+  // 1) Removed by a reorganisation (gone, or back in the mempool): reverse the credit.
   for (const row of r.removed) {
     const key = `${row.txid}:${row.vout}`;
     if (manualReview.delete(key)) { stats.strandedDeposits--; continue; } // a stranded deposit that vanished
@@ -119,7 +116,28 @@ async function pollDeposits() {
     accounts.get(c.user).balance -= c.amount; // reverse the credit; the account may go negative
     credited.delete(key);
     stats.reversals++;
-    log(`REVERSAL: deposit ${key.slice(0, 16)}… of user ${c.user} reorganised away (${fmt(c.amount)} BLUN)`);
+    log(`REVERSAL: deposit ${key} of user ${c.user} reorganised away (${fmt(c.amount)} BLUN)`);
+  }
+  // 2) On the best chain (or in the mempool).
+  for (const row of r.transactions) {
+    if (row.category !== 'receive') continue;
+    const key = `${row.txid}:${row.vout}`;
+    if (row.confirmations < CONF) {
+      // A credited deposit can come back below the credit depth: its block was reorganised away and
+      // the same transaction was mined again in the new branch. It is still on the best chain, so it is
+      // listed in `transactions`, not in `removed`. Hold it until it reaches the depth again.
+      const c = credited.get(key);
+      if (c) { accounts.get(c.user).balance -= c.amount; credited.delete(key); stats.holds++; log(`HOLD: deposit ${key} of user ${c.user} back at ${row.confirmations} confirmation(s), credit held`); }
+      continue;
+    }
+    if (credited.has(key) || manualReview.has(key)) continue;
+    const user = addrOwner.get(row.address);
+    if (user === undefined) continue;
+    if (row.blokun_stranded) { manualReview.set(key, { user, amount: K(row.amount) }); stats.strandedDeposits++; continue; }
+    credited.set(key, { user, amount: K(row.amount) });
+    accounts.get(user).balance += K(row.amount);
+    stats.credited++;
+    if (accounts.get(user).address === row.address) await depositAddress(user); // rotate after use
   }
   lastBlock = r.lastblock;
 }
@@ -304,7 +322,11 @@ for (let i = 0; i < 60; i++) {
   if (!open && !mem && i > CONF + 2) break;
 }
 for (let i = 0; i < SPENDMINCONF + 2; i++) { await miner.rpc('blokun_generate', 1); await sleep(300); }
-await waitFor(async () => (await exchange.rpc('getblockcount')) === (await miner.rpc('getblockcount')), { what: 'final sync' });
+// Reconcile only when every node is on the same best block (same hash, not just the same height).
+await waitFor(async () => {
+  const tip = await miner.rpc('getbestblockhash');
+  return (await exchange.rpc('getbestblockhash')) === tip && (await users.rpc('getbestblockhash')) === tip;
+}, { what: 'final sync (same tip hash)' });
 await pollDeposits();
 
 // ------------------------------------------------------------------ invariants
@@ -328,6 +350,7 @@ for (const [id, w] of withdrawals) {
 }
 // no exchange key ever spent twice (best chain), and every exchange-signed input belongs to one txid
 const spentBy = new Map();
+const chainDeposits = new Map(); // txid:vout → output paid to a user deposit address on the best chain
 const tip = await miner.rpc('getblockcount');
 for (let h = 1; h <= tip; h++) {
   const blk = await miner.rpc('getblock', await miner.rpc('getblockhash', h), 2);
@@ -337,11 +360,37 @@ for (let h = 1; h <= tip; h++) {
     if (prev && prev !== t.txid && addrOwner.has(vin.prevout.address)) failures.push(`exchange address ${vin.prevout.address} spent by ${prev} and ${t.txid}`);
     spentBy.set(vin.prevout.address, t.txid);
   }
+  for (const t of blk.tx) t.vout.forEach((o, n) => {
+    const a = o.scriptPubKey?.address;
+    if (a && addrOwner.has(a)) chainDeposits.set(`${t.txid}:${n}`, { amount: K(o.value), height: h });
+  });
 }
 const deep = stats.reorgs.find((r) => r.depth > CONF);
-if (deep?.adopted && stats.reversals < 1) failures.push('deep reorg adopted but no reversal booked');
+// The double-spent deposit of the deep attack must end up uncredited (reversed, held, or never credited),
+// and its transaction must not be on the best chain. Whether it was credited first depends on timing.
+if (deep?.adopted) {
+  if (credited.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 still credited`);
+  if (chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 is on the best chain`);
+}
 const shallow = stats.reorgs.find((r) => r.depth <= CONF);
 if (shallow?.adopted && credited.has(`${shallow.deposit}:0`)) failures.push('shallow reorg: deposit was credited before CONF');
+
+// Diagnostics, printed only when an invariant fails, so a failing CI run explains itself.
+let diagnostics;
+if (failures.length) {
+  const notBooked = [...chainDeposits].filter(([k, d]) => tip - d.height + 1 >= CONF && !credited.has(k) && !manualReview.has(k));
+  const bookedOffChain = [...credited].filter(([k]) => !chainDeposits.has(k));
+  const belowConf = [...credited].filter(([k]) => chainDeposits.has(k) && tip - chainDeposits.get(k).height + 1 < CONF);
+  diagnostics = {
+    creditedBelowConf: { count: belowConf.length, rows: belowConf.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
+    tips: { exchange: await exchange.rpc('getbestblockhash'), miner: await miner.rpc('getbestblockhash') },
+    balances: b,
+    exchangeMempool: await exchange.rpc('getrawmempool'),
+    depositsOnChainNotBooked: { count: notBooked.length, total: fmt(notBooked.reduce((x, [, d]) => x + d.amount, 0n)), rows: notBooked.map(([k, d]) => ({ key: k, amount: fmt(d.amount), height: d.height })) },
+    creditedButNotOnChain: { count: bookedOffChain.length, total: fmt(bookedOffChain.reduce((x, [, c]) => x + c.amount, 0n)), rows: bookedOffChain.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
+    openWithdrawals: [...withdrawals].filter(([, w]) => w.state !== 'confirmed').map(([id, w]) => ({ id, state: w.state, txid: w.txid, amount: fmt(w.amount) })),
+  };
+}
 
 const pct = (arr, p) => { const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]?.toFixed(1); };
 const lat = Object.fromEntries([...latency].map(([m, l]) => [m, { calls: l.length, p50_ms: Number(pct(l, 0.5)), p99_ms: Number(pct(l, 0.99)) }]));
@@ -349,12 +398,13 @@ const report = {
   minutes: MINUTES, users: USERS, relay: RELAY_MODE, height: tip,
   deposits: stats.deposits, credited: stats.credited, strandedDepositsInManualReview: stats.strandedDeposits,
   withdrawals: { requested: stats.withdrawRequests, confirmed: stats.withdrawConfirmed },
-  crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
+  crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, holds: stats.holds, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
   walletClean: fmt(walletClean), ledger: fmt(ledger), stranded: b.blokun_stranded, keyUsed: b.blokun_key_used, addressesAudited: spentBy.size,
-  rpcLatency: lat, failures,
+  rpcLatency: lat, failures, ...(diagnostics ? { diagnostics } : {}),
 };
 console.log(JSON.stringify(report, null, 2));
 writeFileSync(new URL('./exchange-sim-result.json', import.meta.url), JSON.stringify(report, null, 2));
+reportWritten = true;
 console.log(failures.length ? `\n✗ ${failures.length} invariant(s) failed` : '\n✓ all invariants hold');
 for (const n of nodes) await n.stop().catch(() => {});
 await relay.close();
