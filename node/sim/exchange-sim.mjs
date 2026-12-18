@@ -107,15 +107,27 @@ for (let u = 0; u < USERS; u++) { accounts.set(u, { balance: 0n, address: null }
 
 async function pollDeposits() {
   const r = await ex('listsinceblock', lastBlock || null, CONF, false, true);
+  // 1) Removed by a reorganisation (gone, or back in the mempool): reverse the credit.
+  for (const row of r.removed) {
+    const key = `${row.txid}:${row.vout}`;
+    if (manualReview.delete(key)) { stats.strandedDeposits--; continue; } // a stranded deposit that vanished
+    const c = credited.get(key);
+    if (!c) continue;
+    accounts.get(c.user).balance -= c.amount; // reverse the credit; the account may go negative
+    credited.delete(key);
+    stats.reversals++;
+    log(`REVERSAL: deposit ${key} of user ${c.user} reorganised away (${fmt(c.amount)} BLUN)`);
+  }
+  // 2) On the best chain (or in the mempool).
   for (const row of r.transactions) {
     if (row.category !== 'receive') continue;
     const key = `${row.txid}:${row.vout}`;
     if (row.confirmations < CONF) {
       // A credited deposit can come back below the credit depth: its block was reorganised away and
-      // the same transaction was mined again in the new branch. It is listed in `transactions`, not in
-      // `removed`. Hold it (take the credit back) until it reaches the depth again.
+      // the same transaction was mined again in the new branch. It is still on the best chain, so it is
+      // listed in `transactions`, not in `removed`. Hold it until it reaches the depth again.
       const c = credited.get(key);
-      if (c) { accounts.get(c.user).balance -= c.amount; credited.delete(key); stats.holds++; log(`HOLD: deposit ${key.slice(0, 16)}… of user ${c.user} back at ${row.confirmations} confirmation(s), credit held`); }
+      if (c) { accounts.get(c.user).balance -= c.amount; credited.delete(key); stats.holds++; log(`HOLD: deposit ${key} of user ${c.user} back at ${row.confirmations} confirmation(s), credit held`); }
       continue;
     }
     if (credited.has(key) || manualReview.has(key)) continue;
@@ -126,16 +138,6 @@ async function pollDeposits() {
     accounts.get(user).balance += K(row.amount);
     stats.credited++;
     if (accounts.get(user).address === row.address) await depositAddress(user); // rotate after use
-  }
-  for (const row of r.removed) {
-    const key = `${row.txid}:${row.vout}`;
-    if (manualReview.delete(key)) { stats.strandedDeposits--; continue; } // a stranded deposit that vanished
-    const c = credited.get(key);
-    if (!c) continue;
-    accounts.get(c.user).balance -= c.amount; // reverse the credit; the account may go negative
-    credited.delete(key);
-    stats.reversals++;
-    log(`REVERSAL: deposit ${key.slice(0, 16)}… of user ${c.user} reorganised away (${fmt(c.amount)} BLUN)`);
   }
   lastBlock = r.lastblock;
 }
@@ -364,7 +366,12 @@ for (let h = 1; h <= tip; h++) {
   });
 }
 const deep = stats.reorgs.find((r) => r.depth > CONF);
-if (deep?.adopted && stats.reversals < 1) failures.push('deep reorg adopted but no reversal booked');
+// The double-spent deposit of the deep attack must end up uncredited (reversed, held, or never credited),
+// and its transaction must not be on the best chain. Whether it was credited first depends on timing.
+if (deep?.adopted) {
+  if (credited.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 still credited`);
+  if (chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 is on the best chain`);
+}
 const shallow = stats.reorgs.find((r) => r.depth <= CONF);
 if (shallow?.adopted && credited.has(`${shallow.deposit}:0`)) failures.push('shallow reorg: deposit was credited before CONF');
 
