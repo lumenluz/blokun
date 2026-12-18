@@ -18,15 +18,16 @@ npm run sim
 ## Portão de publicação
 
 O [workflow do site](../.github/workflows/pages.yml) roda em PRs e na branch
-principal. O deploy usa o mesmo pacote que passou pelos testes de lógica,
-relay, ZIP e navegador. Se uma etapa falhar, o GitHub Pages conserva a última
+principal. O deploy exige a aprovação do pacote web e da suíte de custódia
+em regtest. Se uma etapa falhar, o GitHub Pages conserva a última
 publicação bem-sucedida enquanto a correção passa novamente pela validação.
 
 | Verificação | O que é medido | Como rodar na raiz |
 | --- | --- | --- |
 | Regressões de protocolo e carteira | Emissão, assinaturas, pagamentos, travamento, recuperação, reorganizações, relay e divisão da pool. | `npm test` após `npm ci --prefix relay` |
-| Carga e queda do relay | WebSockets reais no relay do projeto em loopback. Todos recebem o mesmo histórico. O processo é interrompido e o teste comprova a recuperação com a mesma base SQLite. O relatório inclui p95 e pior tempo em cada onda. | `node sim/relay-carga.mjs 1000` |
-| Cenários de escala | 30 dias virtuais, de 1.000 a 1 bilhão de clientes modelados, com duas interrupções e ondas de reconexão. Mede demanda, fila e volume excedente sob a capacidade informada. | `node sim/capacidade.mjs 60000` |
+| Custódia e recuperação | Testes de saque no nó, repetição autorizada, divergência de dados, carteira de observação e recuperação após interrupção. | `node node/test/run.mjs` após `npm ci --prefix relay` |
+| Carga e queda do relay | WebSockets reais em loopback. Após a perda do processo e a retomada com o mesmo SQLite, grupos com 0, 12 ou 24 blocos locais conferem as partes que faltam de um histórico de 60 blocos. Mede p95 e o pior tempo por onda. | `node sim/relay-carga.mjs 1000` |
+| Cenários de escala | 180 combinações em 30 dias virtuais com até 2 bilhões de clientes modelados. Varia disponibilidade, duração de falhas, dispersão da reconexão e páginas acumuladas. Mede volume servido, fila limitada, recuperação e excesso. | `node sim/capacidade.mjs 60000` |
 | Pacote web | Chromium desktop e WebKit móvel. Cria carteira com PIN, confere 17 palavras e QR. O filtro também cria uma carteira na versão que está no ar e abre os mesmos dados na candidata com o PIN anterior, preservando as 17 palavras. Cada cenário reabre pelo cache com a origem indisponível. | `npm run build` e `node sim/pwa-release.mjs [pasta-da-versão-publicada]` após instalar Chromium e WebKit |
 
 O GitHub usa somente os arquivos estáticos de `blokun.org` como ponto de
@@ -35,6 +36,8 @@ isolados de teste, servidos em loopback. O candidato precisa assumir o cache
 da PWA e reabrir a carteira criada na versão publicada sem limpar dados do
 navegador. Alterações de PIN e armazenamento também exigem testes próprios de
 cópias antigas, falhas de gravação e pagamentos pendentes antes de publicar.
+
+O teste WebSocket usa apenas a instância local criada pelo próprio script. No modelo, uma unidade de trabalho é uma consulta periódica ou uma página adicional de sincronização. Perdas e fila são registradas separadamente. O tempo de recuperação mede quando a fila volta a ficar vazia após a onda de reconexão. Consultas recusadas continuam no total de excesso. As quantidades modeladas representam pressão sobre uma capacidade assumida. A execução do GitHub salva os dois relatórios de carga como artefato.
 
 No modelo de escala, cada cliente faz uma consulta a cada cinco minutos.
 As duas quedas duram cinco minutos cada e a retomada é distribuída ao longo

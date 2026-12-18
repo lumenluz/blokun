@@ -68,7 +68,7 @@ function exchange(socket, frame, receive) {
   });
 }
 
-async function seed(port) {
+async function seed(port, first, end) {
   const source = await readFile(new URL('../miner/cadeia-inicial.bin', import.meta.url));
   const { records } = readBlockRecords(source, 262_144);
   const signedBlocks = [];
@@ -76,7 +76,7 @@ async function seed(port) {
   const sender = connect(port);
   const library = await readFile(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
   globalThis.nobleSchnorr = new Function(`${library}; return nobleSchnorr;`)();
-  for (const { height, bytes } of records.slice(0, 24)) {
+  for (const { height, bytes } of records.slice(first, end)) {
     const hash = toHex(await headerHash(bytes.subarray(0, HEADER_BYTES)));
     const tags = [['t', network], ['h', String(height)], ['x', hash]];
     const event = await makeEvent(key, 4747, tags, toBase64(bytes));
@@ -90,16 +90,20 @@ async function seed(port) {
   const disconnected = once(sender, 'close', { signal: AbortSignal.timeout(5000) });
   sender.close();
   await disconnected;
-  assert.equal(signedBlocks.length, 24);
+  assert.equal(signedBlocks.length, end - first);
   return signedBlocks;
 }
 
-async function wave(port, blocks, scenario) {
-  const expected = new Map(blocks.map(block => [block.id, block.content]));
+async function wave(port, blocks, scenario, checkpoints = [0]) {
   const start = performance.now();
-  const times = await Promise.all(Array.from({ length: clients }, () => {
-    const remaining = new Map(expected);
-    const filter = { kinds: [4747], '#t': [network], limit: expected.size };
+  let blocksRequested = 0;
+  const times = await Promise.all(Array.from({ length: clients }, (_, index) => {
+    const checkpoint = checkpoints[index % checkpoints.length];
+    const missing = blocks.slice(checkpoint);
+    const remaining = new Map(missing.map(block => [block.id, block.content]));
+    const heights = missing.map(block => block.tags.find(([tag]) => tag === 'h')[1]);
+    const filter = { kinds: [4747], '#t': [network], '#h': heights, limit: missing.length };
+    blocksRequested += missing.length;
     return exchange(connect(port), ['REQ', 'sync', filter], ([type, subscription, event]) => {
       if (subscription !== 'sync') return;
       if (type === 'EVENT') {
@@ -119,17 +123,23 @@ async function wave(port, blocks, scenario) {
   assert.equal(health.conexoes, clients);
   assert.equal(health.blocos, blocks.length);
   assert.equal(health.altura, blocks.length);
-  console.log(JSON.stringify({ scenario, clients, blocks: health.blocos, p95Ms: Math.round(times[Math.ceil(clients * 0.95) - 1]), maxMs: Math.round(times.at(-1)) }));
+  console.log(JSON.stringify({ scenario, clients, blocks: health.blocos, checkpoints, blocksRequested, p95Ms: Math.round(times[Math.ceil(clients * 0.95) - 1]), maxMs: Math.round(times.at(-1)) }));
 }
 
 try {
   const port = await startRelay();
-  const blocks = await seed(port);
+  const blocks = await seed(port, 0, 24);
   await wave(port, blocks, 'conexão simultânea');
   const disconnections = Promise.all([...sockets].map(socket => once(socket, 'close', { signal: AbortSignal.timeout(10_000) })));
   await stopRelay();
   await disconnections;
-  await wave(await startRelay(), blocks, 'queda do processo e reconexão com o mesmo banco');
+  const restarted = await startRelay();
+  await wave(restarted, blocks, 'queda do processo e reconexão com o mesmo banco');
+  const closing = Promise.all([...sockets].map(socket => once(socket, 'close', { signal: AbortSignal.timeout(10_000) })));
+  for (const socket of sockets) socket.close();
+  await closing;
+  const moreBlocks = await seed(restarted, 24, 60);
+  await wave(restarted, [...blocks, ...moreBlocks], 'sincronização acumulada após reconexão', [0, 12, 24]);
 } finally {
   for (const socket of sockets) socket.close();
   await stopRelay();

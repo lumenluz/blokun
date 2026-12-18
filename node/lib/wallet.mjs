@@ -8,18 +8,17 @@
 //     request id) to its journal and fsyncs it. A key listed there may only ever sign that txid.
 //     After a crash the same transaction is re-signed (signatures are deterministic) — never a
 //     different one.
-//  2. Each address spends at most ONE output. If an address received twice, only the largest
+//  2. Each address spends at most ONE output. If an address received twice, only the first
 //     output is spendable; the others are reported as "stranded" (see docs/EXCHANGE-INTEGRATION.md).
 //  3. Deposits (outputs from other people's transactions) are spent only after `spendMinConf`
-//     confirmations, so a reorganisation cannot invalidate a transaction that already exposed
-//     signatures of other keys.
+//     confirmations, to reduce the risk of losing inputs to a reorganisation.
 //  4. Withdrawals to an address that already received coins are refused: the recipient could
 //     not spend the second output.
 //
 // Key derivation is the app's: master = PBKDF2(seed), key i → address (src/core/wots.js). A wallet
 // restored from the 17-word phrase in the Blokun app sees the same addresses.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { toHex, fromHex } from '../../src/core/bytes.js';
 import { deriveMaster, seedToPhrase, phraseToSeed } from '../../src/core/seed.js';
 import { encodeTx, txidOf, sighash, decodeTx, ADDR_TYPE_WOTS, outKey } from '../../src/core/tx.js';
@@ -135,7 +134,7 @@ export class ExchangeWallet {
       case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.l) this.labels.set(r.a, r.l); break; }
       case 'label': this.labels.set(r.a, r.l); { const k = this.keys.get(r.a); if (k) k.label = r.l; } break;
       case 'spend':
-        this.intents.set(r.txid, { req: r.req ?? null, inputs: r.inputs, unsignedHex: r.tx, fee: r.fee, created: r.c, signedHex: null, kind: r.kind ?? 'send' });
+        this.intents.set(r.txid, { req: r.req ?? null, requestDigest: r.requestDigest, inputs: r.inputs, unsignedHex: r.tx, fee: r.fee, created: r.c, signedHex: null, kind: r.kind ?? 'send' });
         if (r.req) this.requests.set(r.req, r.txid);
         for (const [, addrHex] of r.inputs) this.used.set(addrHex, r.txid);
         break;
@@ -429,25 +428,44 @@ export class ExchangeWallet {
     }
   }
 
+  #requestDigest(kind, outputs, subtractFeeFrom) {
+    const destinations = outputs.map(o => [o.addrHex, o.type ?? ADDR_TYPE_WOTS, o.value.toString()]);
+    destinations.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    // Fee remainders go to the first recipient in this list, so preserve that order.
+    const feeRecipients = subtractFeeFrom.map(index => outputs[index].addrHex);
+    const payload = JSON.stringify(['blokund/withdrawal/v1', this.net.id, kind, destinations, feeRecipients]);
+    return createHash('sha256').update(payload).digest('hex');
+  }
+
+  #priorRequest(requestId, requestDigest, kind) {
+    const txid = this.requests.get(requestId);
+    if (!txid) return null;
+    const intent = this.intents.get(txid);
+    // Legacy journals contain the final transaction but may omit the pre-fee amounts.
+    if (intent.kind !== kind || (intent.requestDigest && intent.requestDigest !== requestDigest)) {
+      throw werr(RPC.INVALID_PARAMETER, 'request_id already belongs to a different withdrawal');
+    }
+    return { txid, duplicate: true, fee: intent.fee };
+  }
+
   /**
    * Builds, records, signs and broadcasts a payment.
    * @param {object} p
    * @param {{addrHex, type, value: bigint, text}[]} p.outputs
-   * @param {string|null} p.requestId    idempotency key: the same id always returns the same txid
+   * @param {string|null} p.requestId    idempotency key for an authorised withdrawal
    * @param {number[]} p.subtractFeeFrom output indexes that pay the fee
    * @param {(bytes: Uint8Array) => Promise<object>} broadcast
    */
   async send({ outputs, requestId = null, subtractFeeFrom = [], kind = 'send', inputsFilter = null, maxInputs = this.policy.maxInputs }, broadcast) {
     this.#needKeys();
     return this.exclusive(async () => {
-      if (requestId != null) {
-        const done = this.requests.get(requestId);
-        if (done) return { txid: done, duplicate: true, fee: this.intents.get(done)?.fee ?? 0 };
-      }
+      const requestDigest = requestId == null ? undefined : this.#requestDigest(kind, outputs, subtractFeeFrom);
+      const existing = this.#priorRequest(requestId, requestDigest, kind);
+      if (existing) return existing;
       if (kind === 'send') this.checkDestinations(outputs);
       const coins = this.coins().filter((c) => c.status === 'spendable' && (!inputsFilter || inputsFilter(c)));
       const plan = this.#select(coins, outputs, subtractFeeFrom, kind, Math.min(maxInputs, this.policy.maxInputs));
-      return this.#commitAndSign(plan, requestId, kind, broadcast);
+      return this.#commitAndSign(plan, { requestId, requestDigest, kind }, broadcast);
     });
   }
 
@@ -494,7 +512,7 @@ export class ExchangeWallet {
     return { picked, outs, fee, change };
   }
 
-  async #commitAndSign({ picked, outs, fee, change }, requestId, kind, broadcast) {
+  async #commitAndSign({ picked, outs, fee, change }, { requestId, requestDigest, kind }, broadcast) {
     // Re-check every input against the live chain state (not the coins cache) and every key,
     // right before committing: a wrong input here would burn one-time keys for nothing.
     const liveSpent = this.chain._mempoolSpent();
@@ -534,7 +552,7 @@ export class ExchangeWallet {
     if (unsigned.length > MAX_TX_BYTES) throw werr(RPC.WALLET_ERROR, `Transaction too large (${unsigned.length} bytes)`);
     const txid = toHex(await txidOf(tx));
     // 1) durable intent — after this line the input keys belong to this txid forever
-    this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, kind, fee: Number(fee), c: now(), tx: toHex(unsigned), inputs: picked.map((c) => [c.key, c.addrHex, this.keys.get(c.addrHex).index]) });
+    this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind, fee: Number(fee), c: now(), tx: toHex(unsigned), inputs: picked.map((c) => [c.key, c.addrHex, this.keys.get(c.addrHex).index]) });
     // Fault injection for the crash tests (regtest only): die right after the durable intent.
     if (this.net.name === 'regtest' && process.env.BLOKUND_FAULT === 'after-spend') process.kill(process.pid, 'SIGKILL');
     // 2) sign (deterministic) and 3) persist the signed bytes
@@ -585,10 +603,9 @@ export class ExchangeWallet {
   /** Unsigned transaction for an offline signer (watch-only wallets). */
   async createUnsigned({ outputs, requestId = null }) {
     return this.exclusive(async () => {
-      if (requestId != null && this.requests.get(requestId)) {
-        const txid = this.requests.get(requestId);
-        return this.#unsignedPackage(txid);
-      }
+      const requestDigest = requestId == null ? undefined : this.#requestDigest('offline', outputs, []);
+      const existing = this.#priorRequest(requestId, requestDigest, 'offline');
+      if (existing) return this.#unsignedPackage(existing.txid);
       this.checkDestinations(outputs);
       const coins = this.coins().filter((c) => c.status === 'watch-only' && c.confirmations > 0 && !c.reused
         && (this.intents.has(c.txid) || c.confirmations >= this.policy.spendMinConf)
@@ -598,7 +615,7 @@ export class ExchangeWallet {
       const tx = { coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) })) };
       const unsigned = encodeTx(tx);
       const txid = toHex(await txidOf(tx));
-      this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, kind: 'offline', fee: Number(plan.fee), c: now(), tx: toHex(unsigned), inputs: plan.picked.map((c) => [c.key, c.addrHex, this.imported.get(c.addrHex).index]) });
+      this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind: 'offline', fee: Number(plan.fee), c: now(), tx: toHex(unsigned), inputs: plan.picked.map((c) => [c.key, c.addrHex, this.imported.get(c.addrHex).index]) });
       return this.#unsignedPackage(txid);
     });
   }
