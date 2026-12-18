@@ -68,8 +68,10 @@ try {
   const C = await sessao('C', [R1]).iniciar();
   for (let i = 0; i < 80 && !(C.pronta && C.cadeia.ponta?.hex === A.cadeia.ponta.hex); i++) await new Promise((r) => setTimeout(r, 100));
   const contar = (url, kind) => new Promise((ok) => { const ws = new WebSocket(url); let n = 0; ws.onopen = () => ws.send(JSON.stringify(['REQ', 'c', { kinds: [kind], limit: 1000 }])); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d[0] === 'EVENT') n++; if (d[0] === 'EOSE') { ws.close(); ok(n); } }; });
+  // a cura vai no ritmo do limite por IP do relay (e as listas, 10 por minuto): espera o relay 1 alcançar o 2
+  for (let i = 0; i < 120 && (await contar(R1, 4749)) < (await contar(R2, 4749)); i++) await new Promise((r) => setTimeout(r, 1000));
   if (process.env.BLOKUN_POOL_DEBUG) console.log('R1 partes', await contar(R1, 4749), 'listas', await contar(R1, 4750), '| R2 partes', await contar(R2, 4749), 'listas', await contar(R2, 4750));
-  if (C.cadeia.ponta?.hex !== A.cadeia.ponta.hex) console.log('C', C.cadeia.ponta?.altura, 'A', A.cadeia.ponta?.altura, 'O', O.cadeia.ponta?.altura, 'orfas C', C.cadeia.nOrfas, 'curando', A.relay.curando.size, 'confirmadas', A.relay.confirmadas);
+  if (C.cadeia.ponta?.hex !== A.cadeia.ponta.hex) console.log('C', C.cadeia.ponta?.altura, 'A', A.cadeia.ponta?.altura, 'O', O.cadeia.ponta?.altura, 'orfas C', C.cadeia.nOrfas, 'confirmadas', A.relay.confirmadas);
   assert.equal(C.cadeia.ponta?.hex, A.cadeia.ponta.hex, 'relay 1 tem a cadeia inteira depois da cura');
   assert.equal(C.cadeia.nOrfas, 0);
   console.log('✓ cura de relay atrasado: partes de quem só fala com um relay chegam ao outro pelos mineradores novos');
