@@ -169,20 +169,31 @@ export class PoolRelay {
       // com mais de um relay, o que estava na fila só foi para o primeiro que abriu: as listas
       // deste aparelho vão para cada relay que conecta (repetir não faz mal, o relay ignora a cópia)
       for (const lista of this.minhasListas) { try { ws.send(JSON.stringify(['EVENT', lista])); } catch { /* */ } }
-      void this._sincronizar(c).catch(() => { try { ws.close(); } catch { /* */ } });
+      void this._sincronizar(c).catch(() => this._derrubar(c));
       this.aoMudar();
     };
     // mensagens processadas uma de cada vez, na ordem em que chegaram (auditoria A1)
     ws.onmessage = (m) => { c.fila = c.fila.then(() => this._mensagem(c, m.data)).catch(() => {}); };
-    ws.onclose = () => {
-      if (this.conns.get(url) !== c) return;
-      clearTimeout(c.timerVivo);
-      this.conns.delete(url);
-      for (const pedido of c.pedidos.values()) pedido.falhar(new Error('O relay da pool desconectou.'));
-      this.aoMudar();
-      this._denovo(url, tentativa + 1);
-    };
-    ws.onerror = () => { try { ws.close(); } catch { /* */ } };
+    c.tentativa = () => tentativa;
+    ws.onclose = () => this._derrubar(c);
+    ws.onerror = () => this._derrubar(c);
+  }
+
+  /**
+   * Encerra uma conexão sem depender do evento de fechamento do WebSocket. Antes, ao fechar uma conexão
+   * (prazo da inscrição ao vivo, consulta sem resposta, erro), a reconexão só vinha no onclose; se o socket
+   * ficasse preso em "fechando" (rede parada, máquina carregada), a pool nunca voltava a sincronizar e o
+   * minerador ficava parado. Agora a conexão sai da lista na hora e a nova tentativa é agendada aqui.
+   */
+  _derrubar(c) {
+    if (this.conns.get(c.url) !== c) return; // já tratada
+    clearTimeout(c.timerVivo);
+    this.conns.delete(c.url);
+    c.sincronizada = false;
+    for (const pedido of c.pedidos.values()) pedido.falhar(new Error('O relay da pool desconectou.'));
+    try { c.ws.close(); } catch { /* já fechada */ }
+    this.aoMudar();
+    this._denovo(c.url, (c.tentativa?.() ?? 0) + 1);
   }
 
   _denovo(url, tentativa) {
@@ -259,7 +270,7 @@ export class PoolRelay {
     }
     if (!this._ativa(c)) return;
     c.orfasAoInscrever = this.cadeia.nOrfas;
-    c.timerVivo = setTimeout(() => c.ws.close(), 30_000);
+    c.timerVivo = setTimeout(() => this._derrubar(c), 30_000);
     c.ws.send(JSON.stringify(['REQ', 'vivo', { kinds: [KIND_PARTE, KIND_LISTA], '#t': [this.tag], since: Math.floor(Date.now() / 1000) - 600 }]));
   }
 
@@ -297,7 +308,7 @@ export class PoolRelay {
     }
     if (tipo === 'CLOSED') {
       if (pedido) pedido.falhar(new Error('O relay da pool encerrou a consulta.'));
-      else if (sub === 'vivo') c.ws.close();
+      else if (sub === 'vivo') this._derrubar(c);
       return;
     }
     if (tipo === 'OK') {

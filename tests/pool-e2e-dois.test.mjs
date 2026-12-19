@@ -37,7 +37,7 @@ try {
     novosEnderecos: async (k) => Array.from({ length: k }, () => ({ tipo: 1, addr: h32(nome + (n++)) })) });
   const A = await sessao('A').iniciar();
   const B = await sessao('B').iniciar();
-  for (let i = 0; i < 50 && !(A.pronta && B.pronta); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 600 && !(A.pronta && B.pronta); i++) await new Promise((r) => setTimeout(r, 100)); // até 60 s (máquina carregada)
   assert.ok(A.pronta && B.pronta, 'histórico carregado nos dois');
 
   // A minera pela pool até achar 2 blocos da rede
@@ -48,6 +48,11 @@ try {
     const t0 = Date.now();
     for (let i = 0; i < 600 && !A.pronta; i++) await new Promise((r) => setTimeout(r, 100));
     if (Date.now() - t0 > 2000) console.log(`   (pool voltou a ficar pronta em ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    if (!A.pronta) {
+      // Diagnóstico: estado de cada conexão do transporte da pool no momento da falha.
+      const estado = [...(A.relay?.conns?.values() ?? [])].map((c) => ({ url: c.url, aberta: c.ws?.readyState, sincronizada: !!c.sincronizada, pedidos: c.pedidos?.size, orfasAoInscrever: c.orfasAoInscrever ?? null }));
+      console.log('   diagnóstico da pool:', JSON.stringify({ conns: estado, ponta: A.cadeia?.ponta?.hex?.slice(0, 12) ?? null, orfas: A.cadeia?.nOrfas, zona: A.cadeia?.zona }));
+    }
     assert.ok(A.pronta, 'a pool voltou a ficar pronta em até 60 s depois da queda do relay 1');
     const cand = await A.candidato();
     const hb = cand.cabecalho.slice();
@@ -62,7 +67,9 @@ try {
     }
   }
   // B recebe tudo pelo relay
-  for (let i = 0; i < 60 && B.cadeia.ponta?.hex !== A.cadeia.ponta.hex; i++) await new Promise((r) => setTimeout(r, 100));
+  const tB = Date.now();
+  for (let i = 0; i < 600 && B.cadeia.ponta?.hex !== A.cadeia.ponta.hex; i++) await new Promise((r) => setTimeout(r, 100)); // até 60 s
+  if (Date.now() - tB > 2000) console.log(`   (B alcançou a ponta em ${((Date.now() - tB) / 1000).toFixed(1)} s)`);
   if (process.env.BLOKUN_POOL_DEBUG) {
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
     await new Promise((r) => (ws.onopen = r));

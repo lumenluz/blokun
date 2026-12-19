@@ -128,4 +128,36 @@ async function eventually(predicate) {
     assert.equal(relay.pronto, false);
   } finally { relay.stop(); }
 }
-console.log('Pool: janela inicial, janela estendida, atualização ao vivo e conexão interrompida passaram.');
+{
+  // Socket que nunca termina de fechar (fica em "fechando" e o onclose não vem): rede parada ou máquina
+  // carregada. A primeira conexão tem a inscrição ao vivo recusada; a pool precisa abrir outra sozinha,
+  // sem esperar o onclose, e voltar a ficar pronta.
+  const sockets = [];
+  const chain = { ponta: null, nOrfas: 0, zona: 1, async adicionarLista() {}, async adicionar() { return { status: 'órfã' }; }, async ancorar() { return 0; } };
+  class StuckWebSocket {
+    constructor() {
+      this.n = sockets.push(this);
+      this.readyState = 0;
+      queueMicrotask(() => { this.readyState = 1; this.onopen?.(); });
+    }
+    emit(frame) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+    send(data) {
+      const [operation, id] = JSON.parse(data);
+      if (operation !== 'REQ') return;
+      queueMicrotask(() => {
+        if (id === 'vivo') { this.emit(this.n === 1 ? ['CLOSED', id, 'recusada'] : ['EOSE', id]); return; }
+        this.emit(['EOSE', id]);
+      });
+    }
+    close() { this.readyState = 2; /* nunca chega a 3, nunca chama onclose */ }
+  }
+  const relay = new PoolRelay({ cadeia: chain, sk: new Uint8Array(32), tag: 'teste', relays: ['wss://pool-teste'], WebSocketImpl: StuckWebSocket });
+  relay._denovo = (url, tentativa) => setTimeout(() => relay._conectar(url, tentativa), 10);
+  relay.start();
+  try {
+    await eventually(() => sockets.length >= 2 && relay.pronto);
+    assert.equal(sockets[0].readyState, 2, 'a primeira conexão ficou presa em "fechando"');
+    assert.equal(relay.conns.size, 1, 'só a conexão nova está na lista');
+  } finally { relay.stop(); }
+}
+console.log('Pool: janela inicial, janela estendida, atualização ao vivo, conexão interrompida e socket preso em "fechando" passaram.');
