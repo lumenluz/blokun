@@ -38,7 +38,9 @@ const newKey = () => { const i = keyIndex++; return { i, addr: deriveAddress(mas
 
 const base = mem();
 const blocks = new BlockFile(file, net.maxBlockBytes);
-const chain = await new Chain(blocks.chainStore(), { net, clock: () => 2_000_000_000 }).init();
+const chain = new Chain(blocks.chainStore(), { net, clock: () => 2_000_000_000 });
+chain.incrementalReorg = true; // como no blokund
+await chain.init();
 
 async function mine(payTo) {
   const tpl = await chain.template(payTo, 'longchain');
@@ -97,8 +99,19 @@ const afterBuild = mem();
 
 // ---------------------------------------------------------------- reorganização (recalcula o UTXO do zero)
 const tr = performance.now();
-chain._rebuild();
+chain._rebuildFull(); // reconstrução completa (o que o app faz em toda reorganização)
 const rebuildMs = ms(tr);
+
+// Reorganização incremental (blokund): desfaz os 3 blocos do topo (invalidando o 3º de cima para baixo) e mede.
+const tipBeforeReorg = chain.height;
+chain._invalidate(chain.entries.get(chain.best[tipBeforeReorg - 2]));
+const ti = performance.now();
+chain._rebuild();
+const reorg3Ms = +(performance.now() - ti).toFixed(1);
+if (chain.height !== tipBeforeReorg - 3) throw new Error('reorg incremental: altura inesperada');
+for (const e of chain.entries.values()) if (e.status === 'invalid') e.status = 'valid';
+chain._rebuildFull();
+if (chain.height !== tipBeforeReorg) throw new Error('não voltou à ponta');
 
 // ---------------------------------------------------------------- reabrir o nó a partir do disco (RTO)
 const size = statSync(file).size;
@@ -125,7 +138,7 @@ const report = {
   height, transactions: txCount, signatures_checked: inputsTotal, verify_threads: THREADS,
   archive_mb: +(size / 2 ** 20).toFixed(1),
   memory: { before: base, after_build: afterBuild },
-  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs, reopen_with_record_ms: reopenVerifiedMs,
+  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs, reopen_with_record_ms: reopenVerifiedMs, reorg_3_blocks_incremental_ms: reorg3Ms,
   per_block: perBlock,
   per_tx: txCount > height ? { rebuild_us: +((rebuildMs * 1000) / txCount).toFixed(1), reopen_us: +((reopenMs * 1000) / txCount).toFixed(1), mem_bytes: Math.round(((afterBuild.rss_mb - base.rss_mb) * 2 ** 20) / txCount) } : null,
 };

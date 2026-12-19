@@ -48,6 +48,8 @@ export class BlokunNode {
     // Blocks this node validated before (signatures included) are not re-verified at load (see verified.mjs).
     this.verified = new VerifiedBlocks(join(cfg.datadir, 'blocks', 'verified.json'), net.id, { ignore: cfg.reverify, log: this.log });
     this.chain.assumeValid = (hex, bytes) => this.verified.check(hex, bytes);
+    // Reorganisations undo/redo only the blocks of the fork (last 1000 blocks keep undo data), not from genesis.
+    this.chain.incrementalReorg = true;
     const t0 = Date.now();
     let lastLog = 0;
     await this.chain.init({
