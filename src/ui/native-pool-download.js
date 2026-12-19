@@ -1,5 +1,6 @@
 const ZIP_NAME = 'blokun-minerador-pool-windows-x64.zip';
 export const MINING_ADDRESS_COUNT = 300; // 3 listas de 100: a pool troca de lista guardando endereços para a cauda da janela
+export const SERVER_MINING_ADDRESS_COUNT = 100;
 
 export function poolZipChecksum() {
   const hash = document.querySelector('meta[name="blokun-pool-zip-sha256"]')?.content;
@@ -99,7 +100,9 @@ export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org
     `tar xzf "$T" -C "$HOME"`,
     `rm -f "$T"`,
     `cd "$HOME/blokun-official-miner"`,
-    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.join(' ')} > miner/enderecos.txt`,
+    `A="$(mktemp miner/.enderecos.XXXXXXXX)"`,
+    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.slice(0, SERVER_MINING_ADDRESS_COUNT).join(' ')} > "$A"`,
+    `mv -f "$A" miner/enderecos.txt`,
     `./minerar-gpu.sh`,
   ].join(' && ');
 }

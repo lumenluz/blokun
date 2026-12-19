@@ -1548,6 +1548,9 @@ body.single-return .top .net{font-size:10px}
 }
 .universe-mining-actions>.universe-mine-state:empty{display:none}
 .universe-mining-actions:empty{display:none}
+.mining-address-status{font:500 11px/1.4 var(--sans);color:#c9c2b3}
+.mining-address-status.warning{color:#f0cd8d}
+.universe-mining-actions>.mining-address-status{max-width:34ch;text-align:center}
 .universe-live .universe-pool-download-shortcut{
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
   min-width:44px;min-height:44px;margin:32px 0 0;padding:0 6px;
