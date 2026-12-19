@@ -9,6 +9,7 @@ import { encodeAddress, decodeAddress } from '../lib/addr.mjs';
 import { parseAmount, amountJSON, RawNumber } from '../lib/amount.mjs';
 import { Journal } from '../lib/storage.mjs';
 import { ExchangeWallet } from '../lib/wallet.mjs';
+import { RpcServer, parseCidr, allowed } from '../lib/rpc-server.mjs';
 
 installRuntime();
 const { addressToText, addressFromText } = await import('../../src/core/address.js');
@@ -129,6 +130,42 @@ await ta('old watch-only journal resumes the recorded request without changing i
     assert.equal(replay.unsigned, bytes);
     assert.deepEqual(readFileSync(file), before);
   } finally { wallet.close(); }
+});
+
+t('rpcallowip: IPv4 and IPv6 CIDR masks, IPv4-mapped IPv6, invalid specs refused', () => {
+  const R = (...x) => x.map(parseCidr);
+  const cases = [
+    [R('127.0.0.1/32', '::1'), '::1', true], [R('127.0.0.1/32'), '::1', true], [R('127.0.0.1/32'), '::ffff:127.0.0.1', true],
+    [R('10.0.0.0/8'), '10.9.8.7', true], [R('10.0.0.0/8'), '11.0.0.1', false], [R('10.0.0.0/8'), '::ffff:10.1.1.1', true],
+    [R('fd00::/8'), 'fd12:3456::1', true], [R('fd00::/8'), 'fe80::1', false], [R('2001:db8::/32'), '2001:db8:ffff::1', true],
+    [R('2001:db8::/32'), '2001:db9::1', false], [R('2001:db8::1'), '2001:0db8:0000:0000:0000:0000:0000:0001', true],
+    [R('2001:db8::1'), '2001:db8::2', false], [R('::/0'), '2a00:1450::5', true], [R('::/0'), '1.2.3.4', false],
+    [R('0.0.0.0/0'), '1.2.3.4', true], [R('fe80::/10'), 'fe80::1%eth0', true], [R('1.2.3.4'), 'garbage', false],
+    [R('fd00::/8'), 'fd00::1::2', false], [R('64:ff9b::/96'), '64:ff9b::1.2.3.4', true], [R('2001:db8:abcd::/48'), '2001:db8:abcd:12::1', true],
+    [R('2001:db8:abcd::/48'), '2001:db8:abce::1', false],
+  ];
+  for (const [rules, ip, want] of cases) assert.equal(allowed(rules, ip), want, `${ip} → ${want}`);
+  for (const bad of ['1.2.3.4/33', '1.2.3/8', 'fd00::/129', 'zz::1', '1.2.3.4/8/1', '1:2:3:4:5:6:7:8:9', '1.2.3.4/-1', '256.1.1.1']) assert.throws(() => parseCidr(bad), bad);
+});
+
+await ta('RPC batch: a time budget stops a long batch; refused calls keep their ids and say why', async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const methods = { slow: { params: [], fn: async () => { await sleep(300); return 'done'; } } };
+  const srv = new RpcServer({ methods, bind: '127.0.0.1', port: 0, user: 'u', password: 'p', allowIps: [], maxBody: 1e6, workQueue: 4, batchBudgetMs: 1000, log: () => {}, health: () => true });
+  const port = await srv.listen();
+  try {
+    const body = JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ jsonrpc: '2.0', id: i, method: 'slow' })));
+    const t0 = Date.now();
+    const r = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', body, headers: { authorization: 'Basic ' + Buffer.from('u:p').toString('base64') } });
+    const out = await r.json();
+    const ms = Date.now() - t0;
+    assert.equal(out.length, 8);
+    assert.deepEqual(out.map((x) => x.id), [0, 1, 2, 3, 4, 5, 6, 7]);
+    const ran = out.filter((x) => x.result === 'done').length;
+    assert.ok(ran >= 3 && ran <= 5, `ran ${ran}`);
+    for (const x of out.slice(ran)) assert.match(x.error.message, /budget exceeded/);
+    assert.ok(ms < 2200, `batch took ${ms} ms`);
+  } finally { await srv.close(); }
 });
 
 console.log(`${n} unit tests passed`);

@@ -115,7 +115,8 @@ try {
     const d = mkdtempSync(join(tmpdir(), 'cust-'));
     const n = await testnetNode(d, ['-insecureplaintextwallet']);
     check(n.port, 'starts with the override');
-    check(n.lines.some((l) => /not encrypted/.test(l)), 'warns about the unencrypted wallet');
+    // The warning is logged right after start-up; wait for it instead of reading the log once (raced in CI).
+    await waitFor(() => n.lines.some((l) => /not encrypted/.test(l)), { timeout: 15_000, what: 'unencrypted-wallet warning' });
     await n.stop();
   });
 

@@ -74,7 +74,7 @@ export class BlokunNode {
         if (this.wallet.journal.read().length) { passphrase = null; this.log('info', '-walletpassphrasefile ignored: the wallet already exists (it is only used to create a new one)'); }
       }
       await this.wallet.open({ create: true, restoreSeed, watchOnly: cfg.watchonly, passphrase, requireEncryption: cfg.requireEncryptedWallet });
-      if (this.wallet.exists) this.wallet.notePicks();
+      if (this.wallet.exists) await this.wallet.exclusive(() => this.wallet.notePicks());
       const wi = this.wallet.info();
       this.log('info', `Wallet: ${this.wallet.watchOnly ? 'watch-only' : this.wallet.encrypted ? 'encrypted (locked)' : 'hot (unencrypted)'} · ${wi.keys} keys · ${wi.intents} own transactions`);
     }
@@ -93,6 +93,7 @@ export class BlokunNode {
         gapMs: cfg.publishGapMs,
       });
       this.sync.trackRelayBlocks = true; // per-relay view for networkHealth()
+      this.sync.claimWindow = cfg.relayClaimWindow ?? 3600;
       this.sync.start();
       this.log('info', `Relays: ${cfg.relays.join(', ')} · quorum ${cfg.minRelays}`);
     }
@@ -132,7 +133,8 @@ export class BlokunNode {
     if (ev.type === 'tx' && ev.txidHex) this.history?.noteSeen(ev.txidHex);
     if (ev.type === 'block' && ev.tipChanged) this.#noteTip();
     if (ev.type === 'block' && ev.tipChanged && this.wallet?.exists) {
-      try { this.wallet.notePicks(); } catch (e) { this.log('warn', `wallet picks: ${e.message}`); }
+      // Inside the wallet lock: a payment being signed must not see the picks change half-way.
+      this.wallet.exclusive(() => this.wallet.notePicks()).catch((e) => this.log('warn', `wallet picks: ${e.message}`));
     }
     if (ev.type === 'block' && ev.tipChanged && this.chain.tip.height % 100 === 0) this.log('info', `Height ${this.chain.height}`);
   }
@@ -159,7 +161,8 @@ export class BlokunNode {
    *   not_synced                   still downloading, or fewer connected relays than -minrelays
    *   relays_below_quorum          fewer connected relays than -minrelays
    *   tip_not_confirmed_by_quorum  fewer than -minrelays relays delivered our tip block (published by someone else)
-   *   behind_relays                a connected relay announced a higher block than our tip
+   *   behind_relays                a connected relay delivered a higher block than our tip, proven by its proof of work
+   *                                (the event's height tag alone never counts; see NostrSync._noteRelayClaim)
    *   stale_tip                    the tip is older than -maxtipage seconds
    *   clock                        the tip is more than 10 minutes ahead of this machine's clock
    *   recent_reorg                 a reorganisation of -reorgalertdepth blocks or more in the last -reorgalertwindow seconds
@@ -181,8 +184,9 @@ export class BlokunNode {
         const hasTip = up && !!seen && seen.digest === this.tipDigest.digest;
         if (up) connected++;
         if (hasTip) agreeing++;
-        if (up) maxSeen = Math.max(maxSeen, c.maxHeight ?? 0);
-        relays.push({ url: c.url, connected: up, has_tip: hasTip, max_height: c.maxHeight ?? null, last_message_age_s: c.lastMsg ? Math.round((Date.now() - c.lastMsg) / 1000) : null });
+        const claim = c.claim && !this.sync._claimExpired(c.claim) ? c.claim : null;
+        if (up && claim) maxSeen = Math.max(maxSeen, claim.height);
+        relays.push({ url: c.url, connected: up, has_tip: hasTip, max_height: claim ? claim.height : null, last_message_age_s: c.lastMsg ? Math.round((Date.now() - c.lastMsg) / 1000) : null });
       }
       const quorum = Math.max(1, cfg.minRelays);
       if (!this.synced) reasons.push('not_synced');
@@ -209,10 +213,10 @@ export class BlokunNode {
   /** True when the node has caught up with the best height reported by its relays. */
   get synced() {
     if (!this.sync) return true;
-    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.reportedHeight;
+    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.provenHeight();
   }
 
-  get headers() { return Math.max(this.chain.height, this.sync?.reportedHeight ?? 0); }
+  get headers() { return this.sync ? this.sync.provenHeight() : this.chain.height; }
 
   relayInfo() {
     if (!this.sync) return [];

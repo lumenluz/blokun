@@ -1,5 +1,22 @@
 # blokund changelog
 
+## 0.5.0 — 19 Dec 2026
+
+Health signal and RPC hardening. The protocol and consensus rules are unchanged.
+
+* **Fix: a forged height can no longer stop an exchange.** The `h` tag of a relay event is not authenticated, and
+  0.4.0 used it for `behind_relays`, `not_synced` and `headers`: one event with `h=999999999` kept the node
+  "downloading" until restart. Now a relay's height counts only for a block the node has validated (height from
+  the chain) or for an unknown block whose header has the event's hash and a proof of work worth a real block
+  today (current target × 4, never easier than the network minimum). Such a claim expires after
+  `-relayclaimwindow` (default 3600 s). `relays[].max_height` reports the proven height.
+* **Fix: IPv6 `-rpcallowip` ranges.** `fd00::/8` used to match only the exact address `fd00::`; prefixes are now
+  applied (IPv4 and IPv6), IPv4-mapped IPv6 matches the IPv4 rules, and malformed ranges are refused at start.
+* **Batch time budget.** `-rpcbatchbudget` (default 30000 ms): a 1,000-call batch can no longer hold the node for
+  minutes; calls that would start after the budget return error −1 with their `id` and are not run.
+* The wallet's spendable-output record (`notePicks`) now runs inside the wallet lock, so a payment being built
+  never sees it change half-way.
+
 ## 0.4.0 — 19 Dec 2026
 
 Network view for exchanges. The protocol and consensus rules are unchanged.
