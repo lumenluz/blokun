@@ -104,6 +104,8 @@ node pins the mainnet genesis hash at start-up.
 | `-walletpassphrasefile` | — | first start only: create (or restore) the wallet encrypted from its first record; required for a hot wallet on mainnet/testnet |
 | `-rpcauth` (repeat), `-rpcrole` (repeat) | — | extra logins in bitcoind format (`-genrpcauth=<user>` makes one) and their role: `read`, `send` or `admin` |
 | `-verifythreads` | cores − 1 | signature verification threads |
+| `-minrelays` | 2 (regtest 1) | relays that must be connected and must have delivered our tip for `credit_safe` |
+| `-maxtipage`, `-reorgalertdepth`, `-reorgalertwindow` | 7200 s, 3, 3600 s | thresholds of `blokun_networkhealth` |
 | `-disablewallet` | off | data node only |
 
 Without `-rpcuser`, the node writes a cookie (`<datadir>/.cookie`, mode 600) like bitcoind.
@@ -164,6 +166,7 @@ point) and returns them as JSON numbers with 8 decimals.
 | `blokun_createunsigned outputs request_id` | Watch-only: unsigned withdrawal for the offline signer. |
 | `blokun_submitsigned txid hex` | Watch-only: records and broadcasts the signed withdrawal. |
 | `blokun_status` | Sync state, relays, wallet counters. |
+| `blokun_networkhealth` | `credit_safe` + `reasons`: whether this node's chain view is corroborated (see §8). Pause credits and withdrawals while false. |
 | `generatetoaddress`, `blokun_generate`, `setmocktime` | regtest only. |
 
 Differences from Bitcoin Core worth knowing:
@@ -277,6 +280,25 @@ can rewrite recent history regardless of how many confirmations you wait. Until 
 * cap deposit amounts per user and per day;
 * watch `getchaintips` for side branches and the miner concentration panel on
   <https://blokun.org> (Transparência).
+
+### Network health: when to pause
+
+Call `blokun_networkhealth` (read role) before every crediting round and every withdrawal batch. When
+`credit_safe` is `false`, **stop crediting deposits and sending withdrawals** until it is `true` again, and alert
+your operators with the `reasons`:
+
+| Reason | Meaning |
+| --- | --- |
+| `not_synced` | still downloading, or fewer relays connected than `-minrelays` |
+| `relays_below_quorum` | fewer relays connected than `-minrelays` (default 2) |
+| `tip_not_confirmed_by_quorum` | fewer than `-minrelays` relays delivered our tip block as published by someone else: a relay may be withholding or lagging |
+| `behind_relays` | a relay announced a higher block than our tip |
+| `stale_tip` | no new block for `-maxtipage` seconds (default 7200) |
+| `clock` | the tip is more than 10 minutes ahead of this machine's clock: fix NTP |
+| `recent_reorg` | a reorganisation of `-reorgalertdepth` blocks or more (default 3) in the last `-reorgalertwindow` seconds; `last_reorg` has the depth and fork height |
+
+Run two or more nodes on different providers, each with relays you do not all control, and compare their
+`bestblockhash` before large credits. Pausing is cheap; a credit on a minority view is not.
 
 ## 9. Capacity and limits (measured, not promised)
 

@@ -356,6 +356,27 @@ export class NostrSync {
       { kinds: [KIND_TX], '#t': [this.tag], limit: 200, ...recent }]);
   }
 
+  /**
+   * Visão por relay (só quando `trackRelayBlocks` está ligado, no nó das corretoras): guarda os blocos
+   * recentes que cada relay entregou, publicados por OUTRA chave (o que o próprio nó publicou não prova nada
+   * sobre o relay), com o SHA-256 do conteúdo para conferir com o bloco que o nó validou.
+   */
+  async _noteRelayBlock(c, ev, x, height) {
+    try {
+      if (!/^[a-f0-9]{64}$/.test(ev.pubkey) || typeof ev.content !== 'string') return;
+      if (ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+      this.pubkey ??= toHex(schnorrLib().getPublicKey(this.sk));
+      if (ev.pubkey === this.pubkey) return;
+      const digest = toHex(await sha256(fromBase64(ev.content)));
+      if (!this._isCurrent(c)) return;
+      c.seen ??= new Map();
+      c.seen.delete(x);
+      c.seen.set(x, { height: Number.isFinite(height) ? height : null, digest });
+      if (c.seen.size > 300) c.seen.delete(c.seen.keys().next().value);
+      if (Number.isFinite(height)) c.maxHeight = Math.max(c.maxHeight ?? 0, height);
+    } catch { /* evento malformado: não conta */ }
+  }
+
   get connected() { return [...this.conns.values()].filter((c) => c.state === 'conectado').length; }
 
   get verifiedTip() {
@@ -413,6 +434,7 @@ export class NostrSync {
         blockHeight = Number(height);
         this.reportedHeight = Math.max(this.reportedHeight, blockHeight);
       }
+      if (this.trackRelayBlocks) await this._noteRelayBlock(c, ev, x, blockHeight);
       if (this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) {
         this.known.add(x);
         if (x === this.chain.tipHex) await this._verifyTip(c, ev);

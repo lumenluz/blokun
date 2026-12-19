@@ -400,6 +400,7 @@ const report = {
   withdrawals: { requested: stats.withdrawRequests, confirmed: stats.withdrawConfirmed },
   crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, holds: stats.holds, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
   walletClean: fmt(walletClean), ledger: fmt(ledger), stranded: b.blokun_stranded, keyUsed: b.blokun_key_used, addressesAudited: spentBy.size,
+  networkHealth: await exchange.rpc('blokun_networkhealth').then((h) => ({ credit_safe: h.credit_safe, reasons: h.reasons, last_reorg: h.last_reorg }), (e) => ({ error: e.message })),
   rpcLatency: lat, failures, ...(diagnostics ? { diagnostics } : {}),
 };
 console.log(JSON.stringify(report, null, 2));
