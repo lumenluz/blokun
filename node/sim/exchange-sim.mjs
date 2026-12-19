@@ -321,7 +321,21 @@ for (let i = 0; i < 60; i++) {
   const mem = (await exchange.rpc('getrawmempool')).length;
   if (!open && !mem && i > CONF + 2) break;
 }
+// Deposits published late (the production relays allow ~60 transactions per minute per IP, so the users node
+// queues them) can still be confirming here. Reconcile only after every payment left the users' mempool and
+// every exchange output is past the credit depth; otherwise the ledger is compared before those deposits could
+// be credited (the cause of the rare "wallet > ledger" and "stranded ≠ manual review" reports).
 for (let i = 0; i < SPENDMINCONF + 2; i++) { await miner.rpc('blokun_generate', 1); await sleep(300); }
+for (let i = 0; i < 300; i++) {
+  const usersMem = (await users.rpc('getrawmempool')).length;
+  const exMem = (await exchange.rpc('getrawmempool')).length;
+  const young = (await exchange.rpc('listunspent', 0)).filter((u) => u.confirmations < CONF).length;
+  if (!usersMem && !exMem && !young) break;
+  await miner.rpc('blokun_generate', 1);
+  await sleep(400);
+  await pollDeposits();
+  await processWithdrawals();
+}
 // Reconcile only when every node is on the same best block (same hash, not just the same height).
 await waitFor(async () => {
   const tip = await miner.rpc('getbestblockhash');
