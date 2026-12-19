@@ -1,6 +1,6 @@
 # Verifying a blokund release
 
-Every `blokund-v<version>` release is built by [`.github/workflows/blokund-release.yml`](../.github/workflows/blokund-release.yml)
+Every `blokund-v<version>` release (started by pushing the tag or by the workflow's *Run workflow* button, which then creates the tag on the tested commit) is built by [`.github/workflows/blokund-release.yml`](../.github/workflows/blokund-release.yml)
 from the tagged commit, and **only after** the full node test suite, the exchange simulator (4 minutes, crashes and
 reorganisations) and the RPC load test passed on that same commit. Their reports are attached to the release.
 

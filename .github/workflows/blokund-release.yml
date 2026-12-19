@@ -1,4 +1,5 @@
-# Release verificável do blokund (nó para corretoras). Dispara com uma tag blokund-v<versão>.
+# Release verificável do blokund (nó para corretoras). Dispara com uma tag blokund-v<versão> ou pelo botão
+# "Run workflow" (versão informada): neste caso a tag é criada pelo próprio workflow, no commit testado.
 # Nada é publicado sem: versão da tag = versão do código, suíte completa do nó, simulador de corretora completo e
 # carga de RPC aprovados NO COMMIT DA TAG. Depois: pacote reprodutível (git archive), SHA256SUMS, SBOM CycloneDX,
 # atestação de origem (SLSA, assinada pelo GitHub/Sigstore) e a release com as notas do CHANGELOG.
@@ -7,6 +8,13 @@ name: blokund · release verificável
 on:
   push:
     tags: ['blokund-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão do blokund (igual a node/lib/version.mjs), ex.: 0.4.0'
+        required: true
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && format('blokund-v{0}', inputs.version) || github.ref_name }}
 permissions:
   contents: read
 concurrency:
@@ -24,7 +32,7 @@ jobs:
           node-version: 22
       - name: Versão da tag = versão do código
         run: |
-          tag="${GITHUB_REF_NAME#blokund-v}"
+          tag="${TAG#blokund-v}"
           code=$(node -e "import('./node/lib/version.mjs').then(m=>console.log(m.VERSION.text))")
           echo "tag $tag · código $code"
           test "$tag" = "$code"
@@ -65,13 +73,19 @@ jobs:
         with:
           name: relatorios
           path: relatorios
+      - name: Criar a tag no commit testado (quando disparado pelo botão)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then echo "a tag $TAG já existe"; exit 1; fi
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
       - name: Pacote reprodutível, conferido duas vezes
         run: |
-          v="${GITHUB_REF_NAME#blokund-v}"
+          v="${TAG#blokund-v}"
           echo "V=$v" >> "$GITHUB_ENV"
           mkdir -p out && cd out
-          ../tools/blokund-pack.sh "$v" "$GITHUB_REF_NAME"
-          mkdir ../de-novo && cd ../de-novo && ../tools/blokund-pack.sh "$v" "$GITHUB_REF_NAME" >/dev/null && cd ../out
+          ../tools/blokund-pack.sh "$v" "$GITHUB_SHA"
+          mkdir ../de-novo && cd ../de-novo && ../tools/blokund-pack.sh "$v" "$GITHUB_SHA" >/dev/null && cd ../out
           cmp "blokund-$v.tar.sha256" "../de-novo/blokund-$v.tar.sha256"
           cmp "blokund-$v.tar.gz" "../de-novo/blokund-$v.tar.gz"
           mkdir x && tar -xzf "blokund-$v.tar.gz" -C x
@@ -105,6 +119,6 @@ jobs:
             echo '```'
             echo "Commit: $GITHUB_SHA · tests, exchange simulator and RPC load passed on this commit before publishing."
           } >> notas.md
-          gh release create "$GITHUB_REF_NAME" --title "blokund $v" --notes-file notas.md --verify-tag --latest=false \
+          gh release create "$TAG" --title "blokund $v" --notes-file notas.md --verify-tag --latest=false \
             out/blokund-$v.tar.gz out/blokund-$v.tar.sha256 out/blokund-$v.cdx.json out/SHA256SUMS \
             out/blokund-$v-exchange-sim.json out/blokund-$v-rpc-load.json
