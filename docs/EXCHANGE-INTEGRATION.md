@@ -308,7 +308,7 @@ Run two or more nodes on different providers, each with relays you do not all co
 | Relay publishing | The Blokun relays accept about 60 transactions per minute per IP; the node queues and retries (tested with these limits). |
 | RPC | ≈ 900 mixed read calls/s with 32 concurrent clients on a 2-core machine (p50 30 ms, p99 ≈ 100 ms); single client p50 < 1 ms. Scale reads with extra watch-only nodes. |
 | Addresses | ≈ 14 ms CPU each (W-OTS+ key derivation), derived ahead of time on worker threads. |
-| Storage | The node keeps the block archive in memory (a few MB today). A pruned on-disk index is on the roadmap. |
+| Storage | The node keeps the chain in memory: ≈ 9.3 KB per block and ≈ 14.4 KB per payment, measured. Tens of MB today; a 4 GB node fits ≈ 300,000 payments. Restart re-verifies every signature (≈ 6.3 ms each per thread). See [STORAGE-MEASUREMENTS.md](STORAGE-MEASUREMENTS.md) for the measurements and the planned on-disk index. |
 
 ## 10. Testing before you go live
 
