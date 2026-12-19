@@ -381,7 +381,16 @@ if (failures.length) {
   const notBooked = [...chainDeposits].filter(([k, d]) => tip - d.height + 1 >= CONF && !credited.has(k) && !manualReview.has(k));
   const bookedOffChain = [...credited].filter(([k]) => !chainDeposits.has(k));
   const belowConf = [...credited].filter(([k]) => chainDeposits.has(k) && tip - chainDeposits.get(k).height + 1 < CONF);
+  // Wallet outputs the node keeps out of reach (stranded / key-used) versus the manual-review list, by txid:vout.
+  const blocked = (await exchange.rpc('listunspent', 0)).filter((u) => u.blokun_status === 'stranded' || u.blokun_status === 'key-used');
+  const blockedKeys = new Set(blocked.map((u) => `${u.txid}:${u.vout}`));
+  const blockedNotInReview = blocked.filter((u) => !manualReview.has(`${u.txid}:${u.vout}`)).map((u) => {
+    const k = `${u.txid}:${u.vout}`;
+    return { key: k, amount: u.amount, status: u.blokun_status, label: u.label, depositAddress: addrOwner.has(u.address), credited: credited.has(k), onChainDeposit: chainDeposits.has(k), confirmations: u.confirmations };
+  });
+  const reviewNotBlocked = [...manualReview].filter(([k]) => !blockedKeys.has(k)).map(([k, m]) => ({ key: k, amount: fmt(m.amount), user: m.user }));
   diagnostics = {
+    blockedNotInReview, reviewNotBlocked,
     creditedBelowConf: { count: belowConf.length, rows: belowConf.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
     tips: { exchange: await exchange.rpc('getbestblockhash'), miner: await miner.rpc('getbestblockhash') },
     balances: b,
@@ -400,6 +409,7 @@ const report = {
   withdrawals: { requested: stats.withdrawRequests, confirmed: stats.withdrawConfirmed },
   crashes: stats.crashes, reorgs: stats.reorgs, reversals: stats.reversals, holds: stats.holds, transientRetries: stats.retries, rpcErrors: stats.rpcErrors,
   walletClean: fmt(walletClean), ledger: fmt(ledger), stranded: b.blokun_stranded, keyUsed: b.blokun_key_used, addressesAudited: spentBy.size,
+  networkHealth: await exchange.rpc('blokun_networkhealth').then((h) => ({ credit_safe: h.credit_safe, reasons: h.reasons, last_reorg: h.last_reorg }), (e) => ({ error: e.message })),
   rpcLatency: lat, failures, ...(diagnostics ? { diagnostics } : {}),
 };
 console.log(JSON.stringify(report, null, 2));

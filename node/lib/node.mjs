@@ -1,6 +1,7 @@
 // blokund · the node: consensus chain + relay sync + wallet + history.
 
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Chain } from '../../src/core/chain.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, compactToTarget } from '../../src/core/block.js';
@@ -91,8 +92,9 @@ export class BlokunNode {
         store: kv,
         gapMs: cfg.publishGapMs,
       });
+      this.sync.trackRelayBlocks = true; // per-relay view for networkHealth()
       this.sync.start();
-      this.log('info', `Relays: ${cfg.relays.join(', ')}`);
+      this.log('info', `Relays: ${cfg.relays.join(', ')} · quorum ${cfg.minRelays}`);
     }
 
     // Own transactions: finish signatures interrupted by a crash, then keep them in the mempool.
@@ -128,16 +130,86 @@ export class BlokunNode {
 
   #onChain(ev) {
     if (ev.type === 'tx' && ev.txidHex) this.history?.noteSeen(ev.txidHex);
+    if (ev.type === 'block' && ev.tipChanged) this.#noteTip();
     if (ev.type === 'block' && ev.tipChanged && this.wallet?.exists) {
       try { this.wallet.notePicks(); } catch (e) { this.log('warn', `wallet picks: ${e.message}`); }
     }
     if (ev.type === 'block' && ev.tipChanged && this.chain.tip.height % 100 === 0) this.log('info', `Height ${this.chain.height}`);
   }
 
+  // ---------------------------------------------------------------- network health
+
+  /** Remembers reorganisations: when the new tip does not extend the previous one, how deep it went. */
+  #noteTip() {
+    const chain = this.chain;
+    const prev = this.lastTip;
+    this.lastTip = { hex: chain.tipHex, height: chain.height };
+    if (!prev || prev.hex === chain.tipHex) return;
+    if (chain.best[prev.height] === prev.hex) return; // the old tip is still on the best chain: no reorg
+    let e = chain.entries.get(prev.hex);
+    while (e && chain.best[e.height] !== e.hex) e = chain.entries.get(e.prevHex);
+    const depth = prev.height - (e ? e.height : 0);
+    this.lastReorg = { depth, at: this.clock(), from: prev.hex, to: chain.tipHex, fork_height: e ? e.height : 0 };
+    this.log(depth >= this.cfg.reorgAlertDepth ? 'warn' : 'info', `Reorganisation of ${depth} block(s) at height ${e ? e.height : 0}`);
+  }
+
+  /**
+   * What an exchange needs before crediting or paying: is this node's view of the chain corroborated?
+   * credit_safe is false whenever any reason is present. Reasons:
+   *   not_synced                   still downloading, or fewer connected relays than -minrelays
+   *   relays_below_quorum          fewer connected relays than -minrelays
+   *   tip_not_confirmed_by_quorum  fewer than -minrelays relays delivered our tip block (published by someone else)
+   *   behind_relays                a connected relay announced a higher block than our tip
+   *   stale_tip                    the tip is older than -maxtipage seconds
+   *   clock                        the tip is more than 10 minutes ahead of this machine's clock
+   *   recent_reorg                 a reorganisation of -reorgalertdepth blocks or more in the last -reorgalertwindow seconds
+   */
+  networkHealth() {
+    const chain = this.chain, cfg = this.cfg;
+    const now = this.clock();
+    const tip = chain.tip;
+    const tipTime = tip?.header?.time ?? 0;
+    const reasons = [];
+    const relays = [];
+    let connected = 0, agreeing = 0, maxSeen = 0;
+    if (this.sync) {
+      const entry = chain.entries.get(chain.tipHex);
+      if (this.tipDigest?.hex !== chain.tipHex) this.tipDigest = { hex: chain.tipHex, digest: entry?.bytes ? createHash('sha256').update(entry.bytes).digest('hex') : null };
+      for (const c of this.sync.conns.values()) {
+        const up = c.state === 'conectado';
+        const seen = c.seen?.get(chain.tipHex);
+        const hasTip = up && !!seen && seen.digest === this.tipDigest.digest;
+        if (up) connected++;
+        if (hasTip) agreeing++;
+        if (up) maxSeen = Math.max(maxSeen, c.maxHeight ?? 0);
+        relays.push({ url: c.url, connected: up, has_tip: hasTip, max_height: c.maxHeight ?? null, last_message_age_s: c.lastMsg ? Math.round((Date.now() - c.lastMsg) / 1000) : null });
+      }
+      const quorum = Math.max(1, cfg.minRelays);
+      if (!this.synced) reasons.push('not_synced');
+      if (connected < quorum) reasons.push('relays_below_quorum');
+      if (agreeing < quorum) reasons.push('tip_not_confirmed_by_quorum');
+      if (maxSeen > chain.height) reasons.push('behind_relays');
+    }
+    if (now - tipTime > cfg.maxTipAge) reasons.push('stale_tip');
+    if (tipTime > now + 600) reasons.push('clock');
+    const r = this.lastReorg;
+    if (r && r.depth >= cfg.reorgAlertDepth && now - r.at < cfg.reorgAlertWindow) reasons.push('recent_reorg');
+    return {
+      status: reasons.length ? 'warning' : 'ok',
+      credit_safe: reasons.length === 0,
+      reasons,
+      height: chain.height, bestblockhash: chain.tipHex, tip_time: tipTime, tip_age_seconds: now - tipTime,
+      min_relays: cfg.minRelays, relays_connected: connected, relays_with_tip: agreeing,
+      relays,
+      last_reorg: r ?? null,
+      thresholds: { max_tip_age: cfg.maxTipAge, reorg_alert_depth: cfg.reorgAlertDepth, reorg_alert_window: cfg.reorgAlertWindow },
+    };
+  }
+
   /** True when the node has caught up with the best height reported by its relays. */
   get synced() {
     if (!this.sync) return true;
-    return this.sync.connected > 0 && !!this.sync.synced && this.chain.height >= this.sync.reportedHeight;
+    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.reportedHeight;
   }
 
   get headers() { return Math.max(this.chain.height, this.sync?.reportedHeight ?? 0); }

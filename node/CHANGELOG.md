@@ -1,5 +1,20 @@
 # blokund changelog
 
+## 0.4.0 — 19 Dec 2026
+
+Network view for exchanges. The protocol and consensus rules are unchanged.
+
+* **`blokun_networkhealth`** (read role): `credit_safe` and the `reasons` it is false — `not_synced`,
+  `relays_below_quorum`, `tip_not_confirmed_by_quorum`, `behind_relays`, `stale_tip`, `clock`, `recent_reorg` —
+  plus per-relay state and the last reorganisation (depth, fork height, time). `getblockchaininfo.warnings`
+  repeats the reasons.
+* **Relay quorum.** `-minrelays` (default 2 on mainnet/testnet, 1 on regtest): the node counts as synced only with
+  that many relays connected, and a tip is corroborated only when that many relays delivered the same block
+  bytes **published by another key** (the node's own republication proves nothing about a relay).
+* `-maxtipage` (default 7200 s), `-reorgalertdepth` (default 3) and `-reorgalertwindow` (default 3600 s).
+* Behaviour change: with the default `-minrelays=2`, a mainnet node reachable by only one relay reports
+  `initialblockdownload: true` and refuses wallet sends until a second relay is back.
+
 ## 0.3.0 — 18 Dec 2026
 
 Custody hardening. The protocol and consensus rules are unchanged.

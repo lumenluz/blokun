@@ -192,9 +192,10 @@ export function buildMethods(node, { stop }) {
       coinbase_maturity: net.coinbaseMaturity,
       target_block_time: net.blockTime,
       supply: amountJSON(c.mined),
-      warnings: '',
+      warnings: (() => { const h = node.networkHealth(); return h.reasons.length ? `blokun: ${h.reasons.join(', ')} (see blokun_networkhealth)` : ''; })(),
     };
   });
+  def('blokun_networkhealth', [], () => node.networkHealth(), 'Is this node\'s view of the chain corroborated? credit_safe=false means: pause crediting deposits and sending withdrawals. reasons lists why.');
   def('getblockcount', [], () => chain().height);
   def('getbestblockhash', [], () => chain().tipHex);
   def('getblockhash', ['height'], (h) => {
