@@ -1,2 +1,2 @@
 // blokund version (semantic versioning).
-export const VERSION = Object.freeze({ text: '0.6.0', number: 600 });
+export const VERSION = Object.freeze({ text: '0.7.0', number: 700 });

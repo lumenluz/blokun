@@ -106,6 +106,17 @@ const tl = performance.now();
 const reopened = await new Chain(new BlockFile(file, net.maxBlockBytes).chainStore(), { net, clock: () => 2_000_000_000 }).init();
 const reopenMs = ms(tl);
 if (reopened.tipHex !== chain.tipHex) throw new Error('reaberto em outra ponta');
+// Reabrir confiando no registro dos blocos que o próprio nó validou (verified.json): só as assinaturas são puladas.
+const { VerifiedBlocks } = await import('../lib/verified.mjs');
+const vfile = join(dir, 'verified.json');
+new VerifiedBlocks(vfile, net.id).save(chain);
+const tv = performance.now();
+const fastChain = new Chain(new BlockFile(file, net.maxBlockBytes).chainStore(), { net, clock: () => 2_000_000_000 });
+const rec = new VerifiedBlocks(vfile, net.id);
+fastChain.assumeValid = (hex, bytes) => rec.check(hex, bytes);
+await fastChain.init();
+const reopenVerifiedMs = ms(tv);
+if (fastChain.tipHex !== chain.tipHex) throw new Error('reaberto (registro) em outra ponta');
 await pool?.close?.();
 
 const perBlock = { mem_kb: +(((afterBuild.rss_mb - base.rss_mb) * 1024) / height).toFixed(1) };
@@ -114,7 +125,7 @@ const report = {
   height, transactions: txCount, signatures_checked: inputsTotal, verify_threads: THREADS,
   archive_mb: +(size / 2 ** 20).toFixed(1),
   memory: { before: base, after_build: afterBuild },
-  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs,
+  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs, reopen_with_record_ms: reopenVerifiedMs,
   per_block: perBlock,
   per_tx: txCount > height ? { rebuild_us: +((rebuildMs * 1000) / txCount).toFixed(1), reopen_us: +((reopenMs * 1000) / txCount).toFixed(1), mem_bytes: Math.round(((afterBuild.rss_mb - base.rss_mb) * 2 ** 20) / txCount) } : null,
 };

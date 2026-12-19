@@ -55,6 +55,7 @@ export class Chain {
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
+    this.assumeValid = null; // (hex, bytes) → bool: blokund only, see _addBlock
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -239,7 +240,9 @@ export class Chain {
     const merkle = await merkleRoot(txs.map((t) => t.txid));
     if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
     if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
-    {
+    // Assinaturas: sempre conferidas, exceto ao recarregar (trusted) um bloco que o próprio nó já validou por
+    // completo e cujos bytes conferem com o registro dele (assumeValid, só no blokund; o app não usa).
+    if (!(trusted && this.assumeValid && await this.assumeValid(hex, bytes))) {
       const sigErr = await this._checkSigs(txs);
       if (sigErr) return { status: 'inválido', hex, reason: sigErr };
     }

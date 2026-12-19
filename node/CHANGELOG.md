@@ -1,5 +1,15 @@
 # blokund changelog
 
+## 0.7.0 — 19 Dec 2026
+
+Restart time. The protocol and consensus rules are unchanged.
+
+* **Restart without re-verifying signatures the node already verified.** `blocks/verified.json` records each
+  best-chain block the node validated in full and the SHA-256 of its bytes; at start such blocks skip only the
+  signature check (every other rule still runs). A block not listed, or whose bytes changed, is verified in full.
+  Measured: 100 blocks with 4,530 signatures reopen in 0.65 s instead of 22.2 s. `-reverify` checks everything.
+  The core change is one optional hook (`Chain.assumeValid`), unused by the app.
+
 ## 0.6.0 — 19 Dec 2026
 
 Signer and restore hardening. The protocol and consensus rules are unchanged.
