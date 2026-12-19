@@ -10,7 +10,7 @@ import { toHex } from '../src/core/bytes.js';
 import { addressToText } from '../src/core/address.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
 import { listaDe } from './pool-listas.mjs';
-import { criarContexto, montarCandidato, carregarListaTaxa, impressaoLista, IndicePagos, chaveEnd } from '../src/pool/rede.js';
+import { criarContexto, montarCandidato, carregarListaTaxa, carregarListasTaxa, impressaoLista, IndicePagos, chaveEnd } from '../src/pool/rede.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 };
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
@@ -107,6 +107,42 @@ await t('Lista da taxa esgotada: a pool para de montar candidatos (não paga err
   await minerarSolo(dev, 1);
   await minerarPool(dev, [mineiro('A')], 1);
   await assert.rejects(montarCandidato({ chain: dev.chain, cadeia: dev.cadeia, raiz: await raizUnica(dev, h32('novo')), tempo: dev.now + 5 }), /esgotada/);
+});
+
+await t('Continuação da lista: versão antiga e nova escolhem o mesmo endereço até a original acabar; depois só a nova segue', async () => {
+  // Original com 3 endereços, continuação com 3. A sessão nova usa as duas; a antiga só a original.
+  const dev = await ambiente(6);
+  const original = dev.lista.slice(0, 3), continuacao = dev.lista.slice(3);
+  const antigo = criarContexto({ chain: dev.chain, listaTaxa: original });
+  await minerarSolo(dev, 2);
+  const { achados } = await minerarPool(dev, [mineiro('A'), mineiro('B')], 5);
+  achados.forEach((b, i) => {
+    const pago = toHex(b.txs[0].tx.outputs[0].addr);
+    assert.equal(pago, toHex(dev.lista[i].addr), `bloco ${i}: ordem da lista inteira`);
+    if (i < 3) assert.equal(toHex(antigo.enderecoTaxa(b.header).addr), pago, `bloco ${i}: a versão antiga escolhe o mesmo endereço`);
+    else assert.throws(() => antigo.enderecoTaxa(b.header), /esgotada/, `bloco ${i}: a versão antiga para, não paga errado`);
+  });
+  assert.equal(toHex(achados[3].txs[0].tx.outputs[0].addr), toHex(continuacao[0].addr), 'o 4º bloco paga o 1º endereço da continuação');
+  assert.equal(dev.ctx.taxaLivres(), 1);
+});
+
+await t('Partes da lista: cada uma confere a própria impressão e nenhum endereço se repete entre elas', async () => {
+  const addrs = await Promise.all([0, 1, 2, 3].map((i) => addressToText(h32('parte' + i))));
+  const a = addrs.slice(0, 2).join('\n'), b = addrs.slice(2).join('\n');
+  const ia = (await impressaoLista(a)).impressao, ib = (await impressaoLista(b)).impressao;
+  const { lista, impressoes } = await carregarListasTaxa([[a, ia], [b, ib]]);
+  assert.equal(lista.length, 4);
+  assert.deepEqual(impressoes, [ia, ib]);
+  await assert.rejects(carregarListasTaxa([[a, ia], [b, ia]]), /impressão/);
+  const repetida = [addrs[1], addrs[3]].join('\n');
+  await assert.rejects(carregarListasTaxa([[a, ia], [repetida, (await impressaoLista(repetida)).impressao]]), /repetido/);
+});
+
+await t('A lista oficial carrega inteira, com as impressões publicadas', async () => {
+  const { TAXA_PARTES } = await import('../src/pool/taxa.js');
+  const { lista, impressoes } = await carregarListasTaxa(TAXA_PARTES());
+  assert.ok(lista.length >= 100);
+  assert.equal(impressoes.length, TAXA_PARTES().length);
 });
 
 await t('NENHUM endereço recebe duas vezes: cada bloco paga a lista no próximo endereço livre', async () => {

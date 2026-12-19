@@ -248,7 +248,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel(),receiveListPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
     addEventListener('blokun:balance', paintWallet);
     walletCleanup.add(() => removeEventListener('blokun:balance', paintWallet));
     const updateControls = () => controls.refresh();
@@ -380,6 +380,31 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('copy', 12)));
     button.addEventListener('click', () => copyServerCommand(button, note));
     return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note));
+  }
+
+  // Lista de endereços novos desta carteira, em ordem (ex.: continuação da lista da taxa da pool).
+  // Só endereços públicos; 150 por vez, abaixo da janela de 250 endereços vazios da restauração.
+  let receiveListBusy = false;
+  function receiveListPanel() {
+    const total = 150;
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.'));
+    const button = h('button', { type: 'button', class: 'link' }, t('Gerar lista (150 endereços)'));
+    button.addEventListener('click', async () => {
+      if (receiveListBusy || wallet.locked) return;
+      receiveListBusy = true; button.disabled = true;
+      try {
+        const lines = [];
+        for (let done = 0; done < total; done++) {
+          lines.push(await addressToText(await wallet.newAddress('lista-exportada')));
+          if (done % 10 === 9) note.textContent = t('Gerando {done} de {total}…', { done: done + 1, total });
+        }
+        wallet.save();
+        downloadBlob(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }), 'enderecos-lista.txt');
+        note.textContent = t('Lista pronta: enderecos-lista.txt');
+      } catch (error) { toast(t(error.message), 'err'); }
+      finally { receiveListBusy = false; button.disabled = false; }
+    });
+    return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Lista de endereços para receber')), note, button);
   }
 
   function pcMinerPanel() {

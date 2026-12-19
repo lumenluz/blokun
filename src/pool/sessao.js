@@ -6,10 +6,10 @@ import { sha256 } from '../core/hash.js';
 import { compactToTarget, workOf, hashMeetsTarget } from '../core/block.js';
 import { blockReward } from '../core/params.js';
 import { CadeiaDePartes } from './cadeia-partes.js';
-import { criarContexto, carregarListaTaxa, montarCandidato, chaveEnd } from './rede.js';
+import { criarContexto, carregarListaTaxa, carregarListasTaxa, montarCandidato, chaveEnd } from './rede.js';
 import { encodeLista } from './parte.js';
 import { PoolRelay } from './transporte.js';
-import { TAXA_LISTA, TAXA_IMPRESSAO } from './taxa.js';
+import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
 const TAMANHO_LISTA = 100;
@@ -31,7 +31,7 @@ export class PoolSessao {
 
   async iniciar() {
     if (!this.taxaTexto && !POOL_LIGADA()) throw new Error('A pool ainda não está disponível nesta versão');
-    const { lista } = await carregarListaTaxa(this.taxaTexto ?? TAXA_LISTA, this.taxaTexto ? this.taxaImpressao : TAXA_IMPRESSAO);
+    const { lista } = this.taxaTexto ? await carregarListaTaxa(this.taxaTexto, this.taxaImpressao) : await carregarListasTaxa(TAXA_PARTES());
     this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista });
     this.cadeia = new CadeiaDePartes({ limite: (1n << 256n) - 1n, contexto: this.ctx });
     this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, aoMudar: () => this.aoMudar() });

@@ -2,14 +2,15 @@
 // A pool usa o primeiro endereço ainda não pago; quando todos estiverem pagos, ela para ("lista da taxa
 // esgotada"). Lê a cadeia com o nó oficial (blokund, validação completa). Só lê: não toca em consenso.
 //
-// Uso: node tools/pool-taxa.mjs            (sai com código 2 quando restarem 20 ou menos)
+// Uso: node tools/pool-taxa.mjs            (sai com código 2 quando restarem 40 ou menos)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TAXA_LISTA } from '../src/pool/taxa.js';
+import { TAXA_TEXTO_COMPLETO, TAXA_PARTES } from '../src/pool/taxa.js';
 
-const lista = TAXA_LISTA.split('\n').map((l) => l.trim()).filter(Boolean);
+const lista = TAXA_TEXTO_COMPLETO().split('\n').map((l) => l.trim()).filter(Boolean);
+const partes = TAXA_PARTES().map(([t]) => t.split('\n').map((l) => l.trim()).filter(Boolean).length);
 const indice = new Map(lista.map((a, i) => [a, i]));
 const datadir = mkdtempSync(join(tmpdir(), 'blokund-taxa-'));
 const boot = new URL('../miner/cadeia-inicial.bin', import.meta.url).pathname;
@@ -49,10 +50,10 @@ try {
   const proximo = lista.findIndex((_, i) => !pagos.has(i));
   console.log(JSON.stringify({
     altura: info.blocks, ponta: info.bestblockhash,
-    enderecosNaLista: lista.length, usados: pagos.size, livres, blocosDaPool: blocosPool,
+    enderecosNaLista: lista.length, partes, usados: pagos.size, livres, blocosDaPool: blocosPool,
     proximoIndice: proximo, usadosPorAltura: [...pagos].sort((a, b) => a[0] - b[0]).map(([i, h]) => ({ i, h })),
   }, null, 2));
-  if (livres <= 20) { console.log(`ATENÇÃO: restam ${livres} endereços na lista da taxa da pool`); codigo = 2; }
+  if (livres <= 40) { console.log(`ATENÇÃO: restam ${livres} endereços na lista da taxa da pool`); codigo = 2; }
 } catch (e) {
   console.error('pool-taxa:', e.message);
   codigo = 1;
