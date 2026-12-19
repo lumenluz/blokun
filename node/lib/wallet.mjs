@@ -82,20 +82,41 @@ export class ExchangeWallet {
   get encrypted() { return !!this.secret?.enc; }
   get locked() { return !this.watchOnly && !this.master; }
 
-  /** Opens the journal. Creates a fresh wallet when empty (unless `create` is false). */
-  async open({ create = true, restoreSeed = null, watchOnly = false } = {}) {
+  /**
+   * Opens the journal. Creates a fresh wallet when empty (unless `create` is false).
+   * @param {string|null} passphrase   encrypts a NEW wallet from its first record: the seed is never
+   *                                   written in plain text. The wallet ends locked, with a full keypool.
+   * @param {boolean} requireEncryption refuse to create a new wallet whose seed would be stored in plain text
+   */
+  async open({ create = true, restoreSeed = null, watchOnly = false, passphrase = null, requireEncryption = false } = {}) {
     await this.journal.acquireWriter();
     const records = this.journal.read();
     for (const r of records) this.#apply(r);
+    let lockAfterBirth = false;
     if (!records.length) {
       if (!create && !restoreSeed) return this;
       if (watchOnly) {
         this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), watchOnly: true });
       } else {
+        if (!passphrase && requireEncryption) {
+          throw new Error('Refusing to create a wallet with an unencrypted seed on this network. Start with -walletpassphrasefile=<file> (encrypted from the first byte), -watchonly (keys in blokun-signer) or -disablewallet. -insecureplaintextwallet overrides (not for funds).');
+        }
         const seed = restoreSeed ?? new Uint8Array(randomBytes(32));
-        this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret: { enc: false, seed: toHex(seed) } });
-        if (restoreSeed) await this.#unlockWith(seed), await this.rescanKeys();
+        let secret;
+        if (passphrase) {
+          try { secret = { enc: true, box: seal(seed, passphrase) }; } catch (e) { throw werr(RPC.WALLET_ENCRYPTION_FAILED, e.message); }
+          lockAfterBirth = true;
+        } else secret = { enc: false, seed: toHex(seed) };
+        this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret });
+        if (passphrase || restoreSeed) await this.#unlockWith(seed);
+        if (restoreSeed) await this.rescanKeys();
       }
+    }
+    if (lockAfterBirth) {
+      // Encrypted from birth: derive the whole keypool now, so deposit addresses keep flowing while locked.
+      await this.topUpKeypool(this.policy.keypool);
+      this.lock();
+      return this;
     }
     if (this.secret && !this.secret.enc) await this.#unlockWith(fromHex(this.secret.seed));
     if (this.master) {

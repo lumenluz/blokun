@@ -63,16 +63,24 @@ today. Outbound access to the relays on port 443. No inbound ports are needed.
 
 ```bash
 git clone https://github.com/lumenluz/blokun && cd blokun
-node node/blokund.mjs -bootstrap=miner/cadeia-inicial.bin          # mainnet, data in ~/.blokun
+umask 077 && printf '%s' '<long passphrase, 12+ chars>' > /secure/blokun-pass   # kept off the data disk
+node node/blokund.mjs -bootstrap=miner/cadeia-inicial.bin -walletpassphrasefile=/secure/blokun-pass   # mainnet, data in ~/.blokun
 node node/blokun-cli.mjs getblockchaininfo
 ```
+
+On mainnet and testnet a new hot wallet is **encrypted from its first record**: start it once with
+`-walletpassphrasefile` (the seed is never written in plain text, the keypool is filled and the wallet
+starts locked), then remove or lock away the file; it is not needed again. Without it the node refuses to
+create a hot wallet: choose `-walletpassphrasefile`, `-watchonly` (keys only in `blokun-signer`) or
+`-disablewallet`. `-insecureplaintextwallet` exists for tests only.
 
 Docker:
 
 ```bash
 docker build -f node/Dockerfile -t blokund .
 docker run -d --name blokund -v blokund-data:/data -p 127.0.0.1:8747:8747 blokund \
-  -rpcbind=0.0.0.0 -rpcallowip=172.16.0.0/12 -rpcuser=exchange -rpcpassword='<long random secret>'
+  -rpcbind=0.0.0.0 -rpcallowip=172.16.0.0/12 -rpcuser=exchange -rpcpassword='<long random secret>' \
+  -walletpassphrasefile=/run/secrets/blokun-pass
 ```
 
 The bootstrap file is only a shortcut: every block in it goes through full validation, and the
@@ -85,7 +93,7 @@ node pins the mainnet genesis hash at start-up.
 | `-testnet` / `-regtest` | mainnet | network |
 | `-datadir` | `~/.blokun` | data directory (blocks, wallet journal, cookie) |
 | `-relay` (repeat) | 5 public relays | replaces the relay list; `-addrelay` adds to it |
-| `-rpcbind`, `-rpcport` | 127.0.0.1, 8747 | non-loopback binds require `-rpcallowip`, `-rpcuser`, `-rpcpassword` (≥ 16 chars) |
+| `-rpcbind`, `-rpcport` | 127.0.0.1, 8747 | non-loopback binds require `-rpcallowip` and `-rpcuser`/`-rpcpassword` (≥ 16 chars) or `-rpcauth` |
 | `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs; localhost is always allowed |
 | `-spendminconf` | 10 | confirmations before received coins are spent by the wallet |
 | `-paytxfee`, `-mintxfee` | 0 | fee rate (BLUN per 1,000 bytes) and minimum fee |
@@ -93,10 +101,35 @@ node pins the mainnet genesis hash at start-up.
 | `-keypool` | 1000 | addresses derived ahead of time (on worker threads) |
 | `-watchonly` | off | cold-wallet mode: no keys in the node, signing with `blokun-signer` |
 | `-restorephrasefile` | — | first start only: restore the wallet from the 17-word phrase |
+| `-walletpassphrasefile` | — | first start only: create (or restore) the wallet encrypted from its first record; required for a hot wallet on mainnet/testnet |
+| `-rpcauth` (repeat), `-rpcrole` (repeat) | — | extra logins in bitcoind format (`-genrpcauth=<user>` makes one) and their role: `read`, `send` or `admin` |
 | `-verifythreads` | cores − 1 | signature verification threads |
 | `-disablewallet` | off | data node only |
 
 Without `-rpcuser`, the node writes a cookie (`<datadir>/.cookie`, mode 600) like bitcoind.
+
+#### Separate credentials per service
+
+`-rpcuser`/`-rpcpassword` and the cookie are **admin**. Give every other service its own login with the
+smallest role it needs:
+
+| Role | Can | Cannot |
+| --- | --- | --- |
+| `read` | chain, mempool and wallet queries (`listsinceblock`, `gettransaction`, `getbalances`…), `getnewaddress`, `validateaddress` | pay, sign, export the phrase, back up, unlock, import, stop |
+| `send` | everything in `read` + `blokun_send`, `sendmany`, `sendtoaddress`, `blokun_createunsigned`, `blokun_submitsigned`, `sendrawtransaction` | export the phrase, back up, unlock or lock, encrypt, import, change fees, stop |
+| `admin` | everything | — |
+
+```bash
+node node/blokund.mjs -genrpcauth=deposits      # prints rpcauth=deposits:<salt>$<hmac> and a random password
+# blokun.conf
+rpcauth=deposits:<salt>$<hmac>
+rpcrole=deposits:read
+rpcauth=payouts:<salt>$<hmac>
+rpcrole=payouts:send
+```
+
+A refused call gets HTTP 403 and is logged. A method that is not in the `read` or `send` lists needs
+`admin`, so new methods are never exposed to a weaker login by accident. Only the stored HMAC is on disk.
 `GET /health` answers `{"status":"ok"}` when caught up (`"syncing"` otherwise), without credentials.
 
 ## 4. RPC reference
@@ -208,8 +241,9 @@ different transaction with a key that already signed. Its seed is encrypted with
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
   (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
   Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
-* Encrypt hot wallets with `encryptwallet`; addresses keep coming from the keypool while locked,
-  signing needs `walletpassphrase`.
+* Hot wallets on mainnet/testnet are encrypted from birth (`-walletpassphrasefile`); addresses keep coming
+  from the keypool while locked, signing needs `walletpassphrase` (an admin call). `encryptwallet` remains for
+  regtest wallets and wallets created with `-insecureplaintextwallet`.
 
 ### One writer per custody journal
 

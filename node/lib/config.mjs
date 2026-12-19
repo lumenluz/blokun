@@ -7,7 +7,7 @@ import { networkParams, DEFAULT_RELAYS, DEFAULT_RPC_PORT } from './networks.mjs'
 import { parseAmount } from './amount.mjs';
 import { writeFileAtomic } from './storage.mjs';
 
-const MULTI = new Set(['relay', 'rpcallowip']);
+const MULTI = new Set(['relay', 'rpcallowip', 'rpcauth', 'rpcrole']);
 
 export const OPTIONS = {
   datadir: 'Data directory (default ~/.blokun)',
@@ -20,11 +20,16 @@ export const OPTIONS = {
   rpcuser: 'RPC user (otherwise a cookie file is used)',
   rpcpassword: 'RPC password',
   rpcallowip: 'Allowed client IP or CIDR (repeatable, default 127.0.0.1)',
+  rpcauth: 'Extra RPC login, bitcoind format <user>:<salt>$<hmac-sha256> (repeatable; make one with -genrpcauth=<user>)',
+  rpcrole: 'Role of an -rpcauth user: <user>:read | send | admin (repeatable; default admin). read: chain and deposit queries, getnewaddress; send: read + payments; admin: everything',
+  genrpcauth: 'Print a new -rpcauth line and its random password for <user>, then exit',
   rpcmaxbody: 'Maximum request body in bytes (default 4000000)',
   rpcworkqueue: 'Maximum concurrent RPC requests (default 64)',
   disablewallet: 'Run without wallet',
   watchonly: 'Create a watch-only wallet (keys stay in blokun-signer)',
   restorephrasefile: 'On first start, restore the wallet from a file with the 17-word phrase',
+  walletpassphrasefile: 'On first start, encrypt the new wallet from its first byte with the passphrase in this file (then delete or lock away the file)',
+  insecureplaintextwallet: 'Allow a new wallet with an unencrypted seed on mainnet/testnet (not for funds)',
   spendminconf: 'Confirmations before received coins are spent (default 10)',
   paytxfee: 'Fee rate in BLUN per 1,000 bytes (default 0)',
   mintxfee: 'Minimum fee per transaction in BLUN (default 0)',
@@ -81,6 +86,7 @@ const num = (v, def, name, min = 0, max = Number.MAX_SAFE_INTEGER) => {
 export function loadConfig(argv) {
   const args = parseArgs(argv);
   if (args.help || args.version) return { help: !!args.help, version: !!args.version };
+  if (args.genrpcauth !== undefined) return { genrpcauth: String(args.genrpcauth) };
   const base = resolve(args.datadir ?? join(homedir(), '.blokun'));
   const confFile = args.conf ? resolve(args.conf) : join(base, 'blokun.conf');
   const conf = existsSync(confFile) ? parseConf(readFileSync(confFile, 'utf8')) : {};
@@ -110,9 +116,26 @@ export function loadConfig(argv) {
   const rpcallowip = o.rpcallowip ?? ['127.0.0.1/32', '::1'];
   const loopback = ['127.0.0.1', '::1', 'localhost'].includes(rpcbind);
   if (!loopback && !o.rpcallowip) throw new Error('-rpcbind on a non-loopback address requires -rpcallowip');
-  if (!loopback && !o.rpcpassword) throw new Error('-rpcbind on a non-loopback address requires -rpcuser and -rpcpassword');
+  if (!loopback && !o.rpcpassword && !(o.rpcauth?.length)) throw new Error('-rpcbind on a non-loopback address requires -rpcuser/-rpcpassword or -rpcauth');
   if ((o.rpcuser && !o.rpcpassword) || (!o.rpcuser && o.rpcpassword)) throw new Error('-rpcuser and -rpcpassword go together');
   if (o.rpcpassword && o.rpcpassword.length < 16) throw new Error('-rpcpassword must have at least 16 characters');
+
+  const ROLES = new Set(['read', 'send', 'admin']);
+  const roles = new Map();
+  for (const spec of o.rpcrole ?? []) {
+    const i = spec.lastIndexOf(':');
+    const user = spec.slice(0, i), role = spec.slice(i + 1);
+    if (i <= 0 || !ROLES.has(role)) throw new Error(`invalid -rpcrole ${spec} (expected <user>:read|send|admin)`);
+    roles.set(user, role);
+  }
+  const rpcauth = (o.rpcauth ?? []).map((spec) => {
+    const m = /^([^:$]+):([0-9a-fA-F]{16,})\$([0-9a-fA-F]{64})$/.exec(spec);
+    if (!m) throw new Error(`invalid -rpcauth ${spec.split(':')[0]} (expected <user>:<salt>$<hmac>)`);
+    return { user: m[1], salt: m[2], hmac: m[3].toLowerCase(), role: roles.get(m[1]) ?? 'admin' };
+  });
+  for (const u of roles.keys()) if (!rpcauth.some((a) => a.user === u)) throw new Error(`-rpcrole for ${u} without a matching -rpcauth`);
+  if (new Set(rpcauth.map((a) => a.user)).size !== rpcauth.length) throw new Error('duplicate -rpcauth user');
+  if (o.rpcuser && rpcauth.some((a) => a.user === o.rpcuser)) throw new Error('-rpcuser is also an -rpcauth user');
 
   const feeRate = o.paytxfee !== undefined ? Number(parseAmount(o.paytxfee, { allowZero: true })) : 0;
   const minFee = o.mintxfee !== undefined ? Number(parseAmount(o.mintxfee, { allowZero: true })) : 0;
@@ -127,6 +150,8 @@ export function loadConfig(argv) {
     disablewallet: flag(o.disablewallet),
     watchonly: flag(o.watchonly),
     restorePhraseFile: o.restorephrasefile ? resolve(o.restorephrasefile) : null,
+    walletPassphraseFile: o.walletpassphrasefile ? resolve(o.walletpassphrasefile) : null,
+    requireEncryptedWallet: name !== 'regtest' && !flag(o.insecureplaintextwallet),
     walletPolicy: {
       spendMinConf: num(o.spendminconf, 10, 'spendminconf', 1, 10_000),
       maxInputs: num(o.maxtxinputs, 40, 'maxtxinputs', 1, 50),
@@ -139,6 +164,7 @@ export function loadConfig(argv) {
       user: o.rpcuser ?? null,
       password: o.rpcpassword ?? null,
       allowIps: rpcallowip,
+      auth: rpcauth,
       cookieFile: join(datadir, '.cookie'),
       maxBody: num(o.rpcmaxbody, 4_000_000, 'rpcmaxbody', 1024, 64_000_000),
       workQueue: num(o.rpcworkqueue, 64, 'rpcworkqueue', 1, 10_000),

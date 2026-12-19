@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 const datadir = mkdtempSync(join(tmpdir(), 'blokund-mainnet-'));
 const boot = new URL('../../miner/cadeia-inicial.bin', import.meta.url).pathname;
-const child = spawn(process.execPath, [new URL('../blokund.mjs', import.meta.url).pathname, `-datadir=${datadir}`, `-bootstrap=${boot}`, '-rpcport=0', '-keypool=20'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, [new URL('../blokund.mjs', import.meta.url).pathname, `-datadir=${datadir}`, `-bootstrap=${boot}`, '-rpcport=0', '-disablewallet'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let port = null;
 const lines = [];
 const on = (b) => { for (const l of b.toString().split('\n')) if (l) { lines.push(l); console.log(l); const m = /RPC listening on [^:]+:(\d+)/.exec(l); if (m) port = Number(m[1]); } };

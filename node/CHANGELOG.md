@@ -1,5 +1,18 @@
 # blokund changelog
 
+## 0.3.0 — 18 Dec 2026
+
+Custody hardening. The protocol and consensus rules are unchanged.
+
+* **Hot wallets are encrypted from birth on mainnet and testnet.** `-walletpassphrasefile=<file>` creates (or,
+  with `-restorephrasefile`, restores) the wallet with an encrypted first record: the seed is never written in
+  plain text. The keypool is filled and the wallet starts locked. Without it, a new hot wallet is refused;
+  use `-watchonly` or `-disablewallet`, or `-insecureplaintextwallet` for tests. Existing wallets open as before.
+* **RPC roles.** `-rpcauth` (bitcoind format; `-genrpcauth=<user>` creates one) and `-rpcrole=<user>:read|send|admin`.
+  `read` cannot pay, sign, export, back up, unlock or stop; `send` cannot export, back up, unlock or stop.
+  Unlisted methods need `admin`. Refusals return HTTP 403 and are logged. `-rpcuser` and the cookie stay admin.
+* Read-only tools (`tools/supply.mjs`, `tools/holders.mjs`, the mainnet smoke test) run with `-disablewallet`.
+
 ## 0.2.0 — 18 Dec 2026
 
 Wallet and custody changes. The protocol and consensus rules are unchanged.
