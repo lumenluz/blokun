@@ -29,10 +29,21 @@ reopen **22.2 s → 0.65 s** (≈ 34× faster). For a year of full blocks the re
 well under an hour. Differential tests: `node/test/restart.test.mjs` (same tip, UTXO set and outputs with and without
 the record; a changed signature byte, a forged or broken record, and a broken merkle root are all caught).
 
+## Incremental reorganisation (blokund 0.8.0)
+
+A reorganisation now undoes the blocks above the fork point with per-block undo data and applies the new branch,
+instead of rebuilding the UTXO set from genesis. Undo data is kept for the last 1,000 blocks; a deeper reorganisation
+falls back to the full rebuild. The choice of chain, invalid-block handling and the mempool result are unchanged.
+Measured with `longchain.mjs`: 20,000 blocks, full rebuild 697 ms vs. a 3-block incremental reorganisation 5.8 ms;
+100 blocks with 4,631 transactions, 46 ms vs. 0.5 ms. Opt-in (`Chain.incrementalReorg`): only blokund turns it on,
+the app keeps the full rebuild. Differential test `node/test/reorg.test.mjs`: random histories with competing branches,
+invalid blocks (double spends, immature coinbase), out-of-order blocks and mempool payments, checked block by block
+against the full rebuild (a run of 60 histories: 8,871 blocks, 193 reorganisations up to 15 deep, 818 invalid blocks).
+
 ## Planned changes (node only, consensus rules unchanged)
 
 1. Keep block bytes and decoded transactions on disk for buried blocks; keep headers, the UTXO set and recent blocks in memory.
-2. Reorganise by disconnecting and connecting blocks with undo data, proportional to the reorganisation depth, instead of rebuilding from genesis.
+2. ~~Reorganise with undo data~~ — done in 0.8.0 (above).
 3. ~~Restart without re-verifying every signature~~ — done in 0.7.0 (above).
 
 Each change must be checked by differential tests: the current engine and the new one, fed the same random chains with

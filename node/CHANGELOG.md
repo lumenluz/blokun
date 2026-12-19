@@ -1,5 +1,14 @@
 # blokund changelog
 
+## 0.8.0 — 19 Dec 2026
+
+Reorganisation cost. The protocol and consensus rules are unchanged.
+
+* **Reorganisations proportional to their depth.** Blocks keep undo data (last 1,000 blocks); a reorganisation undoes
+  the old branch and applies the new one instead of rebuilding the UTXO set from genesis (20,000 blocks: 697 ms →
+  5.8 ms for 3 blocks). Deeper ones fall back to the full rebuild. Opt-in hook `Chain.incrementalReorg` (the app does
+  not use it). Differential test against the full rebuild over random histories (`node/test/reorg.test.mjs`).
+
 ## 0.7.0 — 19 Dec 2026
 
 Restart time. The protocol and consensus rules are unchanged.
