@@ -9,7 +9,7 @@
 
 **[Website](https://blokun.org)** · **[Explorer](https://blokun.org/#scan)** · **[For exchanges](#for-exchanges-and-listing-teams)** · **[Protocol](docs/PROTOCOL.md)** · **[Telegram](https://t.me/blokunorg)** · **[X](https://x.com/blokunorg)** · 🇧🇷 [Português](README.pt-BR.md)
 
-Blokun is a proof-of-work blockchain whose transactions are signed with **hash-based W-OTS+ signatures**, which a quantum computer cannot forge. It has a fixed supply of 21 million coins, **no premine, no ICO and no team allocation**, and every device verifies the whole chain on its own instead of trusting a server.
+Blokun is a proof-of-work blockchain whose transactions are signed with **hash-based W-OTS+ signatures**, which no known quantum algorithm can forge. It has a fixed supply of 21 million coins, **no premine, no ICO and no team allocation**, and every device verifies the whole chain on its own instead of trusting a server.
 
 > **The official network `blokun-1` has been live since Dec 11, 2026, 03:01 UTC.** The genesis block pays no one: every BLUN in existence was mined.
 
@@ -115,6 +115,8 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 - **Independent review** of the protocol and the code. No external audit has been done yet; internal audit notes are in [docs/AUDITORIA.md](docs/AUDITORIA.md).
 
 "Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league; the explorer shows Blokun's mining concentration openly.
+
+The post-quantum protection covers the signatures that move coins. The Nostr transport (Schnorr signatures) and the website's HTTPS use classical cryptography. An attack on those layers could delay or hide data, or try to serve a tampered app; it cannot forge a transfer, because every wallet verifies each signature. Each published app version has a SHA-256 fingerprint to check. Blokun uses its own W-OTS+ parameters, from the same construction family as XMSS (RFC 8391) and SLH-DSA (NIST FIPS 205); they have not yet had an external cryptographic audit.
 
 ## Security
 

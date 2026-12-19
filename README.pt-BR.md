@@ -9,7 +9,7 @@
 
 **[Site](https://blokun.org)** · **[Transparência](https://blokun.org/#scan)** · **[Para corretoras](#para-corretoras-e-equipes-de-listagem)** · **[Protocolo](docs/PROTOCOL.md)** · **[Telegram](https://t.me/blokunorg)** · **[X](https://x.com/blokunorg)** · 🇺🇸 [English](README.md)
 
-Blokun é uma blockchain de prova de trabalho em que cada transação é assinada com **assinaturas por hash W-OTS+**, que computador quântico não falsifica. A oferta é fixa em 21 milhões de moedas, **sem pré-mineração, sem ICO e sem reserva para a equipe**, e cada aparelho confere a cadeia inteira sozinho, sem confiar em servidor.
+Blokun é uma blockchain de prova de trabalho em que cada transação é assinada com **assinaturas por hash W-OTS+**, que nenhum algoritmo quântico conhecido consegue falsificar. A oferta é fixa em 21 milhões de moedas, **sem pré-mineração, sem ICO e sem reserva para a equipe**, e cada aparelho confere a cadeia inteira sozinho, sem confiar em servidor.
 
 > **A rede oficial `blokun-1` está no ar desde 11/12/2026, às 00:01 (Brasília).** O bloco gênese não paga ninguém: todo BLUN que existe foi minerado.
 
@@ -115,6 +115,8 @@ node node/test/run.mjs   # blokund: testes de unidade, integração e queda
 - **Revisão independente** do protocolo e do código. Ainda não houve auditoria externa; as notas da auditoria interna estão em [docs/AUDITORIA.md](docs/AUDITORIA.md).
 
 "Mais seguro que o Bitcoin" vale para a criptografia, que já é pós-quântica. Não vale para o poder de mineração, que no Bitcoin é de outra ordem de grandeza; a Transparência mostra a concentração da mineração do Blokun abertamente.
+
+A proteção pós-quântica vale para as assinaturas que movem moedas. O transporte pelos relays Nostr (assinaturas Schnorr) e o HTTPS do site usam criptografia clássica. Um ataque a essas camadas poderia atrasar ou esconder dados, ou tentar entregar um app adulterado; não consegue falsificar uma transferência, porque cada carteira confere cada assinatura. Cada versão publicada do app tem uma impressão digital SHA-256 para conferir. O Blokun usa parâmetros próprios de W-OTS+, da mesma família de construção do XMSS (RFC 8391) e do SLH-DSA (NIST FIPS 205); eles ainda não passaram por auditoria criptográfica externa.
 
 ## Segurança
 

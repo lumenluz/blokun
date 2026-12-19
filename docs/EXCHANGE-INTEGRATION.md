@@ -27,7 +27,7 @@ simulators (see [Testing before you go live](#testing-before-you-go-live)).
 | Launch | 11 Dec 2026, 03:01 UTC. No premine, no ICO, no founder allocation |
 | Source | MIT licence, <https://github.com/lumenluz/blokun> |
 | Block explorer | <https://blokun.org/#scan> (verified in the browser). Direct links: `#scan/bloco/<height or hash>`, `#scan/tx/<txid>`, `#scan/endereco/<address>` |
-| Supply API | <https://blokun.org/api/circulating-supply.txt> · <https://blokun.org/api/total-supply.txt> · <https://blokun.org/api/max-supply.txt> (plain numbers) · <https://blokun.org/api/supply.json> (with height, tip hash and time). Recomputed every 30 minutes from the UTXO set by `blokund`; see [`tools/supply.mjs`](../tools/supply.mjs) |
+| Supply API | <https://blokun.org/api/circulating-supply.txt> · <https://blokun.org/api/total-supply.txt> · <https://blokun.org/api/max-supply.txt> (plain numbers) · <https://blokun.org/api/supply.json> (with height, tip hash and time). Recomputed every 30 minutes from the UTXO set by `blokund`. `total` = all unspent outputs; `circulating` = total minus mining rewards that are still immature (fewer than 100 confirmations, listed as `immature_coinbase`). See [`tools/supply.mjs`](../tools/supply.mjs) |
 | Transport | Blocks and transactions travel as signed Nostr events (kinds 4747/4748) through public relays |
 
 Protocol details: [PROTOCOL.md](PROTOCOL.md).
