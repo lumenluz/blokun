@@ -2,9 +2,9 @@
 name: blokund · nó para corretoras
 on:
   push:
-    paths: ['node/**', 'src/core/**', 'src/transport/**', 'relay/relay.js', '.github/workflows/blokund.yml']
+    paths: ['node/**', 'src/core/**', 'src/transport/**', 'relay/relay.js', '.github/workflows/blokund.yml', '.github/workflows/blokund-release.yml', 'tools/blokund-*', 'docs/VERIFY-RELEASE.md']
   pull_request:
-    paths: ['node/**', 'src/core/**', 'src/transport/**', 'relay/relay.js']
+    paths: ['node/**', 'src/core/**', 'src/transport/**', 'relay/relay.js', '.github/workflows/blokund-release.yml', 'tools/blokund-*', 'docs/VERIFY-RELEASE.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +33,24 @@ jobs:
           path: |
             node/sim/exchange-sim-result.json
             node/sim/rpc-load-result.json
+  pacote:
+    name: Ensaio do pacote da release (reprodutível, roda sozinho, SBOM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          v=$(node -e "import('./node/lib/version.mjs').then(m=>console.log(m.VERSION.text))")
+          mkdir a b && (cd a && ../tools/blokund-pack.sh "$v" HEAD) && (cd b && ../tools/blokund-pack.sh "$v" HEAD >/dev/null)
+          cmp a/blokund-$v.tar.gz b/blokund-$v.tar.gz
+          mkdir x && tar -xzf a/blokund-$v.tar.gz -C x
+          ! tar -tzf a/blokund-$v.tar.gz | grep -q 'node/test/\|node/sim/'
+          (cd x/blokund-$v && node node/blokund.mjs -version | grep -qx "blokund $v")
+          node tools/blokund-sbom.mjs x/blokund-$v "$v" "$GITHUB_SHA" > sbom.json
+          node -e "const b=require('./sbom.json'); if (b.components.filter(c=>c.type==='library').length < 3) process.exit(1); console.log(b.components.length + ' componentes')"
   docker:
     name: Imagem Docker
     runs-on: ubuntu-24.04
