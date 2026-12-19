@@ -90,7 +90,7 @@ export const READ_METHODS = new Set([
   'getrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'validateaddress', 'getconnectioncount', 'getpeerinfo',
   'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'getaddressinfo', 'getbalance',
   'getunconfirmedbalance', 'getbalances', 'listunspent', 'listtransactions', 'listsinceblock', 'gettransaction',
-  'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth',
+  'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth', 'blokun_walletrestore', 'blokun_signerreservations',
 ]);
 export const SEND_METHODS = new Set([
   'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_createunsigned', 'blokun_submitsigned',

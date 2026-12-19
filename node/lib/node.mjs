@@ -112,6 +112,22 @@ export class BlokunNode {
       afterSync.unref();
       this.timers.push(afterSync);
       this.#every(60_000, () => this.rebroadcast());
+      // Restored from the phrase: once synced and after -restorewait seconds of watching the relays' mempool,
+      // re-scan keys and used keys, then allow signing and addresses again (wallet.#needReconciled).
+      if (this.wallet.restorePending) {
+        this.log('warn', `Wallet restored from its phrase: payments and new addresses wait until the node is synced and has watched the network for ${cfg.restoreWait} s`);
+        this.restore = { since: null, reason: 'waiting for sync' };
+        this.#every(2_000, async () => {
+          if (!this.wallet.restorePending) return;
+          if (!this.synced) { this.restore = { since: null, reason: 'waiting for sync' }; return; }
+          const t = Math.floor(Date.now() / 1000);
+          this.restore.since ??= t;
+          if (t - this.restore.since < cfg.restoreWait) { this.restore.reason = `synced; watching the mempool (${cfg.restoreWait - (t - this.restore.since)} s left)`; return; }
+          const r = await this.wallet.reconcileRestore();
+          if (r.done) { this.restore.reason = null; this.log('info', `Restore reconciled at height ${this.chain.height}: signing and addresses enabled`); }
+          else if (this.restore.reason !== r.reason) { this.restore.reason = r.reason; this.log('warn', `Restore: ${r.reason}`); }
+        });
+      }
       // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
       // full scan once caught up, then the recent window every 30 s.
       let fullScan = false;

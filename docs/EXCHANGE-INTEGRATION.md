@@ -235,6 +235,22 @@ online:  blokund -watchonly                       offline: blokun-signer (air-ga
 `blokun-signer` keeps its own fsync'ed journal of which key signed which txid and refuses to sign a
 different transaction with a key that already signed. Its seed is encrypted with scrypt + AES-256-GCM.
 
+The fee is **computed by the signer**, never taken from the package: `blokun_createunsigned` includes `prevtxs`,
+the full transactions that created the inputs; the signer hashes each one against its outpoint and reads the
+value and address from it. It refuses a package whose `fee` field disagrees, a fee above `-maxfee` (default
+0.1 BLUN), and any output that pays an input address (its one-time key is being spent). Packages from blokund
+before 0.6.0 have no `prevtxs` and are refused: update the online node first.
+
+**Restoring the signer from its phrase.** `blokun-signer init -restorephrasefile=F` creates a signer that signs
+nothing until it has loaded the online node's key reservations:
+
+```
+online:  blokun-cli blokun_signerreservations > reservations.json
+offline: blokun-signer reconcile -in=reservations.json      (then sign as usual)
+```
+
+A reservation that contradicts the signer's own journal (a key bound to two transactions) stops with an error.
+
 ## 7. Durability and crash safety
 
 * The wallet is an append-only journal (`wallet/wallet.log`): every record is checksummed and
@@ -245,6 +261,13 @@ different transaction with a key that already signed. Its seed is encrypted with
   transaction (signatures are deterministic) and broadcasts it.
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
   (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
+  `backupwallet` copies the journal under the wallet lock and writes it atomically (temp file, fsync, rename,
+  mode 600), so a backup taken during withdrawals is always a whole journal.
+* **Restoring a hot wallet from the phrase** (`-restorephrasefile`): until the node is synced and has watched the
+  relays' mempool for `-restorewait` seconds (default 120), the restored wallet hands out no address and signs
+  nothing (error −4, progress in `blokun_walletrestore`). Then it re-scans its keys against the whole chain and
+  mempool and marks every used one-time key. An encrypted restore derives the scan window at restore time; if the
+  old wallet used keys beyond it, `blokun_walletrestore` asks for `walletpassphrase` to finish.
   Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
   The journal also records, at the first confirmation, which output of an address is the spendable one, so
   a reorganisation that mines two payments to one address in another order cannot swap it. A wallet restored

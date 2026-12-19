@@ -1,6 +1,6 @@
 // blokund unit tests: address codec vs the app, exact amounts, journal durability, size model.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, appendFileSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installRuntime } from '../lib/runtime.mjs';
@@ -166,6 +166,30 @@ await ta('RPC batch: a time budget stops a long batch; refused calls keep their 
     for (const x of out.slice(ran)) assert.match(x.error.message, /budget exceeded/);
     assert.ok(ms < 2200, `batch took ${ms} ms`);
   } finally { await srv.close(); }
+});
+
+await ta('backupwallet: consistent copy under the wallet lock, written atomically (temp file + rename, mode 600)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bk-'));
+  const file = join(dir, 'wallet.log');
+  const wallet = new ExchangeWallet({ file, net: main, chain: { onChange: () => () => {}, allOutputs: new Map(), utxo: new Map(), mempool: new Map() } });
+  try {
+    await wallet.open({ watchOnly: true });
+    for (let i = 0; i < 50; i++) await wallet.setLabel('ab'.repeat(16) + String(i).padStart(32, '0').slice(0, 32), `label ${i}`);
+    const dest = join(dir, 'backup.log');
+    // Labels written concurrently: each backup is a whole journal (never a torn last line) and parses.
+    const writes = Promise.all(Array.from({ length: 50 }, (_, i) => wallet.setLabel('cd'.repeat(32), `w${i}`)));
+    for (let k = 0; k < 10; k++) {
+      await wallet.backupTo(dest);
+      const text = readFileSync(dest, 'utf8');
+      assert.ok(text.endsWith('\n'), 'backup ends on a record boundary');
+      const j = new Journal(dest); assert.ok(j.read().length >= 51); j.close();
+    }
+    await writes;
+    await wallet.backupTo(dest);
+    assert.deepEqual(readFileSync(dest), readFileSync(file));
+    assert.equal(statSync(dest).mode & 0o777, 0o600);
+    assert.ok(!readdirSync(dir).some((f) => f.includes('.tmp-')), 'no temp file left behind');
+  } finally { wallet.close(); }
 });
 
 console.log(`${n} unit tests passed`);
