@@ -371,8 +371,9 @@ export class PoolRelay {
   }
 
   /** Publica uma parte já aceita pela cadeia local. */
-  async publicarParte(bytes, hex, altura) {
+  async publicarParte(bytes, hex, altura, podeEnviar) {
     const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
+    if (podeEnviar && (!podeEnviar() || !this.conectado)) return false;
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
     this.minhasRecentes.set(ev.id, ev);
     if (this.minhasRecentes.size > 200) this.minhasRecentes.delete(this.minhasRecentes.keys().next().value);

@@ -2,31 +2,34 @@
 // Usada pelo site (navegador) e pelo minerador nativo. Só lê a cadeia da rede; não mexe nas regras dela.
 
 import { toHex, fromHex } from '../core/bytes.js';
-import { sha256 } from '../core/hash.js';
 import { compactToTarget, workOf, hashMeetsTarget } from '../core/block.js';
 import { blockReward } from '../core/params.js';
 import { CadeiaDePartes } from './cadeia-partes.js';
 import { criarContexto, carregarListaTaxa, carregarListasTaxa, montarCandidato, chaveEnd } from './rede.js';
-import { encodeLista } from './parte.js';
+import { decodeLista, encodeLista } from './parte.js';
 import { PoolRelay } from './transporte.js';
 import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
+import { blocoDaPool, enderecosInsuficientes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
-const TAMANHO_LISTA = 100;
-const TROCAR_COM = 10; // publica lista nova quando sobram menos de 10 endereços livres
+// Uma lista recebe um pagamento por bloco da pool enquanto houver parte dela na janela PPLNS (720 partes ≈ 6 h).
+// Se trocar de lista com poucos endereços livres, a lista antiga esgota antes de as partes dela saírem da janela,
+// e o peso que sobra vai para o endereço sem dono (dividir: semDono). Por isso a troca guarda, na lista atual,
+// endereços para todos os blocos da pool esperados na janela (contados nas últimas 6 h, com folga de 50%).
 
 export class PoolSessao {
   /**
    * @param {object} o
    * @param {object} o.chain    Chain da rede (só leitura)
    * @param {Uint8Array} o.sk   chave Nostr do aparelho (envelope dos eventos)
-   * @param {() => Promise<{tipo:number, addr:Uint8Array}[]>} o.novosEnderecos  gera endereços novos da carteira
+   * @param {(max:number, min:number) => Promise<{tipo:number, addr:Uint8Array}[]>} o.novosEnderecos
    * @param {{get(k), set(k,v)}} o.guarda  onde guardar a lista atual (localStorage / arquivo)
    */
   constructor({ chain, sk, novosEnderecos, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null }) {
     Object.assign(this, { chain, sk, novosEnderecos, guarda, relays, aoMudar, taxaTexto, taxaImpressao });
     this.minhas = 0;          // partes minhas aceitas nesta sessão
     this.blocosAchados = 0;   // blocos da pool achados por este aparelho
+    this.raizes = new Set(guarda.get('pool.raizes') ?? []);
   }
 
   async iniciar() {
@@ -36,37 +39,85 @@ export class PoolSessao {
     this.cadeia = new CadeiaDePartes({ limite: (1n << 256n) - 1n, contexto: this.ctx });
     this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, aoMudar: () => this.aoMudar() });
     this.relay.start();
-    await this._garantirLista();
+    try { await this._garantirLista(); }
+    catch (error) {
+      if (error.message !== PAUSA_ENDERECOS) { this.parar(); throw error; }
+    }
     return this;
   }
 
   parar() { this.relay?.stop(); }
 
   /** Lista de endereços desta carteira na pool: carrega a guardada ou gera uma nova (e publica). */
-  async _garantirLista() {
-    const salva = this.guarda.get('pool.lista');
-    let bytes = salva ? fromHex(salva) : null;
-    if (bytes) {
-      const r = await this.cadeia.adicionarLista(bytes);
-      if (r.status === 'inválida') bytes = null;
+  _garantirLista() {
+    this.trocaLista ??= this._atualizarLista().finally(() => { this.trocaLista = null; });
+    return this.trocaLista;
+  }
+
+  async _atualizarLista() {
+    if (!this.listaBytes) {
+      const salva = this.guarda.get('pool.lista');
+      if (salva) await this._adotarLista(fromHex(salva), false);
     }
-    if (!bytes || this.livres(bytes) < TROCAR_COM) {
-      const enderecos = await this.novosEnderecos(TAMANHO_LISTA);
-      bytes = encodeLista(enderecos);
-      await this.cadeia.adicionarLista(bytes);
-      this.guarda.set('pool.lista', toHex(bytes));
+    if (precisaTrocar(this.livres(), this.reservaCauda())) {
+      const minimo = this.reservaCauda() + 1;
+      const enderecos = await this.novosEnderecos(TAMANHO_LISTA, minimo);
+      if (enderecos.length < minimo || enderecos.length > TAMANHO_LISTA) throw enderecosInsuficientes();
+      await this._adotarLista(encodeLista(enderecos), true);
     }
+    if (precisaTrocar(this.livres(), this.reservaCauda())) throw enderecosInsuficientes();
+  }
+
+  async _adotarLista(bytes, nova) {
+    const r = await this.cadeia.adicionarLista(bytes);
+    if (r.status === 'inválida') {
+      if (nova) throw new Error(r.motivo);
+      return;
+    }
+    const enderecos = this.cadeia.listas.get(r.raiz);
+    if (nova && precisaTrocar(this._livres(enderecos), this.reservaCauda())) throw enderecosInsuficientes();
+    if (!this.raizes.has(r.raiz)) {
+      this.raizes.add(r.raiz);
+      this.guarda.set('pool.raizes', [...this.raizes]);
+    }
+    if (nova) this.guarda.set('pool.lista', toHex(bytes));
     this.listaBytes = bytes;
-    this.raiz = await sha256(bytes);
-    this.raizHex = toHex(this.raiz);
+    this.raizHex = r.raiz;
+    this.raiz = fromHex(r.raiz);
     await this.relay.publicarLista(bytes);
+  }
+
+  /** Endereços que a lista em uso precisa guardar para pagar as partes dela que ainda estão na janela. */
+  reservaCauda() {
+    return reservaDaRede(this.chain);
+  }
+
+  pagamentos() {
+    const { indice } = this.ctx;
+    // A validação de partes também atualiza o índice. Confira a ponta do
+    // próprio índice, inclusive quando a rede volta a um bloco já visto.
+    if (indice.hexEm.at(-1) !== this.chain.tipHex) indice.atualizar();
+    return indice.primeira;
+  }
+
+  _livres(lista) {
+    const pagos = this.pagamentos();
+    return lista.filter(({ tipo, addr }) => !pagos.has(chaveEnd(tipo, addr))).length;
   }
 
   /** Quantos endereços da lista ainda não receberam nada. */
   livres(bytes = this.listaBytes) {
-    const lista = decodeEnderecos(bytes);
-    const alt = this.chain.height;
-    return lista.filter((e) => !this.ctx.indice.pagoAte(chaveEnd(e.tipo, e.addr), alt)).length;
+    return bytes ? this._livres(bytes === this.listaBytes ? this.cadeia.listas.get(this.raizHex) : decodeLista(bytes)) : 0;
+  }
+
+  _enderecosSeguros(meta, reserva = this.reservaCauda()) {
+    if (toHex(meta.raiz) !== this.raizHex || precisaTrocar(this.livres(), reserva)) return false;
+    if (this.raizes.size <= 1) return true;
+    const ant = this.cadeia.partes.get(toHex(meta.anterior));
+    const tiosEntradas = meta.tios.map(h => this.cadeia.partes.get(toHex(h))).filter(Boolean);
+    const janela = this.cadeia.janelaPara(ant, { meta, tiosEntradas });
+    const antigas = new Set(janela.map(p => p.raiz).filter(r => r !== this.raizHex && this.raizes.has(r)));
+    return [...antigas].every(r => this._livres(this.cadeia.listas.get(r) ?? []) > 0);
   }
 
   get pronta() { return !!this.relay?.pronto; }
@@ -75,8 +126,7 @@ export class PoolSessao {
   get blocosPool() {
     let n = 0;
     for (let h = Math.max(1, this.chain.height - 5000); h <= this.chain.height; h++) {
-      const ex = this.chain.entryAt(h)?.txs?.[0]?.tx?.coinbase?.extra;
-      if (ex && ex.length === 36 && ex[0] === 66 && ex[1] === 75 && ex[2] === 80 && ex[3] === 49) n++;
+      if (blocoDaPool(this.chain.entryAt(h))) n++;
     }
     return n;
   }
@@ -86,8 +136,10 @@ export class PoolSessao {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
     if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
-    if (this.livres() < TROCAR_COM) await this._garantirLista();
-    return montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
+    if (this.trocaLista || precisaTrocar(this.livres(), this.reservaCauda())) await this._garantirLista();
+    const cand = await montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
+    if (!this._enderecosSeguros(cand.meta)) throw enderecosInsuficientes();
+    return cand;
   }
 
   /**
@@ -96,21 +148,35 @@ export class PoolSessao {
    * @returns {{parte:boolean, bloco:boolean, motivo?:string}}
    */
   async entregar(cand, cabecalho, hashPow) {
+    const pausada = (bloco = false) => ({ parte: false, bloco, motivo: PAUSA_ENDERECOS });
+    if (!this._enderecosSeguros(cand.meta)) return pausada();
+    const reserva = this.reservaCauda();
     const nonce = cabecalho.slice(73, 81);
     const ehBloco = hashMeetsTarget(hashPow, cand.alvoRede);
     const { parte, bloco } = cand.finalizar(nonce, ehBloco);
     // Bloco da rede primeiro, sempre: ele vale para a rede mesmo que a parte seja recusada pela pool
     // (achado A3 da auditoria). A cadeia publica o bloco sozinha pelos relays da rede.
-    let blocoOk = false;
+    let blocoOk = false, blocoHex;
     if (bloco) {
-      try { const rb = await this.chain.addBlock(bloco); blocoOk = String(rb.status).startsWith('aceito'); } catch { /* segue para a parte */ }
+      try {
+        const rb = await this.chain.addBlock(bloco);
+        blocoOk = String(rb.status).startsWith('aceito');
+        blocoHex = rb.hex;
+      } catch { /* segue para a parte */ }
       if (blocoOk) this.blocosAchados++;
     }
-    const r = await this.cadeia.adicionar(parte);
-    if (r.status !== 'aceita') { this.aoMudar(); return { parte: false, bloco: blocoOk, motivo: r.motivo || r.status }; }
-    this.minhas++;
-    await this.relay.publicarParte(parte, r.hex, cand.meta.altura);
+    // Se este achado acabou de pagar o último endereço de uma cauda, a parte que o
+    // pagou foi segura. As próximas já serão verificadas contra a nova ponta.
+    const segura = () => blocoOk && blocoHex === this.chain.tipHex
+      ? this.raizHex === toHex(cand.meta.raiz) && this.livres() >= reserva
+      : this._enderecosSeguros(cand.meta);
+    const r = await this.cadeia.adicionar(parte, {
+      publicarLocal: async hex => segura() && await this.relay.publicarParte(parte, hex, cand.meta.altura, segura) !== false,
+    });
     this.aoMudar();
+    if (r.status === 'pausada') return pausada(blocoOk);
+    if (r.status !== 'aceita') return { parte: false, bloco: blocoOk, motivo: r.motivo || r.status };
+    this.minhas++;
     return { parte: true, bloco: blocoOk };
   }
 
@@ -141,10 +207,4 @@ export class PoolSessao {
       alvoParte: compactToTarget(c.ponta.meta.bits),
     };
   }
-}
-
-function decodeEnderecos(bytes) {
-  const out = [];
-  for (let i = 0; i < bytes[1]; i++) out.push({ tipo: bytes[2 + 33 * i], addr: bytes.slice(3 + 33 * i, 2 + 33 * (i + 1)) });
-  return out;
 }

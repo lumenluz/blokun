@@ -8,7 +8,7 @@ import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serverMinerCommand, LINUX_PACKAGE, MINING_ADDRESS_COUNT } from '../src/ui/native-pool-download.js';
+import { serverMinerCommand, LINUX_PACKAGE, MINING_ADDRESS_COUNT, SERVER_MINING_ADDRESS_COUNT } from '../src/ui/native-pool-download.js';
 import { addressToText } from '../src/core/address.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'comando-servidor-'));
@@ -47,9 +47,9 @@ try {
   let r = await rodar(home1);
   assert.equal(r.status, 0, r.stderr);
   const gravados = readFileSync(join(home1, 'blokun-official-miner/miner/enderecos.txt'), 'utf8').split('\n').filter((l) => l.startsWith('blk1'));
-  assert.deepEqual(gravados, lines.slice(1));
+  assert.deepEqual(gravados, lines.slice(1, SERVER_MINING_ADDRESS_COUNT + 1));
   assert.equal(readFileSync(join(home1, 'rodou.txt'), 'utf8').trim(), '100');
-  console.log('  ✓ instala, grava os 100 endereços públicos e inicia o minerador');
+  console.log(`  ✓ instala, grava os 100 endereços públicos e inicia o minerador · comando de ${cmd.length} caracteres`);
 
   mkdirSync(join(home1, 'blokun-official-miner/miner/dados'), { recursive: true });
   writeFileSync(join(home1, 'blokun-official-miner/miner/dados/estado.json'), '{"ok":1}');
