@@ -107,7 +107,11 @@ try {
     n = await testnetNode(d, [`-restorephrasefile=${phf}`, `-walletpassphrasefile=${pf2}`], 'testnet-restored');
     check(n.port, `restored node started: ${n.lines.slice(-3).join(' | ')}`);
     check(!/"seed"/.test(journalText(d)), 'restored wallet: no plaintext seed');
-    check((await n.rpc('getnewaddress')) === addr, 'same derivation: first address matches');
+    check((await n.rpc('getaddressinfo', addr)).ismine === true, 'same derivation: the first address is ours');
+    // Not synced (no relay reachable): restored wallets hand out no address and sign nothing until reconciled.
+    const r = await n.rpc('getnewaddress').then(() => null, (e) => e);
+    check(r && /restored from its phrase/.test(r.message), `getnewaddress must wait: ${r?.message}`);
+    check((await n.rpc('blokun_walletrestore')).pending === true, 'restore pending while not synced');
     await n.stop();
   });
 

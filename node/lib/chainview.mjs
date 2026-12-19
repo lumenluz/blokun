@@ -33,13 +33,13 @@ export function confirmations(chain, height) {
 
 /** Location of a transaction: best chain, mempool, or null. */
 export function locateTx(chain, txidHex) {
-  const height = chain.txLoc.get(txidHex);
+  const height = chain.txLoc?.get(txidHex);
   if (height !== undefined) {
     const entry = chain.entryAt(height);
     const index = entry.txs.findIndex((t) => t.txidHex === txidHex);
     if (index >= 0) return { where: 'block', height, entry, index, t: entry.txs[index] };
   }
-  const m = chain.mempool.get(txidHex);
+  const m = chain.mempool?.get(txidHex);
   if (m) return { where: 'mempool', t: m, time: Math.floor(m.t / 1000) };
   return null;
 }

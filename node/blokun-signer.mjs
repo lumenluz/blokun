@@ -9,7 +9,12 @@
 //   blokun-signer init     -dir=D [-restorephrasefile=F]        (passphrase in env BLOKUN_SIGNER_PASSPHRASE)
 //   blokun-signer phrase   -dir=D
 //   blokun-signer export   -dir=D -network=mainnet -count=1000 [-out=keys.json]
-//   blokun-signer sign     -dir=D -network=mainnet -in=unsigned.json -out=signed.json [-yes]
+//   blokun-signer sign     -dir=D -network=mainnet -in=unsigned.json -out=signed.json [-maxfee=0.1] [-yes]
+//   blokun-signer reconcile -dir=D -network=mainnet -in=reservations.json   (after init -restorephrasefile)
+//
+// The fee shown and checked is computed here from the previous transactions in the package (prevtxs), each hashed
+// against its outpoint: a compromised online node cannot hide a fee. A signer restored from its phrase signs nothing
+// until reconcile loads the node's key reservations (blokun_signerreservations), so no one-time key signs twice.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +26,7 @@ import { seal, open as openBox } from './lib/secretbox.mjs';
 import { deriveAddress, sign } from './lib/wots-native.mjs';
 import { encodeAddress, decodeAddress } from './lib/addr.mjs';
 import { networkParams } from './lib/networks.mjs';
-import { amountText } from './lib/amount.mjs';
+import { amountText, parseAmount } from './lib/amount.mjs';
 
 installRuntime();
 const { deriveMaster, seedToPhrase, phraseToSeed } = await import('../src/core/seed.js');
@@ -34,9 +39,10 @@ const die = (m) => { console.error(`error: ${m}`); process.exit(1); };
 if (!opt.dir) die('-dir=<signer directory> is required');
 const journal = new Journal(join(opt.dir, 'signer.log'));
 await journal.acquireWriter().catch(error => die(error.message));
-const state = { box: null, used: new Map(), exported: 0 };
+const state = { box: null, used: new Map(), exported: 0, restored: false, reconciled: false };
 for (const r of journal.read()) {
-  if (r.t === 'init') state.box = r.box;
+  if (r.t === 'init') { state.box = r.box; state.restored = !!r.restored; }
+  if (r.t === 'reconciled') state.reconciled = true;
   if (r.t === 'export') state.exported = Math.max(state.exported, r.to);
   if (r.t === 'sign') {
     for (const i of r.keys) {
@@ -62,8 +68,9 @@ const net = () => networkParams(opt.network ?? 'mainnet', opt.network === 'regte
 if (cmd === 'init') {
   if (state.box) die('already initialised');
   const seed = opt.restorephrasefile ? await phraseToSeed(readFileSync(opt.restorephrasefile, 'utf8')) : new Uint8Array(randomBytes(32));
-  journal.appendSync({ t: 'init', box: seal(seed, passphrase()), c: Date.now() });
+  journal.appendSync({ t: 'init', box: seal(seed, passphrase()), restored: opt.restorephrasefile ? true : undefined, c: Date.now() });
   console.log('Signer created. Write down the phrase (blokun-signer phrase) and keep it offline.');
+  if (opt.restorephrasefile) console.log('Restored: before signing, load the node\'s key reservations: blokun-cli blokun_signerreservations > r.json, then blokun-signer reconcile -in=r.json');
 } else if (cmd === 'phrase') {
   const { seed } = await unlock();
   console.log(await seedToPhrase(seed));
@@ -79,8 +86,28 @@ if (cmd === 'init') {
   const text = JSON.stringify(keys);
   if (opt.out) writeFileAtomic(opt.out, text, 0o644); else console.log(text);
   if (opt.out) console.log(`exported ${count} addresses (index ${from}..${from + count - 1}) to ${opt.out}. Import with blokun_importsignerkeys.`);
+} else if (cmd === 'reconcile') {
+  if (!opt.in) die('-in=reservations.json is required (from blokun_signerreservations on the watch-only node)');
+  const r = JSON.parse(readFileSync(opt.in, 'utf8'));
+  const n = net();
+  if (r.format !== 'blokun-signer-reservations-v1') die('not a blokun-signer-reservations-v1 file');
+  if (r.network !== n.id) die(`file is for ${r.network}, signer runs ${n.id}`);
+  if (!Array.isArray(r.entries)) die('entries missing');
+  const byTx = new Map();
+  for (const e of r.entries) {
+    if (!Number.isSafeInteger(e?.index) || e.index < 0 || e.index > 0xffffffff || typeof e.txid !== 'string' || !/^([0-9a-f]{64}|external)$/.test(e.txid)) die(`bad entry ${JSON.stringify(e)}`);
+    const bound = state.used.get(e.index);
+    if (bound && bound !== e.txid) die(`key ${e.index}: the signer bound it to ${bound}, the node to ${e.txid}. Two transactions for one one-time key: stop and investigate before signing anything.`);
+    if (bound) continue;
+    if (!byTx.has(e.txid)) byTx.set(e.txid, []);
+    byTx.get(e.txid).push(e.index);
+  }
+  for (const [txid, keys] of byTx) journal.appendSync({ t: 'sign', txid, keys, reconciled: true, c: Date.now() });
+  journal.appendSync({ t: 'reconciled', height: Number.isSafeInteger(r.height) ? r.height : null, keys: r.entries.length, c: Date.now() });
+  console.log(`reconciled: ${r.entries.length} reserved keys (${[...byTx.values()].reduce((s, k) => s + k.length, 0)} new) at node height ${r.height}. Signing enabled.`);
 } else if (cmd === 'sign') {
   if (!opt.in || !opt.out) die('-in=unsigned.json and -out=signed.json are required');
+  if (state.restored && !state.reconciled) die('this signer was restored from its phrase: run blokun-signer reconcile with the node\'s blokun_signerreservations first (otherwise a one-time key could sign twice)');
   const pkg = JSON.parse(readFileSync(opt.in, 'utf8'));
   const n = net();
   if (pkg.format !== 'blokun-unsigned-v1') die('not a blokun-unsigned-v1 file');
@@ -106,12 +133,32 @@ if (cmd === 'init') {
     const bound = state.used.get(inp.index);
     if (bound && bound !== pkg.txid) die(`key ${inp.index} already signed ${bound}; refusing to sign a different transaction (one-time key)`);
   }
-  const ours = new Set(pkg.inputs.map((x) => decodeAddress(n, x.address).hex));
-  console.log(`Transaction ${pkg.txid}\n  fee ${amountText(pkg.fee)} BLUN\n  outputs:`);
-  for (const o of tx.outputs) {
-    const hex = toHex(o.addr);
-    console.log(`    ${amountText(o.value).padStart(20)} BLUN → ${encodeAddress(n, o.addr, o.type)}${ours.has(hex) ? '  (input address!)' : ''}`);
+  // Value of every input, proven from the transaction that created it (never from the package's own numbers).
+  if (!pkg.prevtxs || typeof pkg.prevtxs !== 'object') die('package has no prevtxs: update blokund (0.6.0 or later) so the signer can compute the fee itself');
+  let totalIn = 0n;
+  for (const [i, inp] of tx.inputs.entries()) {
+    const ptxid = toHex(inp.prevTxid);
+    const hex = pkg.prevtxs[ptxid];
+    if (typeof hex !== 'string') die(`input ${i}: previous transaction ${ptxid} missing from prevtxs`);
+    let prev;
+    try { const b = fromHex(hex); const d = decodeTx(b); if (d.off !== b.length) throw new Error('trailing bytes'); prev = d.tx; } catch (e) { die(`input ${i}: previous transaction does not decode (${e.message})`); }
+    if (toHex(await txidOf(prev)) !== ptxid) die(`input ${i}: previous transaction does not hash to ${ptxid}`);
+    const out = prev.outputs[inp.prevIndex];
+    if (!out) die(`input ${i}: previous transaction has no output ${inp.prevIndex}`);
+    if (toHex(out.addr) !== decodeAddress(n, pkg.inputs[i].address).hex) die(`input ${i}: the output belongs to another address`);
+    totalIn += BigInt(out.value);
   }
+  const totalOut = tx.outputs.reduce((sum, o) => sum + BigInt(o.value), 0n);
+  if (totalOut > totalIn) die('outputs exceed inputs');
+  const fee = totalIn - totalOut;
+  if (pkg.fee != null && BigInt(pkg.fee) !== fee) die(`the package says fee ${amountText(pkg.fee)} BLUN, the transaction pays ${amountText(fee)} BLUN: refusing`);
+  let maxFee;
+  try { maxFee = parseAmount(opt.maxfee ?? '0.1', { allowZero: true }); } catch { die('-maxfee must be a BLUN amount'); }
+  if (fee > maxFee) die(`fee ${amountText(fee)} BLUN is above -maxfee=${amountText(maxFee)}: refusing (raise -maxfee only if intended)`);
+  const ours = new Set(pkg.inputs.map((x) => decodeAddress(n, x.address).hex));
+  for (const o of tx.outputs) if (ours.has(toHex(o.addr))) die(`an output pays ${encodeAddress(n, o.addr, o.type)}, an input address: its one-time key is being spent now, so that output would be stuck (refusing)`);
+  console.log(`Transaction ${pkg.txid}\n  inputs  ${amountText(totalIn)} BLUN (${tx.inputs.length}, values proven from prevtxs)\n  fee     ${amountText(fee)} BLUN\n  outputs:`);
+  for (const o of tx.outputs) console.log(`    ${amountText(o.value).padStart(20)} BLUN → ${encodeAddress(n, o.addr, o.type)}`);
   if (!opt.yes) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Sign? Type "sign" to confirm: ');
@@ -128,7 +175,7 @@ if (cmd === 'init') {
   writeFileAtomic(opt.out, JSON.stringify({ format: 'blokun-signed-v1', network: n.id, txid: pkg.txid, hex: toHex(signed) }), 0o644);
   console.log(`signed → ${opt.out}. Submit with: blokun-cli blokun_submitsigned ${pkg.txid} <hex>`);
 } else {
-  die('commands: init | phrase | export | sign');
+  die('commands: init | phrase | export | sign | reconcile');
 }
 journal.close();
 if (!existsSync(opt.dir)) die('signer directory missing');

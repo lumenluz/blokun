@@ -1,5 +1,20 @@
 # blokund changelog
 
+## 0.6.0 — 19 Dec 2026
+
+Signer and restore hardening. The protocol and consensus rules are unchanged.
+
+* **The offline signer computes the fee itself (H-02).** `blokun_createunsigned` now includes `prevtxs`; `blokun-signer`
+  verifies each previous transaction against its outpoint and shows the input total and fee it computed. It refuses
+  a wrong `fee` field, a fee above `-maxfee` (default 0.1 BLUN) and outputs to an input address. Packages without
+  `prevtxs` (blokund before 0.6.0) are refused.
+* **Restored signer:** signs nothing until `blokun-signer reconcile` loads `blokun_signerreservations` from the node.
+* **Restored hot wallet:** no addresses and no signing until synced, `-restorewait` seconds (default 120) of
+  watching the network, and a full re-scan of keys and used keys (`blokun_walletrestore`). Before, a wallet restored
+  on a fresh data directory scanned an empty chain and could hand out or spend a key the old wallet had used.
+* **`blokun_createunsigned` has the hot path's checks:** live inputs, unbound keys, 64,000-byte limit.
+* **`backupwallet` is atomic and consistent** (under the wallet lock; temp file, fsync, rename; mode 600).
+
 ## 0.5.0 — 19 Dec 2026
 
 Health signal and RPC hardening. The protocol and consensus rules are unchanged.

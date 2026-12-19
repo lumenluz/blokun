@@ -28,7 +28,8 @@ import { seal, open as openBox } from './secretbox.mjs';
 import { Journal } from './storage.mjs';
 import { encodeAddress } from './addr.mjs';
 import { RpcError, RPC } from './errors.mjs';
-import { confirmations, prevOutput } from './chainview.mjs';
+import { confirmations, prevOutput, locateTx } from './chainview.mjs';
+import { openSync, writeSync, fsyncSync, closeSync, renameSync, readFileSync } from 'node:fs';
 
 export const MAX_TX_BYTES = 64_000;          // < 65,535 (u16 length in blocks) and < relay limit (90,000 base64 chars)
 export const MAX_OUTPUTS = 255;
@@ -109,8 +110,12 @@ export class ExchangeWallet {
           lockAfterBirth = true;
         } else secret = { enc: false, seed: toHex(seed) };
         this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret });
+        if (restoreSeed) this.#commitSync({ t: 'restore', c: now() });
         if (passphrase || restoreSeed) await this.#unlockWith(seed);
         if (restoreSeed) await this.rescanKeys();
+        // Encrypted restore: derive the rescan window now, while the seed is in memory, so the reconciliation
+        // after sync can finish while the wallet is locked (see reconcileRestore).
+        if (restoreSeed && passphrase) await this.topUpKeypool(Math.max(this.policy.keypool, RESCAN_GAP));
       }
     }
     if (lockAfterBirth) {
@@ -165,6 +170,8 @@ export class ExchangeWallet {
         break;
       case 'signed': { const i = this.intents.get(r.txid); if (i) i.signedHex = r.hex; break; }
       case 'spentelsewhere': this.used.set(r.a, r.txid ?? 'external'); break;
+      case 'restore': this.restorePending = true; break; // restored from the phrase: no signing or addresses until reconciled
+      case 'reconciled': this.restorePending = false; this.reconciledAt = r.h; break;
       default: throw new Error(`journal: unknown record type ${r.t}`);
     }
   }
@@ -230,6 +237,36 @@ export class ExchangeWallet {
     if (!this.master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Error: Please enter the wallet passphrase with walletpassphrase first.');
   }
 
+  /**
+   * A wallet restored from its phrase does not know yet which one-time keys the old wallet used: the chain was not
+   * synced when it was restored, and a payment the old wallet signed may still be in the relays' mempool. Signing
+   * or handing out an address before the node has synced and re-scanned could reuse a key, so both wait.
+   */
+  #needReconciled() {
+    if (this.restorePending) throw werr(RPC.WALLET_ERROR, 'Wallet restored from its phrase: waiting until the node is synced and has re-scanned the chain and mempool for used keys (blokun_walletrestore shows progress). No payment is signed and no address is handed out before that, so no one-time key is reused.');
+  }
+
+  /**
+   * Finishes a restore once the node is synced: rescans the keys (gap limit) against the full chain and marks every key
+   * spent on chain or in the mempool. With a locked wallet the rescan uses the keys derived at restore; if the old
+   * wallet used keys beyond that window, it waits for walletpassphrase. Returns { done, reason? }.
+   */
+  async reconcileRestore() {
+    if (!this.restorePending) return { done: true };
+    if (this.master) await this.rescanKeys();
+    else {
+      let lastSeen = -1, maxIndex = -1;
+      for (const [a, k] of this.keys) { maxIndex = Math.max(maxIndex, k.index); if (this.seen.has(a)) lastSeen = Math.max(lastSeen, k.index); }
+      if (lastSeen + RESCAN_GAP > maxIndex) return { done: false, reason: `key ${lastSeen} was used; unlock the wallet (walletpassphrase) so the rescan can derive past index ${maxIndex}` };
+      this.syncUsedFromChain();
+    }
+    await this.exclusive(() => {
+      this.syncUsedFromChain();
+      this.#commitSync({ t: 'reconciled', h: this.chain.height, c: now() });
+    });
+    return { done: true };
+  }
+
   async backupPhrase() { this.#needKeys(); return seedToPhrase(this.seedBytes); }
 
   // ---------------------------------------------------------------- addresses
@@ -284,6 +321,7 @@ export class ExchangeWallet {
     if (this.watchOnly) {
       return this.exclusive(() => { const a = this.#reserveImported(kind, label); return { addrHex: a, text: encodeAddress(this.net, fromHex(a)) }; });
     }
+    this.#needReconciled();
     return this.exclusive(async () => {
       for (;;) {
         let addrHex = this.pool[0];
@@ -508,6 +546,7 @@ export class ExchangeWallet {
    */
   async send({ outputs, requestId = null, subtractFeeFrom = [], kind = 'send', inputsFilter = null, maxInputs = this.policy.maxInputs }, broadcast) {
     this.#needKeys();
+    this.#needReconciled();
     return this.exclusive(async () => {
       const requestDigest = requestId == null ? undefined : this.#requestDigest(kind, outputs, subtractFeeFrom);
       const existing = this.#priorRequest(requestId, requestDigest, kind);
@@ -562,9 +601,8 @@ export class ExchangeWallet {
     return { picked, outs, fee, change };
   }
 
-  async #commitAndSign({ picked, outs, fee, change }, { requestId, requestDigest, kind }, broadcast) {
-    // Re-check every input against the live chain state (not the coins cache) and every key,
-    // right before committing: a wrong input here would burn one-time keys for nothing.
+  /** Every input against the live chain state (not the coins cache), right before an intent is committed. */
+  #liveCheck(picked) {
     const liveSpent = this.chain._mempoolSpent();
     for (const c of picked) {
       const live = this.chain.utxo.get(c.key);
@@ -572,6 +610,14 @@ export class ExchangeWallet {
         this.coinsCache = null;
         throw werr(RPC.WALLET_ERROR, 'Wallet state changed while building the transaction; retry');
       }
+    }
+  }
+
+  async #commitAndSign({ picked, outs, fee, change }, { requestId, requestDigest, kind }, broadcast) {
+    // Re-check every input against the live chain state (not the coins cache) and every key,
+    // right before committing: a wrong input here would burn one-time keys for nothing.
+    this.#liveCheck(picked);
+    for (const c of picked) {
       const k = this.keys.get(c.addrHex);
       if (!k) throw werr(RPC.WALLET_ERROR, 'internal: input not owned');
       if (this.used.has(c.addrHex)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
@@ -664,6 +710,12 @@ export class ExchangeWallet {
         && (this.intents.has(c.txid) || c.confirmations >= this.policy.spendMinConf)
         && this.imported.get(c.addrHex)?.index != null && !this.used.has(c.addrHex));
       const plan = this.#select(coins, outputs, [], 'send');
+      // Same checks as the hot path (#commitAndSign): live inputs, keys not bound, size limit.
+      this.#liveCheck(plan.picked);
+      for (const c of plan.picked) if (this.used.has(c.addrHex)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
+      const outs = plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) }));
+      const sizeCheck = encodeTx({ coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.change > 0n ? [...outs, { value: Number(plan.change), type: ADDR_TYPE_WOTS, addr: new Uint8Array(32) }] : outs });
+      if (sizeCheck.length > MAX_TX_BYTES) throw werr(RPC.WALLET_ERROR, `Transaction too large (${sizeCheck.length} bytes)`);
       if (plan.change > 0n) plan.outs.push({ addrHex: this.#reserveImported('change'), type: ADDR_TYPE_WOTS, value: plan.change });
       const tx = { coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) })) };
       const unsigned = encodeTx(tx);
@@ -675,6 +727,13 @@ export class ExchangeWallet {
 
   #unsignedPackage(txid) {
     const i = this.intents.get(txid);
+    // prevtxs: the full transactions that created the inputs. The offline signer hashes each one, checks it is the
+    // outpoint's txid and reads the value and address from it, so the fee it shows is computed, not trusted.
+    const prevtxs = {};
+    for (const [key] of i.inputs) {
+      const t = locateTx(this.chain, key.slice(0, 64))?.t;
+      if (t?.bytes) prevtxs[key.slice(0, 64)] = toHex(t.bytes);
+    }
     return {
       format: 'blokun-unsigned-v1', network: this.net.id, txid, fee: i.fee,
       unsigned: i.unsignedHex,
@@ -682,7 +741,29 @@ export class ExchangeWallet {
         const out = this.chain.allOutputs.get(key.slice(0, 64))?.[Number(key.slice(65))];
         return { outpoint: key, address: encodeAddress(this.net, fromHex(addrHex)), index, value: out?.value ?? null };
       }),
+      prevtxs,
     };
+  }
+
+  /** Key indexes bound to a transaction, for blokun-signer reconcile after the signer is restored from its phrase. */
+  signerReservations() {
+    const entries = [];
+    for (const [a, txid] of this.used) {
+      const index = this.imported.get(a)?.index;
+      if (index != null) entries.push({ index, txid });
+    }
+    entries.sort((x, y) => x.index - y.index);
+    return { format: 'blokun-signer-reservations-v1', network: this.net.id, height: this.chain.height, entries };
+  }
+
+  /** Atomic, consistent copy of the journal (taken under the wallet lock, written to a temp file and renamed). */
+  backupTo(destination) {
+    return this.exclusive(() => {
+      const tmp = `${destination}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+      const fd = openSync(tmp, 'wx', 0o600);
+      try { writeSync(fd, readFileSync(this.journal.file)); fsyncSync(fd); } finally { closeSync(fd); }
+      renameSync(tmp, destination);
+    });
   }
 
   /** Records the signed bytes returned by blokun-signer for an offline intent. */
