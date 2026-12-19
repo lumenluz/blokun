@@ -94,10 +94,9 @@ export class PoolSessao {
 
   pagamentos() {
     const { indice } = this.ctx;
-    if (this.pagamentosTip !== this.chain.tip) {
-      indice.atualizar();
-      this.pagamentosTip = this.chain.tip;
-    }
+    // A validação de partes também atualiza o índice. Confira a ponta do
+    // próprio índice, inclusive quando a rede volta a um bloco já visto.
+    if (indice.hexEm.at(-1) !== this.chain.tipHex) indice.atualizar();
     return indice.primeira;
   }
 

@@ -55,6 +55,7 @@ assert.equal(log.length, 4, 'o novo arquivo encerra o aviso');
 // para verificar o limite tanto antes do candidato quanto na entrega de um molde antigo.
 {
   const chain = fakeChain(Array.from({ length: 9 }, (_, i) => ({ time: 10_000 + 400 * i, pool: true })));
+  chain.tipHex = 'ponta-a';
   const storage = new Map(), pagos = new Map();
   const addr = n => { const a = new Uint8Array(32); a[0] = n; a[1] = 1; return a; };
   let disponiveis = 100, publicados = 0, listas = 0, totalDerivados = 0;
@@ -62,11 +63,15 @@ assert.equal(log.length, 4, 'o novo arquivo encerra o aviso');
     chain, guarda: storage,
     novosEnderecos: async (max) => Array.from({ length: Math.min(max, disponiveis) }, () => ({ tipo: 1, addr: addr(totalDerivados++) })),
   });
-  sessao.ctx = { indice: { atualizar() {}, primeira: pagos } };
+  const indice = { hexEm: [], atualizar() { this.hexEm.push(chain.tipHex); }, primeira: pagos };
+  sessao.ctx = { indice };
   sessao.cadeia = new CadeiaDePartes({ contexto: sessao.ctx });
   sessao.relay = { pronto: true, historicoVisto: 0, publicarLista() { listas++; }, publicarParte() { publicados++; } };
   await Promise.all([sessao._garantirLista(), sessao._garantirLista()]);
   assert.equal(listas, 1, 'dois candidatos simultâneos compartilham a emissão');
+  indice.hexEm.push('ponta-b');
+  sessao.pagamentos();
+  assert.equal(indice.hexEm.at(-1), 'ponta-a', 'o índice acompanha também a volta à ponta anterior');
   const molde = { meta: { raiz: sessao.raiz }, finalizar() { assert.fail('não pode finalizar molde inseguro'); } };
   for (let i = 0; i < 14; i++) pagos.set(chaveEnd(1, addr(i)), chain.height);
   assert.equal(sessao.livres(), 86);
