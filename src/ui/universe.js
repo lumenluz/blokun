@@ -2,7 +2,6 @@ import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
-import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { BlockNetwork } from './block-network.js';
@@ -12,7 +11,7 @@ import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
 import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
-import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
+import { HISTORICO_POOL_INCOMPLETO, PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '../pool/enderecos.js';
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
@@ -87,8 +86,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const mine=h('button',{class:'material-command main-mine','aria-label':t('Mineração'),'aria-pressed':'false',title:t('Iniciar mineração'),onclick:()=>void minerar()},materialIcon('pickaxe',29));
   // ---------- Pool (beta) ----------
   const poolBtn=h('button',{class:'material-command main-pool','aria-label':t('Pool de mineração'),'aria-expanded':'false',title:t('Pool de mineração'),onclick:()=>togglePool()},materialIcon('pool',27));
-  const poolEl={status:h('span',{class:'pool-status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},''),barra:h('i',{}),meta:h('small',{},'')};
+  const poolEl={status:h('span',{class:'pool-status',role:'status'}),eu:h('b',{},'—'),pool:h('b',{},'—'),partes:h('b',{},'—'),fatia:h('b',{},'—'),estim:h('strong',{class:'pool-estimate-value'},'—'),achados:h('small',{class:'pool-found'},''),barra:h('i',{}),meta:h('small',{},'')};
   const poolGo=h('button',{type:'button',class:'pool-go',onclick:()=>void togglePoolMining()},t('Minerar na pool'));
+  const poolSolo=h('button',{type:'button',class:'link pool-solo',onclick:()=>void toggleMining()},t('Minerar sozinho'));
   const poolCard=h('section',{class:'universe-pool',hidden:true,'aria-label':t('Pool de mineração')},
     h('header',{},materialIcon('pool',24),h('b',{},'Pool Blokun'),h('span',{class:'pool-beta'},'beta'),h('button',{class:'material-command pool-close','aria-label':t('Fechar pool'),onclick:()=>togglePool(false)},'×')),
     h('div',{class:'pool-estimate'},h('small',{},t('se a pool achar o próximo bloco, você recebe ≈')),h('div',{},poolEl.estim,h('small',{},'BLUN')),poolEl.achados),
@@ -96,9 +96,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('div',{},h('small',{},t('sua força')),poolEl.eu),h('div',{},h('small',{},t('força da pool')),poolEl.pool),
       h('div',{},h('small',{},t('suas partes (6 h)')),poolEl.partes),h('div',{},h('small',{},t('sua fatia agora')),poolEl.fatia)),
     h('div',{class:'pool-janela'},h('div',{class:'pool-barra'},poolEl.barra),poolEl.meta),
-    poolGo,poolEl.status,
+    poolGo,poolEl.status,poolSolo,
     h('p',{class:'pool-note'},t('Pagamento direto na carteira · taxa 2%')));
-  let poolOpen=false,poolBusy=false,poolTimer=0;
+  let poolOpen=false,poolBusy=false,poolTimer=0,poolError='';
   function togglePool(open=!poolOpen){
     poolOpen=open;poolCard.hidden=!open;poolBtn.setAttribute('aria-expanded',String(open));
     if(open){closeWallet();refreshPool();if(!poolTimer)poolTimer=setInterval(refreshPool,2000);}
@@ -120,13 +120,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(esperarPonta){
       const faltam=()=>{const rep=ctx.net?.reportedHeight||0;return ctx.net?.connected>0&&rep>0&&chain.height<rep-1;};
       for(let i=0;i<20&&faltam();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(cancelado())return false;}
+      if(faltam())throw Error(t('Sincronize a cadeia antes de minerar'));
     }
     miningError='';
     return true;
   }
   async function abrirSessao(reiniciar=false){
-    const semPonta=ctx.pool&&ctx.pool.pronta&&!ctx.pool.cadeia?.ponta&&ctx.pool.relay?.historicoVisto>0;
-    if(ctx.pool&&(reiniciar||semPonta)){ctx.pool.parar();ctx.pool=null;}
+    if(ctx.pool&&(reiniciar||(ctx.pool.pronta&&ctx.pool.historicoIncompleto))){ctx.pool.parar();ctx.pool=null;}
     if(ctx.pool)return ctx.pool;
     const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
     const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
@@ -134,49 +134,74 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     await s.iniciar();
     ctx.pool=s;return s;
   }
-  async function togglePoolMining(silencioso=false){
+
+  function mostrarErroPool(e){
+    if(e.message===PAUSA_ENDERECOS||e.message===LIMITE_RESTAURACAO)problemaEnderecos=e.message;
+    poolError=t(e.message);
+    miningError=poolError;
+    refresh();refreshPool();
+  }
+
+  async function togglePoolMining(){
     if(poolBusy)return false;
-    if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return false;}
-    if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return false;}
-    if(!POOL_LIGADA()){if(!silencioso)toast(t('A pool abre em instantes · atualize a página daqui a pouco'),'err');return false;}
-    poolBusy=true;problemaEnderecos='';miningError=t('Conectando à pool…');refresh();refreshPool();
-    let s=null;
+    if(miner.pool&&(miner.running||miningBusy))return toggleMining(true);
+    if(wallet.locked||document.hidden)return false;
+    if(!POOL_LIGADA()){mostrarErroPool(Error(t('A pool abre em instantes · atualize a página daqui a pouco')));return false;}
+    if(miner.running)miner.stop();
+    poolBusy=true;poolError='';problemaEnderecos='';miningError=t('Conectando à pool…');refresh();refreshPool();
+    const cancelado=()=>disposed||wallet.locked;
     try{
-      const prontaCadeia=await esperarCadeia(()=>disposed||wallet.locked,true);
+      const prontaCadeia=await esperarCadeia(cancelado,true);
       if(!prontaCadeia)return false;
       miningError=t('Conectando à pool…');refresh();refreshPool();
-      s=await abrirSessao();
-      for(let i=0;i<90&&!s.pronta;i++){poolEl.status.textContent='Sincronizando…';await new Promise(r=>setTimeout(r,1000));if(disposed)return false;}
-      if(!s.pronta){s.parar();if(ctx.pool===s)ctx.pool=null;throw Error(t('A pool não respondeu a tempo'));}
-      if(!s.cadeia.ponta&&s.relay.historicoVisto>0)throw Error(t('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.'));
-      if(miner.running)miner.stop();
+      let pontaAoAbrir=chain.tipHex;
+      let s=await abrirSessao();
+      const fim=Date.now()+240_000;
+      let progresso=0, prazo=Date.now()+90_000;
+      while(!cancelado()&&(!s.pronta||s.historicoIncompleto)){
+        const partes=s.cadeia.partes.size+s.cadeia.nOrfas+s.cadeia.listas.size;
+        if(partes>progresso){progresso=partes;prazo=Date.now()+90_000;}
+        if(Date.now()>=Math.min(fim,prazo)){
+          throw Error(s.relay.conectado?HISTORICO_POOL_INCOMPLETO:'A pool não respondeu a tempo');
+        }
+        if(s.pronta&&s.historicoIncompleto&&pontaAoAbrir!==chain.tipHex){
+          // Relê as partes que apontavam para blocos ainda desconhecidos.
+          pontaAoAbrir=chain.tipHex;
+          s=await abrirSessao(true);
+          progresso=0;
+        }
+        miningError=s.relay.conectado?t('Sincronizando histórico da pool…'):t('Conectando à pool…');
+        refresh();refreshPool();
+        await new Promise(r=>setTimeout(r,1000));
+      }
+      if(cancelado())return false;
       miner.usarPool(s);
       miningError='';
       await toggleMining(true);
       return !!(miner.running||miningBusy);
     }catch(e){
-      if(e.message===PAUSA_ENDERECOS||e.message===LIMITE_RESTAURACAO)problemaEnderecos=e.message;
-      if(!silencioso)toast(t(e.message),'err');miner.usarPool(null);return false;
+      if(!cancelado())mostrarErroPool(e);
+      return false;
+    }finally{
+      poolBusy=false;
+      if(!poolError)miningError='';
+      refresh();refreshPool();
     }
-    finally{poolBusy=false;if(miningError===t('Conectando à pool…')||miningError.startsWith('Baixando a cadeia:'))miningError='';refresh();refreshPool();}
   }
-  // A picareta minera na pool (padrão: o pequeno soma partes em vez de esperar meses por um bloco).
-  // Se a pool não responder, minera sozinho para não deixar ninguém parado.
   async function minerar(){
     if(poolBusy)return;
-    if(miner.running||miningBusy){miner.usarPool(null);return toggleMining();}
-    if(wallet.locked||document.hidden)return toggleMining();
-    if(await togglePoolMining(true))return;
-    if(disposed||miner.running||miningBusy||problemaEnderecos)return;
-    if(POOL_LIGADA())toast(t('Pool indisponível agora · minerando sozinho'));
-    return toggleMining();
+    if(miner.running||miningBusy)return toggleMining();
+    return togglePoolMining();
   }
   function refreshPool(){
     if(!poolOpen)return;
     const s=ctx.pool,ativo=!!(miner.pool&&miner.running);
-    poolGo.textContent=poolBusy?'Conectando…':ativo?t('Parar'):t('Minerar na pool');poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
+    poolGo.textContent=poolBusy?t('Conectando à pool…'):ativo?t('Parar'):t('Minerar na pool');poolGo.disabled=poolBusy;poolGo.dataset.active=String(ativo);
+    poolSolo.textContent=miner.running&&!miner.pool?t('Parar mineração solo'):t('Minerar sozinho');
+    poolSolo.disabled=poolBusy||miningBusy||ativo;
     poolBtn.dataset.active=String(ativo);
-    if(!s){poolEl.status.textContent=POOL_LIGADA()?t('Mineração em grupo, à prova de quem pula de pool (janela de 6 h).'):t('Abrindo em instantes.');return;}
+    const status=poolError||(poolBusy?miningError:'');
+    if(!s){poolEl.status.textContent=status||(POOL_LIGADA()?t('Mineração em grupo, à prova de quem pula de pool (janela de 6 h).'):t('Abrindo em instantes.'));return;}
     const r=s.resumo();
     poolEl.eu.textContent=ativo?fmtRate(miner.hashrate||0):'—';
     poolEl.pool.textContent=r.forcaPool?fmtRate(r.forcaPool):'—';
@@ -189,8 +214,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     poolEl.meta.textContent=alvo?(r.fracao>=alvo*0.9?`fatia cheia · ~${pct(alvo)}`:`fatia cheia em ~6 h · ~${pct(alvo)}`):t('fatia cheia em ~6 h');
     poolEl.achados.textContent=s.blocosPool?`a pool já achou ${number(s.blocosPool)} bloco${s.blocosPool>1?'s':''} · pagamentos em maturação`:'estimativa';
     poolEl.estim.textContent=(r.estimativaKostab/1e8).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});
-    const faltaHistorico=!s.cadeia.ponta&&s.relay.historicoVisto>0;
-    poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta||faltaHistorico?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
+    poolEl.status.textContent=status||(!s.relay.conectado?t('Conectando à pool…'):!s.pronta||s.historicoIncompleto?t('Sincronizando histórico da pool…'):ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.');
   }
   const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);
@@ -435,17 +459,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(viaPool=false){
     if(disposed||wallet.locked||document.hidden)return;
-    // sem viaPool = solo (a picareta só cai aqui quando a pool não respondeu)
-    if(!viaPool&&miner.pool&&!miner.running&&!miningBusy)miner.usarPool(null);
     if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
     if(miner.running){miner.stop();refresh();return;}
+    if(!viaPool&&miner.pool)miner.usarPool(null);
+    if(!viaPool)problemaEnderecos='';
     miningBusy=true;miningError='';const token=++miningIntent;refresh();
     try{
       const prontaCadeia=await esperarCadeia(()=>disposed||token!==miningIntent||wallet.locked,false);
       if(!prontaCadeia)return;
       if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
       await miner.start({ threads: miningThreads() });
-    }catch(e){miningError=e.message;miner.stop();}
+    }catch(e){if(viaPool)mostrarErroPool(e);else miningError=t(e.message);miner.stop();}
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.blokunOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
@@ -732,7 +756,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   miner.h={onTemplate:()=>{problemaEnderecos='';refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();refreshPool();},
     onShare:(res)=>{if(res.bloco){foundAt=performance.now();rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},t('A pool achou um bloco!')));toast(t('Bloco da pool! Seu pagamento entra em maturação'),'ok');}
       else if(!res.parte&&res.motivo)console.warn('[Blokun/pool] parte recusada:',res.motivo);refreshPool();refresh();},
-    onError:(e)=>{if(e.message===PAUSA_ENDERECOS||e.message===LIMITE_RESTAURACAO)problemaEnderecos=e.message;toast(t(e.message),'err');refreshPool();}};
+    onError:(e)=>{if(miner.pool)mostrarErroPool(e);else toast(t(e.message),'err');}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;

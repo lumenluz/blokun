@@ -8,6 +8,7 @@ import { encodeHeader, compactToTarget, targetToCompact, hashMeetsTarget } from 
 import { sha256 } from '../src/core/hash.js';
 import { extraDaParte, encodeParte, decodeParte } from '../src/pool/parte.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
+import { PoolSessao } from '../src/pool/sessao.js';
 import { listaDe, comListas } from './pool-listas.mjs';
 
 const BLUN = 100_000_000n;
@@ -80,6 +81,33 @@ const resumoCoinbase = async (c) => {
 
 
 const { c: original, todas } = await gerarHistoria(400);
+
+await t('A sessão aguarda o histórico depois de ancorar e minera quando a janela está completa', async () => {
+  const parcial = nova();
+  const antiga = original.ancestrais(original.ponta, 180)[0];
+  const ancora = await parcial.adicionar(antiga.bytes, { ancora: true });
+  assert.equal(ancora.status, 'aceita');
+  const chain = {
+    tip: { height: 8, hash: PREV, header: { time: antiga.header.time } },
+    height: 8, entryAt: () => null, mempool: new Map(),
+    net: { initialReward: Number(50n * BLUN), halvingInterval: 210_000 },
+    nextBits: () => BITS_REDE, medianTimePast: () => antiga.header.time,
+    clock: () => original.ponta.header.time + 30,
+  };
+  const sessao = new PoolSessao({ chain, guarda: new Map() });
+  Object.assign(sessao, {
+    cadeia: parcial, relay: { pronto: true, historicoVisto: 1 },
+    raiz: listaDe([end('m0')]).raiz, raizHex: hex(listaDe([end('m0')]).raiz), livres: () => 100,
+  });
+  await assert.rejects(() => sessao.candidato(), { message: 'A pool está sincronizando o histórico de partes. Tente novamente em instantes.' });
+
+  const completa = nova();
+  for (const bytes of todas.slice(-250)) await completa.adicionar(bytes);
+  await completa.ancorar();
+  sessao.cadeia = completa;
+  const candidato = await sessao.candidato();
+  assert.equal(hex(candidato.meta.anterior), original.ponta.hex);
+});
 
 await t('Aparelho novo com só as últimas 250 partes chega à mesma ponta e à mesma coinbase', async () => {
   const b = nova();

@@ -12,6 +12,7 @@ import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
 import { blocoDaPool, enderecosInsuficientes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
+export const HISTORICO_POOL_INCOMPLETO = 'A pool está sincronizando o histórico de partes. Tente novamente em instantes.';
 // Uma lista recebe um pagamento por bloco da pool enquanto houver parte dela na janela PPLNS (720 partes ≈ 6 h).
 // Se trocar de lista com poucos endereços livres, a lista antiga esgota antes de as partes dela saírem da janela,
 // e o peso que sobra vai para o endereço sem dono (dividir: semDono). Por isso a troca guarda, na lista atual,
@@ -122,6 +123,16 @@ export class PoolSessao {
 
   get pronta() { return !!this.relay?.pronto; }
 
+  get historicoIncompleto() {
+    const c = this.cadeia;
+    if (!c?.ponta) return (this.relay?.historicoVisto ?? 0) > 0;
+    // O relay pode terminar de enviar o histórico enquanto o aparelho só
+    // conseguiu validar um prefixo a partir da âncora. A altura por si só
+    // não prova que há ancestrais para o ajuste e os pagamentos.
+    const necessarias = Math.min(c.ponta.altura + 1, c.zona);
+    return c.ancestrais(c.ponta, necessarias).length < necessarias;
+  }
+
   /** Blocos da cadeia principal achados pela pool (coinbase com o selo BKP1). */
   get blocosPool() {
     let n = 0;
@@ -135,8 +146,11 @@ export class PoolSessao {
   async candidato() {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
-    if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
-    if (this.trocaLista || precisaTrocar(this.livres(), this.reservaCauda())) await this._garantirLista();
+    if (this.historicoIncompleto) throw new Error(HISTORICO_POOL_INCOMPLETO);
+    if (this.trocaLista || precisaTrocar(this.livres(), this.reservaCauda())) {
+      await this._garantirLista();
+      if (this.historicoIncompleto) throw new Error(HISTORICO_POOL_INCOMPLETO);
+    }
     const cand = await montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
     if (!this._enderecosSeguros(cand.meta)) throw enderecosInsuficientes();
     return cand;
