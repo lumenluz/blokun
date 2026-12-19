@@ -813,4 +813,9 @@ export const translations = [
   ["com os 100 maiores", "held by the top 100", "en las 100 mayores"],
   ["Cada endereço do Blokun recebe uma vez (segurança pós-quântica), então uma pessoa costuma ter vários: endereço não é pessoa. Inclui recompensas ainda em maturação.", "Each Blokun address receives once (post-quantum security), so one person usually has several: an address is not a person. Includes rewards still maturing.", "Cada dirección de Blokun recibe una sola vez (seguridad poscuántica), así que una persona suele tener varias: una dirección no es una persona. Incluye recompensas aún en maduración."],
   ["força média de mineração, últimos 144 blocos", "average mining power, last 144 blocks", "potencia media de minería, últimos 144 bloques"],
+  ["Lista de endereços para receber","Address list for receiving","Lista de direcciones para recibir"],
+  ["Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.","Creates 150 new addresses from this wallet, for anyone who needs a list (for example, the pool fee). Use them in order: each address receives once.","Genera 150 direcciones nuevas de esta billetera, para quien necesita una lista (por ejemplo, la comisión de la pool). Úsalas en orden: cada dirección recibe una vez."],
+  ["Gerar lista (150 endereços)","Create list (150 addresses)","Generar lista (150 direcciones)"],
+  ["Gerando {done} de {total}…","Creating {done} of {total}…","Generando {done} de {total}…"],
+  ["Lista pronta: enderecos-lista.txt","List ready: enderecos-lista.txt","Lista lista: enderecos-lista.txt"],
 ];

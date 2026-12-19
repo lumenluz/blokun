@@ -39,6 +39,27 @@ export async function carregarListaTaxa(texto, impressaoEsperada) {
   return { lista, impressao };
 }
 
+/**
+ * Carrega a lista da taxa em partes (original + continuações), cada uma com a sua impressão digital.
+ * Devolve uma lista única, na ordem de uso, recusando endereço repetido entre as partes.
+ */
+export async function carregarListasTaxa(partes) {
+  const lista = [];
+  const vistos = new Set();
+  const impressoes = [];
+  for (const [texto, impressao] of partes) {
+    const parte = await carregarListaTaxa(texto, impressao);
+    for (const e of parte.lista) {
+      const k = chaveEnd(e.tipo, e.addr);
+      if (vistos.has(k)) throw new Error('Endereço repetido na lista da taxa');
+      vistos.add(k);
+      lista.push(e);
+    }
+    impressoes.push(parte.impressao);
+  }
+  return { lista, impressoes };
+}
+
 // ---------- índice de endereços pagos na cadeia principal ----------
 
 /**

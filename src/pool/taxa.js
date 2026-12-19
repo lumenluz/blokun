@@ -106,3 +106,16 @@ blk1ahc6t6bfhhutra4w6s6ghyeccy6van7biziscx3urylel7af3vsww3ihe3ca
 blk1ag2pcvtztfzgddhhuhimcchrlo5kd56yruilfjskh3r3iltqbrdlbguznega
 `;
 export const TAXA_IMPRESSAO = 'f452c028645dc88eb94e015846bca40222c480697bb4e3d24e57f45160312e69';
+
+// Continuações da lista (mais endereços da mesma carteira, na mesma ordem de uso). A regra não muda:
+// a taxa vai para o PRIMEIRO endereço ainda não pago da lista inteira (a original seguida das continuações).
+// Enquanto a lista original tiver endereço livre, versões antigas e novas escolhem exatamente o mesmo
+// endereço; quando ela acabar, as versões antigas param ("lista da taxa esgotada") e as novas seguem.
+// Cada continuação tem a sua impressão digital SHA-256, conferida antes de usar.
+export const TAXA_CONTINUACOES = [];
+
+/** Todas as partes da lista, em ordem de uso: [texto, impressão]. */
+export const TAXA_PARTES = () => [[TAXA_LISTA, TAXA_IMPRESSAO], ...TAXA_CONTINUACOES.map((c) => [c.texto, c.impressao])];
+/** Texto de todos os endereços, em ordem (para painéis e ferramentas que só leem). */
+export const TAXA_TEXTO_COMPLETO = () => TAXA_PARTES().map(([texto]) => texto.trim()).join('\n');
+

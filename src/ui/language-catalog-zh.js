@@ -1100,4 +1100,9 @@ export const zhHansTranslations = [
   ["Cadeias de hash de uma assinatura W-OTS+: a assinatura revela um ponto de cada cadeia e qualquer pessoa confere aplicando o hash até a chave pública","W-OTS+ 签名的哈希链：签名公开每条链上的一个点，任何人都可以继续哈希直到公钥来验证"],
   ["Era quântica","量子时代"],
   ["Hoje vs Blokun","现在 vs Blokun"],
+  ["Lista de endereços para receber","收款地址列表"],
+  ["Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.","从此钱包生成 150 个新地址，供需要地址列表的人使用（例如矿池手续费）。请按顺序使用：每个地址只接收一次。"],
+  ["Gerar lista (150 endereços)","生成列表（150 个地址）"],
+  ["Gerando {done} de {total}…","正在生成 {done}/{total}…"],
+  ["Lista pronta: enderecos-lista.txt","列表已就绪：enderecos-lista.txt"],
 ];
