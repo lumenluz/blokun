@@ -350,6 +350,9 @@ await test('reconexão de quem já tem cadeia pede só a janela recente (cota do
   for (const ev of r.events) ev.tags[0][1] = probe.tag;
   const { toBase64 } = await import('../src/core/bytes.js');
   r.events = await Promise.all(r.events.map((ev) => makeEvent(sk, ev.kind, ev.tags, ev.content, ev.created_at)));
+  // Só os eventos originais contam na medição: Q também republica os blocos que tem no mesmo relay falso
+  // (com horário atual), e contar esses eventos tornava o teste instável.
+  const originais = [...r.events];
   // Q já tem os 40 primeiros blocos e reconecta
   const Q = { now: P.now };
   Q.chain = await new Chain(memoryChainStore(), { net: NET2, clock: () => Q.now }).init();
@@ -364,7 +367,7 @@ await test('reconexão de quem já tem cadeia pede só a janela recente (cota do
   assert.ok(await waitFor(() => Q.chain.tipHex === P.chain.tipHex, 30000), `Q parou na altura ${Q.chain.height} de ${P.chain.height}`);
   assert.ok(reqs.length >= 1 && Number.isSafeInteger(reqs[0].since), 'a primeira assinatura de quem já tem cadeia leva since');
   assert.equal(reqs[0].since, Q.chain.entryAt(40).header.time - 6 * 3600);
-  const lidos = r.events.filter((ev) => r.match(reqs[0], ev)).length;
+  const lidos = originais.filter((ev) => r.match(reqs[0], ev)).length;
   assert.ok(lidos < 80, `leu ${lidos} de 80 blocos`);
   // aparelho novo (sem cadeia) continua pedindo tudo
   const Z = { now: P.now };

@@ -45,7 +45,10 @@ try {
   while (blocos < 2) {
     now.t += 4;
     // depois da queda do relay 1, espera o relay 2 terminar de sincronizar (o minerador real faz o mesmo)
-    for (let i = 0; i < 100 && !A.pronta; i++) await new Promise((r) => setTimeout(r, 100));
+    const t0 = Date.now();
+    for (let i = 0; i < 600 && !A.pronta; i++) await new Promise((r) => setTimeout(r, 100));
+    if (Date.now() - t0 > 2000) console.log(`   (pool voltou a ficar pronta em ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    assert.ok(A.pronta, 'a pool voltou a ficar pronta em até 60 s depois da queda do relay 1');
     const cand = await A.candidato();
     const hb = cand.cabecalho.slice();
     for (let k = 0; ; k++) {
