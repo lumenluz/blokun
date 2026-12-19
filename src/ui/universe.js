@@ -275,7 +275,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     return button;
   }
 
-  // Os mesmos 100 endereços públicos de mineração do computador (reaproveitados enquanto houver 20 livres).
+  // Endereços públicos de mineração do computador: o mesmo conjunto só é reaproveitado enquanto nenhum deles recebeu nada.
+  // Depois que algum recebeu, o minerador já reservou endereços dele para listas da pool, então um download novo traz um conjunto novo.
   async function miningAddresses(owner) {
     let lines = owner.pcMiningAddresses;
     const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
@@ -293,7 +294,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
           return true;
         } catch { return false; }
       }));
-      reusable = checks.every(Boolean) && free >= 20;
+      reusable = checks.every(Boolean) && free === MINING_ADDRESS_COUNT;
     }
     if (!reusable) {
       lines = [];
@@ -329,7 +330,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         else toast(nextStep, 'ok');
       } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
     } catch (error) {
-      if (note) note.textContent = t('Windows · ZIP com 100 endereços');
+      if (note) note.textContent = t('Windows · ZIP com 300 endereços');
       toast(t(error.message), 'err');
     } finally {
       pcMinerBusy = false;
@@ -408,7 +409,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
 
   function pcMinerPanel() {
-    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 100 endereços'));
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 300 endereços'));
     const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
     return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),

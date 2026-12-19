@@ -11,7 +11,7 @@ const expected = (await readFile(archive + '.sha256', 'utf8')).split(' ')[0];
 assert.equal(createHash('sha256').update(base).digest('hex'), expected);
 assert.throws(() => poolZipWithAddresses(new Uint8Array(64), []), /inválido/);
 
-assert.equal(MINING_ADDRESS_COUNT, 100);
+assert.equal(MINING_ADDRESS_COUNT, 300);
 const addresses = await Promise.all(Array.from({ length: MINING_ADDRESS_COUNT }, (_, index) => {
   const address = createHash('sha256').update('fixture-offline-' + index).digest();
   return addressToText(address);

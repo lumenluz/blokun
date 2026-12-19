@@ -5,7 +5,7 @@ import { toHex, fromHex } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { compactToTarget, workOf, hashMeetsTarget } from '../core/block.js';
 import { blockReward } from '../core/params.js';
-import { CadeiaDePartes } from './cadeia-partes.js';
+import { CadeiaDePartes, PARAMS_POOL } from './cadeia-partes.js';
 import { criarContexto, carregarListaTaxa, carregarListasTaxa, montarCandidato, chaveEnd } from './rede.js';
 import { encodeLista } from './parte.js';
 import { PoolRelay } from './transporte.js';
@@ -13,7 +13,12 @@ import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
 const TAMANHO_LISTA = 100;
-const TROCAR_COM = 10; // publica lista nova quando sobram menos de 10 endereços livres
+const TROCAR_COM = 10; // mínimo de endereços livres guardados na lista atual (ver reservaCauda)
+const RESERVA_MAX = 90;
+// Uma lista recebe um pagamento por bloco da pool enquanto houver parte dela na janela PPLNS (720 partes ≈ 6 h).
+// Se trocar de lista com poucos endereços livres, a lista antiga esgota antes de as partes dela saírem da janela,
+// e o peso que sobra vai para o endereço sem dono (dividir: semDono). Por isso a troca guarda, na lista atual,
+// endereços para todos os blocos da pool esperados na janela (contados nas últimas 6 h, com folga de 50%).
 
 export class PoolSessao {
   /**
@@ -50,7 +55,7 @@ export class PoolSessao {
       const r = await this.cadeia.adicionarLista(bytes);
       if (r.status === 'inválida') bytes = null;
     }
-    if (!bytes || this.livres(bytes) < TROCAR_COM) {
+    if (!bytes || this.livres(bytes) < this.reservaCauda()) {
       const enderecos = await this.novosEnderecos(TAMANHO_LISTA);
       bytes = encodeLista(enderecos);
       await this.cadeia.adicionarLista(bytes);
@@ -60,6 +65,21 @@ export class PoolSessao {
     this.raiz = await sha256(bytes);
     this.raizHex = toHex(this.raiz);
     await this.relay.publicarLista(bytes);
+  }
+
+  /** Endereços que a lista em uso precisa guardar para pagar as partes dela que ainda estão na janela. */
+  reservaCauda() {
+    const tip = this.chain.tip;
+    if (!tip?.header) return TROCAR_COM;
+    const desde = tip.header.time - PARAMS_POOL.janela * PARAMS_POOL.tempoParte;
+    let n = 0;
+    for (let h = this.chain.height; h >= 1; h--) {
+      const e = this.chain.entryAt(h);
+      if (!e?.header || e.header.time < desde) break;
+      const ex = e.txs?.[0]?.tx?.coinbase?.extra;
+      if (ex && ex.length === 36 && ex[0] === 66 && ex[1] === 75 && ex[2] === 80 && ex[3] === 49) n++;
+    }
+    return Math.min(RESERVA_MAX, Math.max(TROCAR_COM, Math.ceil(n * 1.5) + 5));
   }
 
   /** Quantos endereços da lista ainda não receberam nada. */
@@ -86,7 +106,7 @@ export class PoolSessao {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
     if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
-    if (this.livres() < TROCAR_COM) await this._garantirLista();
+    if (this.livres() < this.reservaCauda()) await this._garantirLista();
     return montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
   }
 

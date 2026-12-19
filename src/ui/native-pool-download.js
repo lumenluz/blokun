@@ -1,5 +1,5 @@
 const ZIP_NAME = 'blokun-minerador-pool-windows-x64.zip';
-export const MINING_ADDRESS_COUNT = 100;
+export const MINING_ADDRESS_COUNT = 300; // 3 listas de 100: a pool troca de lista guardando endereços para a cauda da janela
 
 export function poolZipChecksum() {
   const hash = document.querySelector('meta[name="blokun-pool-zip-sha256"]')?.content;

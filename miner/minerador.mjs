@@ -227,13 +227,17 @@ async function mine(addresses) {
       store.set('pool.' + key, value);
     },
   };
+  // Endereços do enderecos.txt que ainda não entraram em nenhuma lista da pool nem receberam nada.
+  function livresNoArquivo() {
+    const used = new Set([...(state.reserved ?? []), ...pendingReservations]);
+    for (const outputs of chain.allOutputs.values()) for (const output of outputs) used.add(toHex(output.addr));
+    return [...addresses.keys()].filter(hex => !used.has(hex));
+  }
   const pool = new PoolSessao({
     chain, sk: sync.sk, guarda: poolStore, ...relaysTeste,
     async novosEnderecos(count) {
-      const used = new Set(state.reserved ?? []);
-      for (const outputs of chain.allOutputs.values()) for (const output of outputs) used.add(toHex(output.addr));
-      const free = [...addresses.keys()].filter(hex => !used.has(hex)).slice(0, count);
-      if (free.length < 20) throw new Error('Poucos endereços livres. Baixe enderecos.txt novamente na carteira.');
+      const free = livresNoArquivo().slice(0, count);
+      if (free.length < 20) throw new Error('Endereços livres acabando: a pool pausou para não perder a sua parte. Na carteira, baixe os endereços de novo (vem um conjunto novo), substitua enderecos.txt e reinicie.');
       pendingReservations = free;
       return free.map(hex => ({ tipo: 1, addr: addresses.get(hex) }));
     },
@@ -340,6 +344,12 @@ async function mine(addresses) {
     sample = { at: now, hashes };
     const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.relay.confirmadas + ' partes confirmadas pelo relay';
     log(line);
+    // Contador de endereços: a lista em uso troca quando sobram poucos; para a próxima lista são precisos 100 no arquivo.
+    try {
+      const naLista = pool.listaBytes ? pool.livres() : 0, reserva = pool.reservaCauda(), noArquivo = livresNoArquivo().length;
+      log('Endereços · lista atual: ' + naLista + ' livres (troca com ' + reserva + ') · enderecos.txt: ' + noArquivo + ' livres');
+      if (noArquivo < 100 && naLista < reserva + 30) log('ATENÇÃO: os endereços vão acabar. Na carteira, baixe os endereços de novo (vem um conjunto novo), substitua enderecos.txt e reinicie.');
+    } catch { /* contador é só informativo */ }
   }, 15_000);
   await refresh();
   if (usarGpu) await new Promise(() => {}); // a placa trabalha pelo motor; os temporizadores mantêm o processo
