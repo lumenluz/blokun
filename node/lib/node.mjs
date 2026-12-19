@@ -1,5 +1,6 @@
 // blokund · the node: consensus chain + relay sync + wallet + history.
 
+import { VerifiedBlocks } from './verified.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -44,6 +45,10 @@ export class BlokunNode {
       this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
       await this.wallet.journal.acquireWriter();
     }
+    // Blocks this node validated before (signatures included) are not re-verified at load (see verified.mjs).
+    this.verified = new VerifiedBlocks(join(cfg.datadir, 'blocks', 'verified.json'), net.id, { ignore: cfg.reverify, log: this.log });
+    this.chain.assumeValid = (hex, bytes) => this.verified.check(hex, bytes);
+    const t0 = Date.now();
     let lastLog = 0;
     await this.chain.init({
       onProgress: (done, total, phase) => {
@@ -53,6 +58,9 @@ export class BlokunNode {
     const pinned = GENESIS[net.name];
     if (pinned && this.chain.genesisHex !== pinned) throw new Error(`Genesis mismatch: computed ${this.chain.genesisHex}, expected ${pinned}. Consensus code differs from the network.`);
     this.log('info', `${net.label} · genesis ${this.chain.genesisHex.slice(0, 16)}… · height ${this.chain.height}`);
+    this.chain.assumeValid = null; // only for blocks loaded from disk; everything received from now on is verified
+    { const v = this.verified.stats; if (v.trusted || v.mismatch) this.log('info', `Loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s · ${v.trusted} blocks validated earlier by this node (signatures not re-checked), ${v.unknown + v.mismatch} verified in full${v.mismatch ? ` (${v.mismatch} changed on disk since they were validated)` : ''}`); }
+    try { this.verified.save(this.chain); } catch (e) { this.log('warn', `verified.json: ${e.message}`); }
 
     if (cfg.bootstrap && existsSync(cfg.bootstrap)) {
       try {
@@ -80,6 +88,7 @@ export class BlokunNode {
     }
 
     this.chain.onChange((ev) => this.#onChain(ev));
+    this.#every(60_000, () => this.verified.save(this.chain));
     const kv = new KV(join(cfg.datadir, 'relays.json'));
     if (cfg.relays.length) {
       // A server verifies third-party payments on worker threads: a larger budget than the phone app.
@@ -306,6 +315,7 @@ export class BlokunNode {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.sync?.destroy();
+    try { if (this.chain && this.verified) this.verified.save(this.chain); } catch (e) { this.log('warn', `verified.json: ${e.message}`); }
     this.wallet?.close();
     await this.derivePool?.close().catch(() => {});
     this.blocks?.close();

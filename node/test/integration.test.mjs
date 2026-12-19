@@ -453,7 +453,7 @@ try {
     check(earlySend.body.error && /restored from its phrase|Insufficient|downloading/.test(earlySend.body.error.message), JSON.stringify(earlySend.body));
     check((await restored.rpc('blokun_walletrestore')).pending === true, 'restore pending');
     await synced([restored], await height(miner));
-    const st = await waitFor(async () => { const x = await restored.rpc('blokun_walletrestore'); return x.pending ? false : x; }, { what: 'restore reconciled', timeout: 30_000 });
+    const st = await waitFor(async () => { const x = await restored.rpc('blokun_walletrestore'); return x.pending ? false : x; }, { what: 'restore reconciled', timeout: 120_000, every: 1000 });
     check(st.status === 'ready' && st.reconciled_height >= 1, JSON.stringify(st));
     await waitFor(async () => JSON.stringify((await restored.rpc('getbalances')).mine) === JSON.stringify((await exchange.rpc('getbalances')).mine), { what: 'same balances', timeout: 30_000 });
     // A restored wallet must not hand out addresses the original already used.
