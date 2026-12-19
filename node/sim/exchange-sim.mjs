@@ -321,7 +321,21 @@ for (let i = 0; i < 60; i++) {
   const mem = (await exchange.rpc('getrawmempool')).length;
   if (!open && !mem && i > CONF + 2) break;
 }
+// Deposits published late (the production relays allow ~60 transactions per minute per IP, so the users node
+// queues them) can still be confirming here. Reconcile only after every payment left the users' mempool and
+// every exchange output is past the credit depth; otherwise the ledger is compared before those deposits could
+// be credited (the cause of the rare "wallet > ledger" and "stranded ≠ manual review" reports).
 for (let i = 0; i < SPENDMINCONF + 2; i++) { await miner.rpc('blokun_generate', 1); await sleep(300); }
+for (let i = 0; i < 300; i++) {
+  const usersMem = (await users.rpc('getrawmempool')).length;
+  const exMem = (await exchange.rpc('getrawmempool')).length;
+  const young = (await exchange.rpc('listunspent', 0)).filter((u) => u.confirmations < CONF).length;
+  if (!usersMem && !exMem && !young) break;
+  await miner.rpc('blokun_generate', 1);
+  await sleep(400);
+  await pollDeposits();
+  await processWithdrawals();
+}
 // Reconcile only when every node is on the same best block (same hash, not just the same height).
 await waitFor(async () => {
   const tip = await miner.rpc('getbestblockhash');
@@ -389,7 +403,20 @@ if (failures.length) {
     return { key: k, amount: u.amount, status: u.blokun_status, label: u.label, depositAddress: addrOwner.has(u.address), credited: credited.has(k), onChainDeposit: chainDeposits.has(k), confirmations: u.confirmations };
   });
   const reviewNotBlocked = [...manualReview].filter(([k]) => !blockedKeys.has(k)).map(([k, m]) => ({ key: k, amount: fmt(m.amount), user: m.user }));
+  // Every exchange output the node counts in walletClean, explained: a credited deposit, change of one of our own
+  // payments, or unexplained (listed). Plus the ledger implied by the chain (credits − paid withdrawals − fees).
+  const sends = new Map();
+  for (const t of await exchange.rpc('listtransactions', '*', 100000)) if (t.category === 'send') sends.set(t.txid, t);
+  const counted = (await exchange.rpc('listunspent', 0)).filter((u) => !['stranded', 'key-used', 'spending'].includes(u.blokun_status));
+  const unexplained = counted.filter((u) => !credited.has(`${u.txid}:${u.vout}`) && !sends.has(u.txid))
+    .map((u) => ({ key: `${u.txid}:${u.vout}`, amount: u.amount, status: u.blokun_status, label: u.label, confirmations: u.confirmations, depositAddress: addrOwner.has(u.address), onChainDeposit: chainDeposits.has(`${u.txid}:${u.vout}`), manual: manualReview.has(`${u.txid}:${u.vout}`) }));
+  let fees = 0n;
+  for (const t of sends.values()) if (t.fee) fees += K(String(t.fee).replace('-', ''));
+  const creditedSum = [...credited.values()].reduce((x, c) => x + c.amount, 0n);
+  const paidSum = [...withdrawals.values()].filter((w) => w.state === 'confirmed').reduce((x, w) => x + w.amount, 0n);
   diagnostics = {
+    unexplainedWalletOutputs: { count: unexplained.length, total: fmt(unexplained.reduce((x, u) => x + K(u.amount), 0n)), rows: unexplained },
+    ledgerFromChain: { credited: fmt(creditedSum), paidWithdrawals: fmt(paidSum), feesFromSends: fmt(fees), countedOutputs: counted.length },
     blockedNotInReview, reviewNotBlocked,
     creditedBelowConf: { count: belowConf.length, rows: belowConf.map(([k, c]) => ({ key: k, amount: fmt(c.amount) })) },
     tips: { exchange: await exchange.rpc('getbestblockhash'), miner: await miner.rpc('getbestblockhash') },
