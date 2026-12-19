@@ -112,7 +112,7 @@ export class ExchangeWallet {
         this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret });
         if (restoreSeed) this.#commitSync({ t: 'restore', c: now() });
         if (passphrase || restoreSeed) await this.#unlockWith(seed);
-        if (restoreSeed) await this.rescanKeys();
+        // No rescan here: the chain is not synced yet, so it would find nothing. reconcileRestore() rescans after sync.
         // Encrypted restore: derive the rescan window now, while the seed is in memory, so the reconciliation
         // after sync can finish while the wallet is locked (see reconcileRestore).
         if (restoreSeed && passphrase) await this.topUpKeypool(Math.max(this.policy.keypool, RESCAN_GAP));
@@ -359,10 +359,22 @@ export class ExchangeWallet {
     this.#needKeys();
     let last = -1;
     const found = [];
-    for (let i = 0; i <= last + gap; i++) {
-      const a = toHex(deriveAddress(this.master, i));
-      if (this.seen.has(a)) { last = i; if (!this.keys.has(a)) found.push({ t: 'found', i, a, c: now() }); }
-      if (i % 50 === 49) await new Promise((r) => setImmediate(r));
+    // Keys already in the journal are not derived again; the rest are derived in batches on the worker threads
+    // when available (W-OTS+ derivation is slow: deriving 500 keys on the main thread blocked RPC for ~18 s).
+    for (let from = 0; from <= last + gap; from += 64) {
+      const count = Math.min(64, last + gap + 1 - from);
+      const known = Array.from({ length: count }, (_, j) => this.byIndex.get(from + j) ?? null);
+      let derived = null;
+      if (known.some((x) => !x)) {
+        const master = this.master;
+        if (!master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Error: Please enter the wallet passphrase with walletpassphrase first.');
+        derived = this.derivePool ? await this.derivePool.derive(master, from, count) : Array.from({ length: count }, (_, j) => toHex(deriveAddress(master, from + j)));
+      }
+      for (let j = 0; j < count; j++) {
+        const i = from + j, a = known[j] ?? derived[j];
+        if (this.seen.has(a)) { last = i; if (!this.keys.has(a)) found.push({ t: 'found', i, a, c: now() }); }
+      }
+      await new Promise((r) => setImmediate(r));
     }
     if (found.length) await this.exclusive(() => this.#commitSync(...found));
     this.nextIndex = Math.max(this.nextIndex, last + 1);
