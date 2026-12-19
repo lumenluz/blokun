@@ -3,8 +3,9 @@
 # Cole este texto inteiro em "Mostrar opções avançadas › Gerenciamento › Script cloud-init" ao criar a instância.
 # Ele instala Node 22, o relay do Blokun (espelhando os outros relays da rede) e o Caddy, que pega o
 # certificado HTTPS sozinho para relay2.blokun.org assim que o DNS apontar para esta máquina.
+# Preencha RELAY_RELEASE_COMMIT com um SHA aprovado na main antes de provisionar.
 package_update: true
-packages: [git, curl, ca-certificates, gnupg, debian-keyring, debian-archive-keyring, apt-transport-https, iptables-persistent]
+packages: [git, curl, jq, ca-certificates, gnupg, debian-keyring, debian-archive-keyring, apt-transport-https, iptables-persistent]
 runcmd:
   # portas 80/443 (as imagens Ubuntu da Oracle bloqueiam por padrão no iptables)
   - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
@@ -19,9 +20,14 @@ runcmd:
   - apt-get update && apt-get install -y caddy
   # código do Blokun
   - useradd --system --home /opt/blokun --shell /usr/sbin/nologin blokun || true
-  - git clone --depth 1 https://github.com/lumenluz/blokun.git /opt/blokun
-  - cd /opt/blokun/relay && npm install --omit=dev
-  - mkdir -p /var/lib/blokun-relay && chown -R blokun:blokun /var/lib/blokun-relay /opt/blokun
+  - |
+    set -eu
+    RELAY_RELEASE_COMMIT="PREENCHA_COM_O_SHA_APROVADO"
+    printf '%s\n' "$RELAY_RELEASE_COMMIT" | grep -Eq '^[a-f0-9]{40}$' || { echo 'Informe o SHA aprovado do relay'; exit 1; }
+    curl -fsSL "https://raw.githubusercontent.com/lumenluz/blokun/$RELAY_RELEASE_COMMIT/relay/install-release.sh" -o /usr/local/sbin/blokun-relay-install
+    chmod 0755 /usr/local/sbin/blokun-relay-install
+    /usr/local/sbin/blokun-relay-install "$RELAY_RELEASE_COMMIT"
+  - install -d -o blokun -g blokun -m 0750 /var/lib/blokun-relay
   - |
     cat > /etc/systemd/system/blokun-relay.service <<'EOF'
     [Unit]
@@ -29,8 +35,8 @@ runcmd:
     After=network-online.target
     [Service]
     User=blokun
-    WorkingDirectory=/opt/blokun/relay
-    Environment=PORT=7777 DB=/var/lib/blokun-relay/relay.db PUBLIC_URL=wss://relay2.blokun.org
+    WorkingDirectory=/opt/blokun/current/relay
+    Environment=HOST=127.0.0.1 PORT=7777 DB=/var/lib/blokun-relay/relay.db PUBLIC_URL=wss://relay2.blokun.org TRUSTED_PROXY_IPS=127.0.0.1
     ExecStart=/usr/bin/node --no-warnings server.mjs
     Restart=always
     RestartSec=5
@@ -43,13 +49,6 @@ runcmd:
       reverse_proxy 127.0.0.1:7777
     }
     EOF
-  # atualização diária do código (puxa a versão nova do GitHub e reinicia o relay se mudou)
-  - |
-    cat > /etc/cron.daily/blokun-relay-update <<'EOF'
-    #!/bin/sh
-    cd /opt/blokun && OLD=$(git rev-parse HEAD) && sudo -u blokun git pull -q && [ "$OLD" != "$(git rev-parse HEAD)" ] && (cd relay && sudo -u blokun npm install --omit=dev -q) && systemctl restart blokun-relay
-    EOF
-  - chmod +x /etc/cron.daily/blokun-relay-update
   - systemctl daemon-reload
-  - systemctl enable --now blokun-relay
+  - test -r /opt/blokun/current/relay/server.mjs && systemctl enable --now blokun-relay
   - systemctl restart caddy
