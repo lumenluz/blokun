@@ -34,6 +34,8 @@ export const OPTIONS = {
   maxtipage: 'Seconds after which the tip counts as stale in blokun_networkhealth (default 7200)',
   reorgalertdepth: 'Reorganisation depth that raises recent_reorg (default 3)',
   reorgalertwindow: 'Seconds a recent_reorg warning lasts (default 3600)',
+  relayclaimwindow: 'Seconds a relay\'s proven higher block keeps behind_relays/not_synced raised (default 3600)',
+  rpcbatchbudget: 'Milliseconds one JSON-RPC batch may run before its remaining calls are refused (default 30000)',
   spendminconf: 'Confirmations before received coins are spent (default 10)',
   paytxfee: 'Fee rate in BLUN per 1,000 bytes (default 0)',
   mintxfee: 'Minimum fee per transaction in BLUN (default 0)',
@@ -158,6 +160,7 @@ export function loadConfig(argv) {
     maxTipAge: num(o.maxtipage, 7200, 'maxtipage', 60, 10_000_000),
     reorgAlertDepth: num(o.reorgalertdepth, 3, 'reorgalertdepth', 1, 10_000),
     reorgAlertWindow: num(o.reorgalertwindow, 3600, 'reorgalertwindow', 1, 10_000_000),
+    relayClaimWindow: num(o.relayclaimwindow, 3600, 'relayclaimwindow', 60, 86_400),
     walletPassphraseFile: o.walletpassphrasefile ? resolve(o.walletpassphrasefile) : null,
     requireEncryptedWallet: name !== 'regtest' && !flag(o.insecureplaintextwallet),
     walletPolicy: {
@@ -176,6 +179,7 @@ export function loadConfig(argv) {
       cookieFile: join(datadir, '.cookie'),
       maxBody: num(o.rpcmaxbody, 4_000_000, 'rpcmaxbody', 1024, 64_000_000),
       workQueue: num(o.rpcworkqueue, 64, 'rpcworkqueue', 1, 10_000),
+      batchBudgetMs: num(o.rpcbatchbudget, 30_000, 'rpcbatchbudget', 1_000, 600_000),
     },
     debug: flag(o.debug),
   };

@@ -94,7 +94,9 @@ node pins the mainnet genesis hash at start-up.
 | `-datadir` | `~/.blokun` | data directory (blocks, wallet journal, cookie) |
 | `-relay` (repeat) | 5 public relays | replaces the relay list; `-addrelay` adds to it |
 | `-rpcbind`, `-rpcport` | 127.0.0.1, 8747 | non-loopback binds require `-rpcallowip` and `-rpcuser`/`-rpcpassword` (≥ 16 chars) or `-rpcauth` |
-| `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs; localhost is always allowed |
+| `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs, IPv4 or IPv6 (`10.0.0.0/8`, `fd00::/8`, `2001:db8::/32`); IPv4-mapped IPv6 matches the IPv4 rules; localhost is always allowed |
+| `-rpcbatchbudget` | 30000 | milliseconds one JSON-RPC batch may run; calls that would start later return error −1 "Batch time budget exceeded" with their own `id` and are **not run** (send them again) |
+| `-relayclaimwindow` | 3600 | seconds a relay's proven higher block keeps `behind_relays`/`not_synced` raised |
 | `-spendminconf` | 10 | confirmations before received coins are spent by the wallet |
 | `-paytxfee`, `-mintxfee` | 0 | fee rate (BLUN per 1,000 bytes) and minimum fee |
 | `-maxtxinputs` | 40 | inputs per transaction (≤ 50; transactions are capped at 64,000 bytes) |
@@ -292,7 +294,7 @@ your operators with the `reasons`:
 | `not_synced` | still downloading, or fewer relays connected than `-minrelays` |
 | `relays_below_quorum` | fewer relays connected than `-minrelays` (default 2) |
 | `tip_not_confirmed_by_quorum` | fewer than `-minrelays` relays delivered our tip block as published by someone else: a relay may be withholding or lagging |
-| `behind_relays` | a relay announced a higher block than our tip |
+| `behind_relays` | a relay delivered a higher block than our tip **with its proof of work** (the event's height tag alone never counts: forging it costs a real block, and the claim expires after `-relayclaimwindow`) |
 | `stale_tip` | no new block for `-maxtipage` seconds (default 7200) |
 | `clock` | the tip is more than 10 minutes ahead of this machine's clock: fix NTP |
 | `recent_reorg` | a reorganisation of `-reorgalertdepth` blocks or more (default 3) in the last `-reorgalertwindow` seconds; `last_reorg` has the depth and fork height |
