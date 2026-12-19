@@ -67,6 +67,7 @@ export class ExchangeWallet {
     this.intents = new Map();    // txid → { req, inputs, unsignedHex, fee, created, signedHex? }
     this.requests = new Map();   // request id → txid
     this.labels = new Map();     // addrHex → label
+    this.picks = new Map();      // addrHex → outpoint chosen as the spendable output (journaled, survives reorgs)
     this.nextIndex = 0;
     this.secret = null;          // { enc:false, seed } | { enc:true, box }
     this.master = null;          // unlocked master key (Uint8Array) or null
@@ -156,6 +157,7 @@ export class ExchangeWallet {
       case 'import': this.version++; this.imported.set(r.a, { label: r.l ?? '', type: r.ty ?? ADDR_TYPE_WOTS, index: r.i ?? null }); if (r.l) this.labels.set(r.a, r.l); break;
       case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.l) this.labels.set(r.a, r.l); break; }
       case 'label': this.labels.set(r.a, r.l); { const k = this.keys.get(r.a); if (k) k.label = r.l; } break;
+      case 'pick': this.picks.set(r.a, r.k); break;
       case 'spend':
         this.intents.set(r.txid, { req: r.req ?? null, requestDigest: r.requestDigest, inputs: r.inputs, unsignedHex: r.tx, fee: r.fee, created: r.c, signedHex: null, kind: r.kind ?? 'send' });
         if (r.req) this.requests.set(r.req, r.txid);
@@ -355,11 +357,29 @@ export class ExchangeWallet {
    * status: spendable | immature | pending-confirmations | stranded | key-used | spending | watch-only | unconfirmed
    */
   coins() {
-    const key = `${this.chain.tipHex}|${this.chainSeq}|${this.chain.mempool.size}`;
+    const key = `${this.chain.tipHex}|${this.chainSeq}|${this.chain.mempool.size}|${this.picks.size}`;
     if (this.coinsCache?.key === key) return this.coinsCache.rows;
     const rows = this.#computeCoins();
     this.coinsCache = { key, rows };
     return rows;
+  }
+
+  /**
+   * Journals, for every own address whose first output is confirmed, which output is the spendable one.
+   * Called after each block (and at start). Only addresses without a pick are written.
+   */
+  notePicks() {
+    const recs = [];
+    const per = new Map();
+    for (const r of this.coins()) {
+      if (r.confirmations < 1 || this.picks.has(r.addrHex)) continue;
+      if (r.status === 'stranded' || r.status === 'key-used') { if (!per.has(r.addrHex)) per.set(r.addrHex, null); continue; }
+      per.set(r.addrHex, r.key);
+    }
+    for (const [a, k] of per) if (k) recs.push({ t: 'pick', a, k, c: now() });
+    if (!recs.length) return 0;
+    this.#commitSync(...recs);
+    return recs.length;
   }
 
   #computeCoins() {
@@ -386,11 +406,13 @@ export class ExchangeWallet {
       });
     }
     // One spendable output per address: the FIRST one received (oldest confirmed; ties by outpoint).
-    // Later outputs at the same address are stranded. The rule never flips, so accounting is stable.
+    // Later outputs at the same address are stranded. The choice is journaled at the first confirmation
+    // (notePicks), so a reorganisation that mines the payments in another order cannot flip it.
     const chosen = new Set();
     for (const [addrHex, list] of perAddress) {
       if (list.length > 1) {
-        const best = [...list].sort((a, b) => b.confirmations - a.confirmations || (a.key < b.key ? -1 : 1))[0];
+        const picked = this.picks.get(addrHex);
+        const best = list.find((r) => r.key === picked) ?? [...list].sort((a, b) => b.confirmations - a.confirmations || (a.key < b.key ? -1 : 1))[0];
         chosen.add(best.key);
         for (const r of list) if (r !== best) r.reused = true;
       } else chosen.add(list[0].key);

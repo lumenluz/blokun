@@ -241,6 +241,9 @@ different transaction with a key that already signed. Its seed is encrypted with
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
   (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
   Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
+  The journal also records, at the first confirmation, which output of an address is the spendable one, so
+  a reorganisation that mines two payments to one address in another order cannot swap it. A wallet restored
+  from the phrase alone recomputes that choice from the current chain.
 * Hot wallets on mainnet/testnet are encrypted from birth (`-walletpassphrasefile`); addresses keep coming
   from the keypool while locked, signing needs `walletpassphrase` (an admin call). `encryptwallet` remains for
   regtest wallets and wallets created with `-insecureplaintextwallet`.

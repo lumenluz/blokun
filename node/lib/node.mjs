@@ -73,6 +73,7 @@ export class BlokunNode {
         if (this.wallet.journal.read().length) { passphrase = null; this.log('info', '-walletpassphrasefile ignored: the wallet already exists (it is only used to create a new one)'); }
       }
       await this.wallet.open({ create: true, restoreSeed, watchOnly: cfg.watchonly, passphrase, requireEncryption: cfg.requireEncryptedWallet });
+      if (this.wallet.exists) this.wallet.notePicks();
       const wi = this.wallet.info();
       this.log('info', `Wallet: ${this.wallet.watchOnly ? 'watch-only' : this.wallet.encrypted ? 'encrypted (locked)' : 'hot (unencrypted)'} · ${wi.keys} keys · ${wi.intents} own transactions`);
     }
@@ -127,6 +128,9 @@ export class BlokunNode {
 
   #onChain(ev) {
     if (ev.type === 'tx' && ev.txidHex) this.history?.noteSeen(ev.txidHex);
+    if (ev.type === 'block' && ev.tipChanged && this.wallet?.exists) {
+      try { this.wallet.notePicks(); } catch (e) { this.log('warn', `wallet picks: ${e.message}`); }
+    }
     if (ev.type === 'block' && ev.tipChanged && this.chain.tip.height % 100 === 0) this.log('info', `Height ${this.chain.height}`);
   }
 
