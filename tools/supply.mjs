@@ -26,7 +26,7 @@ const MAX_EMISSAO = emissaoMaxima(NETP); // 20.999.999,9769 BLUN: a divisão por
 
 const datadir = mkdtempSync(join(tmpdir(), 'blokund-supply-'));
 const boot = new URL('../miner/cadeia-inicial.bin', import.meta.url).pathname;
-const child = spawn(process.execPath, [new URL('../node/blokund.mjs', import.meta.url).pathname, `-datadir=${datadir}`, `-bootstrap=${boot}`, '-rpcport=0', '-keypool=10'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, [new URL('../node/blokund.mjs', import.meta.url).pathname, `-datadir=${datadir}`, `-bootstrap=${boot}`, '-rpcport=0', '-disablewallet'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let port = null;
 const on = (b) => { for (const l of b.toString().split('\n')) { const m = /RPC listening on [^:]+:(\d+)/.exec(l); if (m) port = Number(m[1]); else if (l && !port) console.log('[blokund]', l); } };
 child.stdout.on('data', on); child.stderr.on('data', on);

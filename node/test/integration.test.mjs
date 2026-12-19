@@ -409,6 +409,70 @@ try {
     await restored.stop();
   });
 
+  await test('reorg that swaps the order of two payments to one address keeps the same output spendable (no flip)', async () => {
+    // Two third-party payments to one exchange address: A first (credited), then B (stranded, manual review).
+    // A reorganisation mines them in the opposite order. The spendable one must stay A, otherwise the
+    // credited deposit silently becomes stranded and the hot wallet's balance no longer matches the ledger.
+    const X = await exchange.rpc('getnewaddress', 'flip');
+    const signed = async (blun) => {
+      const master = crypto.getRandomValues(new Uint8Array(32));
+      const from = deriveAddress(master, 0);
+      const fund = await miner.rpc('sendtoaddress', encodeAddress(net, from), String(blun));
+      await waitFor(async () => (await miner.rpc('getrawmempool')).includes(fund), { what: 'fund' });
+      return { master, from, fund, blun };
+    };
+    const fa = await signed(5), fb = await signed(1);
+    await miner.rpc('blokun_generate', 1);
+    const h0 = await height(miner);
+    await synced([exchange, users], h0);
+    const build = async ({ master, from, fund, blun }) => {
+      const raw = await miner.rpc('getrawtransaction', fund, true);
+      const vout = raw.vout.find((o) => o.scriptPubKey.hex === toHex(from)).n;
+      const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(fund), prevIndex: vout, sig: new Uint8Array(1120) }], outputs: [{ value: Math.round(blun * 1e8), type: 1, addr: decodeAddress(net, X).addr }] };
+      const id = await txidOf(tx);
+      tx.inputs[0].sig = sign(master, 0, await sighash(id, 0));
+      return { hex: toHex(encodeTx(tx)), txid: toHex(id) };
+    };
+    const A = await build(fa), B = await build(fb);
+    // Isolated branch from h0.
+    const privRelay = await startRelay({ ratePerMinute: 100_000 });
+    const best = [];
+    for (let h = 1; h <= h0; h++) best.push(await miner.rpc('getblock', await miner.rpc('getblockhash', h), 0));
+    const bootstrap = join(mkdtempSync(join(tmpdir(), 'boot-')), 'chain.bin');
+    writeFileSync(bootstrap, Buffer.concat(best.map((hex, i) => { const b = Buffer.from(hex, 'hex'); const p = Buffer.alloc(8); p.writeUInt32BE(i + 1); p.writeUInt32BE(b.length, 4); return Buffer.concat([p, b]); })));
+    const fresh = await node({ relays: [privRelay.url], name: 'flip-init' });
+    await fresh.stop();
+    const br = await node({ datadir: fresh.datadir, relays: [privRelay.url], name: 'flip-branch', args: [`-bootstrap=${bootstrap}`] });
+    await synced([br], h0);
+    // Public chain: A, then B.
+    await users.rpc('sendrawtransaction', A.hex);
+    await waitFor(async () => (await miner.rpc('getrawmempool')).includes(A.txid), { what: 'A relayed' });
+    await miner.rpc('blokun_generate', 1);
+    await users.rpc('sendrawtransaction', B.hex);
+    await waitFor(async () => (await miner.rpc('getrawmempool')).includes(B.txid), { what: 'B relayed' });
+    await miner.rpc('blokun_generate', 1);
+    await synced([exchange], h0 + 2);
+    const status = async () => Object.fromEntries((await exchange.rpc('listunspent', 0)).filter((u) => u.address === X).map((u) => [u.txid, u.blokun_status]));
+    const before = await status();
+    check(before[A.txid] !== 'stranded' && before[B.txid] === 'stranded', `before: A chosen, B stranded ${JSON.stringify(before)}`);
+    // Branch: B, then A, then one more block (heavier).
+    await br.rpc('sendrawtransaction', B.hex); await br.rpc('blokun_generate', 1);
+    await br.rpc('sendrawtransaction', A.hex); await br.rpc('blokun_generate', 1);
+    await br.rpc('blokun_generate', 1);
+    await br.stop();
+    unlinkSync(join(br.datadir, 'regtest', 'relays.json'));
+    const pub = await node({ datadir: br.datadir, relays: [relay.url], name: 'flip-public' });
+    await synced([exchange, miner], h0 + 3);
+    await waitFor(async () => (await exchange.rpc('getbestblockhash')) === (await pub.rpc('getbestblockhash')), { what: 'exchange on the branch' });
+    const after = await status();
+    check(after[A.txid] !== 'stranded' && after[B.txid] === 'stranded', `after the reorg A must stay the spendable output: ${JSON.stringify(after)}`);
+    const rows = (await exchange.rpc('listsinceblock')).transactions.filter((t) => t.address === X);
+    check(rows.find((r) => r.txid === B.txid)?.blokun_stranded === true && !rows.find((r) => r.txid === A.txid)?.blokun_stranded, 'listsinceblock flags B, not A');
+    // The choice lives in the wallet journal. A wallet restored from the phrase alone recomputes it from the
+    // current chain (here: B is older on the branch), which is why custody restores keep the journal.
+    await pub.stop(); await privRelay.close();
+  });
+
   console.log(`\n${passed} integration tests passed`);
 } catch (e) {
   console.error('\nFAILED:', e.stack || e.message);

@@ -1,14 +1,16 @@
 // blokund · JSON-RPC over HTTP, compatible with Bitcoin Core's server behaviour.
 //
 //  • POST /  with JSON-RPC 1.0 (bitcoind legacy) or 2.0 bodies, single or batch (≤ 1,000 calls).
-//  • HTTP Basic auth: rpcuser/rpcpassword, or the cookie file <datadir>/.cookie written at startup.
+//  • HTTP Basic auth: rpcuser/rpcpassword, or the cookie file <datadir>/.cookie written at startup (both
+//    have the admin role), plus -rpcauth logins (bitcoind format) with a role: read, send or admin.
+//    A method outside the credential's role is refused with HTTP 403; unknown methods need admin.
 //  • Listens on 127.0.0.1 unless rpcbind/rpcallowip say otherwise; remote peers are checked against
 //    rpcallowip before authentication. Failed logins are delayed 250 ms (brute-force friction).
 //  • Numbers in requests are read from the original JSON text (no float rounding of amounts).
 //  • GET /health answers without authentication with only {"status": "ok" | "syncing"}.
 
 import http from 'node:http';
-import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { RawNumber } from './amount.mjs';
 import { RpcError, RPC } from './errors.mjs';
 import { writeFileAtomic } from './storage.mjs';
@@ -39,12 +41,45 @@ function allowed(rules, remote) {
 
 const digest = (s) => createHash('sha256').update(s).digest();
 
+// ---------------------------------------------------------------- roles
+// read: chain, mempool and wallet queries a deposit service needs, plus fresh deposit addresses.
+// send: read + building, signing and broadcasting payments. admin: everything (also every method that is
+// not listed here, so a new method is never exposed to a weaker credential by accident).
+export const READ_METHODS = new Set([
+  'help', 'uptime', 'ping', 'getblockchaininfo', 'getblockcount', 'getbestblockhash', 'getblockhash', 'getblockheader',
+  'getblock', 'getchaintips', 'getdifficulty', 'getmempoolinfo', 'getrawmempool', 'getmempoolentry', 'gettxout',
+  'getrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'validateaddress', 'getconnectioncount', 'getpeerinfo',
+  'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'getaddressinfo', 'getbalance',
+  'getunconfirmedbalance', 'getbalances', 'listunspent', 'listtransactions', 'listsinceblock', 'gettransaction',
+  'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward',
+]);
+export const SEND_METHODS = new Set([
+  'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_createunsigned', 'blokun_submitsigned',
+  'sendrawtransaction', 'getrawchangeaddress', 'setlabel',
+]);
+export function roleAllows(role, method) {
+  if (role === 'admin') return true;
+  if (READ_METHODS.has(method)) return true;
+  return role === 'send' && SEND_METHODS.has(method);
+}
+const needed = (method) => (READ_METHODS.has(method) ? 'read' : SEND_METHODS.has(method) ? 'send' : 'admin');
+
+/** bitcoind's rpcauth: HMAC-SHA256 keyed by the salt (as text) over the password. */
+export function rpcAuthHmac(salt, password) { return createHmac('sha256', salt).update(password).digest('hex'); }
+export function makeRpcAuth(user) {
+  if (!/^[^:$\s]+$/.test(user)) throw new Error('user must not contain ":", "$" or spaces');
+  const salt = randomBytes(16).toString('hex');
+  const password = randomBytes(32).toString('base64url');
+  return { line: `${user}:${salt}$${rpcAuthHmac(salt, password)}`, password };
+}
+
 export class RpcServer {
   /**
    * @param {object} o
    * @param {Record<string, {fn: Function, params: string[]}>} o.methods
    */
-  constructor({ methods, bind, port, user, password, cookieFile, allowIps, maxBody, workQueue, log, health }) {
+  constructor({ methods, bind, port, user, password, cookieFile, allowIps, maxBody, workQueue, log, health, auth = [] }) {
+    this.auth = auth;
     this.methods = methods;
     this.bind = bind;
     this.port = port;
@@ -65,12 +100,22 @@ export class RpcServer {
     }
   }
 
+  /** Returns the role of the request's credential ('read' | 'send' | 'admin') or null. */
   #authorized(req) {
     const h = req.headers.authorization || '';
-    if (!h.startsWith('Basic ')) return false;
+    if (!h.startsWith('Basic ')) return null;
     let decoded;
-    try { decoded = Buffer.from(h.slice(6), 'base64').toString('utf8'); } catch { return false; }
-    return timingSafeEqual(digest(decoded), this.credentials);
+    try { decoded = Buffer.from(h.slice(6), 'base64').toString('utf8'); } catch { return null; }
+    if (timingSafeEqual(digest(decoded), this.credentials)) return 'admin';
+    const i = decoded.indexOf(':');
+    if (i < 0) return null;
+    const user = decoded.slice(0, i), pass = decoded.slice(i + 1);
+    for (const a of this.auth) {
+      if (a.user !== user) continue;
+      const got = Buffer.from(rpcAuthHmac(a.salt, pass), 'hex'), want = Buffer.from(a.hmac, 'hex');
+      if (got.length === want.length && timingSafeEqual(got, want)) return a.role;
+    }
+    return null;
   }
 
   listen() {
@@ -100,7 +145,8 @@ export class RpcServer {
   async #handle(req, res) {
     if (!allowed(this.rules, req.socket.remoteAddress)) { res.writeHead(403); res.end(); req.socket.destroy(); return; }
     if (req.method === 'GET' && req.url === '/health') return this.#reply(res, 200, { status: this.health() ? 'ok' : 'syncing' });
-    if (!this.#authorized(req)) {
+    const role = this.#authorized(req);
+    if (!role) {
       await new Promise((r) => setTimeout(r, 250));
       res.writeHead(401, { 'www-authenticate': 'Basic realm="jsonrpc"' });
       return res.end();
@@ -120,10 +166,10 @@ export class RpcServer {
       if (Array.isArray(parsed)) {
         if (!parsed.length || parsed.length > MAX_BATCH) return this.#reply(res, 200, { result: null, error: { code: RPC.INVALID_REQUEST, message: `Batch must have 1 to ${MAX_BATCH} calls` }, id: null });
         const out = [];
-        for (const call of parsed) out.push((await this.#call(call)).body);
+        for (const call of parsed) out.push((await this.#call(call, role)).body);
         return this.#reply(res, 200, out);
       }
-      const { status, body: reply } = await this.#call(parsed);
+      const { status, body: reply } = await this.#call(parsed, role);
       return this.#reply(res, status, reply);
     } catch (e) {
       this.log('error', `RPC internal error: ${e.stack || e.message}`);
@@ -145,7 +191,7 @@ export class RpcServer {
     });
   }
 
-  async #call(req) {
+  async #call(req, role = 'admin') {
     const v2 = req && req.jsonrpc === '2.0';
     const id = req?.id instanceof RawNumber ? JSON.rawJSON(req.id.source) : (req?.id ?? null);
     const wrap = (status, result, error) => {
@@ -155,6 +201,10 @@ export class RpcServer {
     if (!req || typeof req !== 'object' || typeof req.method !== 'string') return wrap(400, null, { code: RPC.INVALID_REQUEST, message: 'Invalid Request object' });
     const m = Object.hasOwn(this.methods, req.method) ? this.methods[req.method] : null;
     if (!m) return wrap(404, null, { code: RPC.METHOD_NOT_FOUND, message: 'Method not found' });
+    if (!roleAllows(role, req.method)) {
+      this.log('warn', `rpc ${req.method} refused for a ${role} credential`);
+      return wrap(403, null, { code: RPC.MISC_ERROR, message: `Forbidden: ${req.method} needs the ${needed(req.method)} role (this credential has ${role})` });
+    }
     let args = req.params ?? [];
     if (!Array.isArray(args)) {
       if (typeof args !== 'object') return wrap(500, null, { code: RPC.INVALID_PARAMS, message: 'Params must be an array or object' });

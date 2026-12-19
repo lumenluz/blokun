@@ -67,6 +67,7 @@ export class ExchangeWallet {
     this.intents = new Map();    // txid → { req, inputs, unsignedHex, fee, created, signedHex? }
     this.requests = new Map();   // request id → txid
     this.labels = new Map();     // addrHex → label
+    this.picks = new Map();      // addrHex → outpoint chosen as the spendable output (journaled, survives reorgs)
     this.nextIndex = 0;
     this.secret = null;          // { enc:false, seed } | { enc:true, box }
     this.master = null;          // unlocked master key (Uint8Array) or null
@@ -82,20 +83,41 @@ export class ExchangeWallet {
   get encrypted() { return !!this.secret?.enc; }
   get locked() { return !this.watchOnly && !this.master; }
 
-  /** Opens the journal. Creates a fresh wallet when empty (unless `create` is false). */
-  async open({ create = true, restoreSeed = null, watchOnly = false } = {}) {
+  /**
+   * Opens the journal. Creates a fresh wallet when empty (unless `create` is false).
+   * @param {string|null} passphrase   encrypts a NEW wallet from its first record: the seed is never
+   *                                   written in plain text. The wallet ends locked, with a full keypool.
+   * @param {boolean} requireEncryption refuse to create a new wallet whose seed would be stored in plain text
+   */
+  async open({ create = true, restoreSeed = null, watchOnly = false, passphrase = null, requireEncryption = false } = {}) {
     await this.journal.acquireWriter();
     const records = this.journal.read();
     for (const r of records) this.#apply(r);
+    let lockAfterBirth = false;
     if (!records.length) {
       if (!create && !restoreSeed) return this;
       if (watchOnly) {
         this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), watchOnly: true });
       } else {
+        if (!passphrase && requireEncryption) {
+          throw new Error('Refusing to create a wallet with an unencrypted seed on this network. Start with -walletpassphrasefile=<file> (encrypted from the first byte), -watchonly (keys in blokun-signer) or -disablewallet. -insecureplaintextwallet overrides (not for funds).');
+        }
         const seed = restoreSeed ?? new Uint8Array(randomBytes(32));
-        this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret: { enc: false, seed: toHex(seed) } });
-        if (restoreSeed) await this.#unlockWith(seed), await this.rescanKeys();
+        let secret;
+        if (passphrase) {
+          try { secret = { enc: true, box: seal(seed, passphrase) }; } catch (e) { throw werr(RPC.WALLET_ENCRYPTION_FAILED, e.message); }
+          lockAfterBirth = true;
+        } else secret = { enc: false, seed: toHex(seed) };
+        this.#commitSync({ t: 'init', v: 1, net: this.net.id, c: now(), secret });
+        if (passphrase || restoreSeed) await this.#unlockWith(seed);
+        if (restoreSeed) await this.rescanKeys();
       }
+    }
+    if (lockAfterBirth) {
+      // Encrypted from birth: derive the whole keypool now, so deposit addresses keep flowing while locked.
+      await this.topUpKeypool(this.policy.keypool);
+      this.lock();
+      return this;
     }
     if (this.secret && !this.secret.enc) await this.#unlockWith(fromHex(this.secret.seed));
     if (this.master) {
@@ -135,6 +157,7 @@ export class ExchangeWallet {
       case 'import': this.version++; this.imported.set(r.a, { label: r.l ?? '', type: r.ty ?? ADDR_TYPE_WOTS, index: r.i ?? null }); if (r.l) this.labels.set(r.a, r.l); break;
       case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.l) this.labels.set(r.a, r.l); break; }
       case 'label': this.labels.set(r.a, r.l); { const k = this.keys.get(r.a); if (k) k.label = r.l; } break;
+      case 'pick': this.picks.set(r.a, r.k); break;
       case 'spend':
         this.intents.set(r.txid, { req: r.req ?? null, requestDigest: r.requestDigest, inputs: r.inputs, unsignedHex: r.tx, fee: r.fee, created: r.c, signedHex: null, kind: r.kind ?? 'send' });
         if (r.req) this.requests.set(r.req, r.txid);
@@ -334,11 +357,29 @@ export class ExchangeWallet {
    * status: spendable | immature | pending-confirmations | stranded | key-used | spending | watch-only | unconfirmed
    */
   coins() {
-    const key = `${this.chain.tipHex}|${this.chainSeq}|${this.chain.mempool.size}`;
+    const key = `${this.chain.tipHex}|${this.chainSeq}|${this.chain.mempool.size}|${this.picks.size}`;
     if (this.coinsCache?.key === key) return this.coinsCache.rows;
     const rows = this.#computeCoins();
     this.coinsCache = { key, rows };
     return rows;
+  }
+
+  /**
+   * Journals, for every own address whose first output is confirmed, which output is the spendable one.
+   * Called after each block (and at start). Only addresses without a pick are written.
+   */
+  notePicks() {
+    const recs = [];
+    const per = new Map();
+    for (const r of this.coins()) {
+      if (r.confirmations < 1 || this.picks.has(r.addrHex)) continue;
+      if (r.status === 'stranded' || r.status === 'key-used') { if (!per.has(r.addrHex)) per.set(r.addrHex, null); continue; }
+      per.set(r.addrHex, r.key);
+    }
+    for (const [a, k] of per) if (k) recs.push({ t: 'pick', a, k, c: now() });
+    if (!recs.length) return 0;
+    this.#commitSync(...recs);
+    return recs.length;
   }
 
   #computeCoins() {
@@ -365,11 +406,13 @@ export class ExchangeWallet {
       });
     }
     // One spendable output per address: the FIRST one received (oldest confirmed; ties by outpoint).
-    // Later outputs at the same address are stranded. The rule never flips, so accounting is stable.
+    // Later outputs at the same address are stranded. The choice is journaled at the first confirmation
+    // (notePicks), so a reorganisation that mines the payments in another order cannot flip it.
     const chosen = new Set();
     for (const [addrHex, list] of perAddress) {
       if (list.length > 1) {
-        const best = [...list].sort((a, b) => b.confirmations - a.confirmations || (a.key < b.key ? -1 : 1))[0];
+        const picked = this.picks.get(addrHex);
+        const best = list.find((r) => r.key === picked) ?? [...list].sort((a, b) => b.confirmations - a.confirmations || (a.key < b.key ? -1 : 1))[0];
         chosen.add(best.key);
         for (const r of list) if (r !== best) r.reused = true;
       } else chosen.add(list[0].key);

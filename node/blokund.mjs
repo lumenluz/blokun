@@ -18,6 +18,12 @@ async function main() {
   let cfg;
   try { cfg = loadConfig(process.argv.slice(2)); } catch (e) { console.error(`Error: ${e.message}`); process.exit(1); }
   if (cfg.version) { console.log(`blokund ${VERSION.text}`); return; }
+  if (cfg.genrpcauth !== undefined) {
+    const { makeRpcAuth } = await import('./lib/rpc-server.mjs');
+    const r = makeRpcAuth(cfg.genrpcauth);
+    console.log(`String to put in blokun.conf:\nrpcauth=${r.line}\nYour password:\n${r.password}\nGive this user a role with rpcrole=${cfg.genrpcauth}:read (or send / admin).`);
+    return;
+  }
   if (cfg.help) {
     console.log(`blokund ${VERSION.text} — Blokun full node (post-quantum W-OTS+ chain)\n\nOptions:`);
     for (const [k, v] of Object.entries(OPTIONS)) console.log(`  -${k.padEnd(18)} ${v}`);
