@@ -5,6 +5,7 @@ import { t } from './i18n.js';
 import { h, svgIcon, copyText, toast } from './dom.js';
 import { addressFromText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
+import { DOACAO_CARTEIRA_001 } from './doacao-carteira-001.js';
 
 export const DOACAO_LISTA = [
   'blk1ae3swd3lb6g3fobxuq64gxi7jk5qk2rq5z5zu5v6pxexfkhfvumvp6zpyn2q',
@@ -108,6 +109,7 @@ export const DOACAO_LISTA = [
   'blk1af2wuhpvvlg4plicq657evycidmndijs4r26ypwhzyf3n7pvmju7g2n4kbtq',
   'blk1ah6icbqzcjj6c5jgtirdiiqcdxzp43cfjkgbh6iw5alqtsqywm5o3p5ghvzq',
   'blk1agenw7jjrx3czkfuegstgvklg5vehezihjonksywx7dzr4ggpvjlvwh7wcjq',
+  ...DOACAO_CARTEIRA_001.trim().split('\n'),
 ];
 
 export async function proximoLivre(chain) {
