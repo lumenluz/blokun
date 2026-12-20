@@ -1,11 +1,18 @@
 import { addressFromText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { NET } from '../core/params.js';
-import { PROJECT_BATCH_SIZE } from '../core/project-batches.js';
+import { PROJECT_BATCH_SIZE, projectPaymentBatch } from '../core/project-batches.js';
 import { TAXA_TEXTO_COMPLETO } from '../pool/taxa.js';
+import { TAXA_CARTEIRA_001 } from '../pool/taxa-carteira-001.js';
 import { DOACAO_LISTA } from './donation.js';
+import { DOACAO_CARTEIRA_001 } from './doacao-carteira-001.js';
 import { downloadBlob, h } from './dom.js';
 import { t } from './i18n.js';
+
+export const PROJECT_PAYMENT_BATCHES = NET.hrp === 'blk1' ? [
+  projectPaymentBatch(NET.id, 'pool-fee', TAXA_CARTEIRA_001),
+  projectPaymentBatch(NET.id, 'donations', DOACAO_CARTEIRA_001),
+] : [];
 
 async function findRecipient(wallet, lines, signal) {
   for (const line of lines) {

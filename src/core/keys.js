@@ -11,7 +11,7 @@ import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.j
 import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
-import { addressToText } from './address.js';
+import { addressFromText, addressToText } from './address.js';
 import { PROJECT_INDEX_START, projectBatchHeader, siteProjectBatch } from './project-batches.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
@@ -168,7 +168,7 @@ export class KeyWallet {
    * sem reutilizar chaves W-OTS+) e a mempool. Suporta busca progressiva (`start` e `minIndex`) para
    * atravessar grandes lacunas deixadas por lotes antigos de mineração/pool sem uso.
    */
-  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false } = {}) {
+  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false, projectBatches = [] } = {}) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     if (this.#rescanInProgress) return this.#rescanInProgress;
@@ -211,8 +211,10 @@ export class KeyWallet {
           lastYield = performance.now();
         }
       }
+      const projectKeys = await this.#findProjectPayments(master, state, owners, projectBatches);
       this.#checkSession(master, state);
       for (const [hex, index] of matches) state.keys[hex] ??= { index, used: null, label: 'recuperada' };
+      for (const [hex, key] of projectKeys) state.keys[hex] ??= key;
       if (lastFound >= 0) state.nextKey = Math.max(state.nextKey, lastFound + 1);
       this._syncUsedFromChain(chain, { persist: false });
       if (Array.isArray(state.receive)) {
@@ -230,6 +232,31 @@ export class KeyWallet {
     this.#rescanInProgress = run;
     try { return await run; }
     finally { if (this.#rescanInProgress === run) this.#rescanInProgress = null; }
+  }
+
+  async #findProjectPayments(master, state, owners, batches) {
+    const matches = [];
+    const lookup = async (index) => {
+      this.#checkSession(master, state);
+      const cached = this.#derivedAddresses.get(index);
+      if (cached) return cached;
+      const hex = toHex(await wotsLookupAddress(master, index));
+      this.#checkSession(master, state);
+      this.#derivedAddresses.set(index, hex);
+      return hex;
+    };
+    for (const batch of batches) {
+      // Treat the published list as a lookup aid. Prove ownership of every
+      // payment address locally before adding its signing index to the wallet.
+      if (await lookup(batch.from) !== toHex(await addressFromText(batch.first))) continue;
+      const addresses = await batch.addresses();
+      for (const [offset, hex] of addresses.entries()) {
+        if (!owners.has(hex) || state.keys[hex]) continue;
+        const index = batch.from + offset;
+        if (await lookup(index) === hex) matches.push([hex, { index, used: null, label: batch.purpose }]);
+      }
+    }
+    return matches;
   }
 
   wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; this.#derivedAddresses = new Map(); }

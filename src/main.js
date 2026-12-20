@@ -11,6 +11,7 @@ import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { watchWalletBalance } from './core/wallet-sync.js';
+import { PROJECT_PAYMENT_BATCHES } from './ui/project-addresses.js';
 import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
@@ -358,6 +359,7 @@ async function boot() {
     onStatus: st => { ctx.netStatus = st; ctx.balanceSync?.resume(); updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
   });
   ctx.balanceSync = watchWalletBalance(wallet, chain, {
+    projectBatches: PROJECT_PAYMENT_BATCHES,
     isActive: () => !pageLeaving && !locking,
     isCaughtUp: () => ctx.net.connected > 0 && ctx.net.synced && !ctx.net.blockQueue.length && chain.height >= ctx.net.reportedHeight,
     onChange: () => {

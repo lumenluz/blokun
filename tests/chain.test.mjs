@@ -14,7 +14,7 @@ import { watchWalletBalance } from '../src/core/wallet-sync.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 import { addressFromText } from '../src/core/address.js';
-import { PROJECT_BATCH_SIZE, siteProjectBatch } from '../src/core/project-batches.js';
+import { PROJECT_BATCH_SIZE, projectPaymentBatch, siteProjectBatch } from '../src/core/project-batches.js';
 import { carregarListaTaxa } from '../src/pool/rede.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
@@ -143,7 +143,7 @@ await test('carteira restaurada sem blocos acompanha saldo, troco e histórico a
   } finally { balanceSync.stop(); }
 });
 
-await test('carteira antiga exporta duas listas de 5.001 e recupera o saldo do último endereço', async () => {
+await test('carteira restaurada recupera automaticamente a taxa e as doações dos lotes', async () => {
   const original = await device('projeto');
   const donor = await device('doador');
   const restored = await device('projeto restaurado');
@@ -172,10 +172,17 @@ await test('carteira antiga exporta duas listas de 5.001 e recupera o saldo do �
   const [header, ...lines] = donation.trim().split('\n');
   assert.match(header, /blokun-project-addresses-v1 .* donations carteira-doacao-001/);
   const last = await addressFromText(lines.at(-1));
+  const first = await addressFromText(lines[0]);
+  const lastFee = feeList.at(-1).addr;
+  const [poolFeeLines, donationLines] = [fee, donation].map(text => text.trim().split('\n').slice(1).join('\n'));
+  const batches = [
+    projectPaymentBatch(original.chain.net.id, 'pool-fee', poolFeeLines),
+    projectPaymentBatch(original.chain.net.id, 'donations', donationLines),
+  ];
   const projectIndex = siteProjectBatch(original.chain.net.id, 'donations').to - 1;
   assert.equal(original.wallet.state.keys[toHex(last)].index, projectIndex);
   await mine(donor, 6);
-  for (const [address, amount] of [[legacy, 3], [last, 7]]) {
+  for (const [address, amount] of [[legacy, 3], [last, 7], [lastFee, 2]]) {
     const sent = await donor.wallet.pay(donor.chain, address, amount * COIN, 0, { channel: 'internet' });
     assert.equal((await donor.chain.addTx(sent.bytes)).status, 'aceita');
     await mine(donor);
@@ -183,11 +190,36 @@ await test('carteira antiga exporta duas listas de 5.001 e recupera o saldo do �
   await sync(donor, restored);
   await restored.wallet.restore(original.wallet.phrase, restored.chain);
   assert.equal(restored.wallet.balance(restored.chain).spendable, 3 * COIN);
-  assert.equal(await restored.wallet.exportProjectAddresses('donations', legacyHex, restored.chain), donation);
-  assert.equal(restored.wallet.balance(restored.chain).spendable, 10 * COIN);
-  const spent = await restored.wallet.pay(restored.chain, await donor.wallet.newAddress(), 6 * COIN, 0, { channel: 'internet' });
-  assert.equal((await restored.chain.addTx(spent.bytes)).status, 'aceita');
-  assert.ok(restored.wallet.state.keys[toHex(last)].used, 'o gasto confere a assinatura do índice alto');
+  await restored.wallet.setPin('750413');
+  const balanceSync = watchWalletBalance(restored.wallet, restored.chain, {
+    projectBatches: batches, isActive: () => true, isCaughtUp: () => true, delay: 0, onChange: () => {},
+  });
+  const until = async (predicate) => {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (!balanceSync.updating && predicate(restored.wallet.balance(restored.chain))) return;
+      await wait(20);
+    }
+    assert.fail('A sincronização automática dos lotes não encontrou o saldo esperado.');
+  };
+  try {
+    balanceSync.resume();
+    await until(balance => balance.spendable === 12 * COIN);
+    assert.equal(restored.wallet.state.nextKey, ordinaryIndex);
+    assert.equal(restored.wallet.state.keys[toHex(last)].index, projectIndex);
+    assert.equal(restored.wallet.history(restored.chain).filter(row => row.kind === 'recebido').length, 3);
+
+    await donor.wallet.rescan(donor.chain, 20, 5, { projectBatches: batches });
+    assert.equal(donor.wallet.isMine(toHex(last)), false);
+    assert.equal(donor.wallet.isMine(toHex(lastFee)), false);
+
+    const pending = await donor.wallet.pay(donor.chain, first, COIN, 0, { channel: 'internet' });
+    assert.equal((await restored.chain.addTx(pending.bytes)).status, 'aceita');
+    await until(balance => balance.incoming === COIN);
+    const spent = await restored.wallet.pay(restored.chain, await donor.wallet.newAddress(), 6 * COIN, 0, { channel: 'internet' });
+    assert.equal((await restored.chain.addTx(spent.bytes)).status, 'aceita');
+    assert.ok(restored.wallet.state.keys[toHex(last)].used, 'o gasto confere a assinatura do índice alto');
+  } finally { balanceSync.stop(); }
 });
 
 await test('reabrir antes do envio recupera os mesmos bytes do pagamento já salvo', async () => {

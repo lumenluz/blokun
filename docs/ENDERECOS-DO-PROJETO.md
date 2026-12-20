@@ -6,7 +6,7 @@ Os lotes de taxa e de doação têm 5.001 endereços cada. Os arquivos contêm s
 
 Abra a carteira original em que os endereços anteriores foram gerados. Em **Minha carteira → Lotes de endereços do projeto**, baixe o lote de taxa ou de doações. A carteira confere se possui um endereço já publicado para a finalidade escolhida e deriva o lote da mesma frase. Os saldos e endereços anteriores pertencem à mesma carteira.
 
-Cada botão recupera sempre o mesmo lote. Os índices dos lotes são separados dos usados para recebimentos comuns, mineração e troco. Depois de restaurar a carteira em outro aparelho, espere o histórico sincronizar e abra a mesma opção para recuperar os saldos dos lotes. Se o endereço antigo estiver além da busca inicial, use **Procurar moedas na cadeia** para localizar os recebimentos antigos. Guarde os dois arquivos originais e use somente os arquivos públicos para preparar a publicação.
+Cada botão recupera sempre o mesmo arquivo. Os índices dos lotes são separados dos usados para recebimentos comuns, mineração e troco. Depois de restaurar a carteira em outro aparelho, a sincronização recupera os pagamentos dos lotes publicados assim que a cadeia os disponibiliza. A carteira confere localmente a propriedade de cada endereço antes de incluir o pagamento no saldo. Guarde os dois arquivos originais e use somente os arquivos públicos para preparar a publicação.
 
 ## Gerar no assinador offline
 
