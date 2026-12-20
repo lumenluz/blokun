@@ -62,6 +62,7 @@ try {
   const home2 = join(dir, 'home2'); mkdirSync(home2);
   r = await rodar(home2);
   assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /o pacote nao confere com este comando/);
   assert.ok(!existsSync(join(home2, 'blokun-official-miner')), 'pacote adulterado não é extraído');
   assert.ok(!existsSync(join(home2, 'rodou.txt')));
   console.log('  ✓ pacote adulterado: recusado pelo SHA-256 antes de extrair');

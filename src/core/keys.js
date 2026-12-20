@@ -66,9 +66,11 @@ export class KeyWallet {
   #receiveRequest = Promise.resolve();
   #rescanInProgress = null;
   #derivedAddresses = new Map();
+  #projectBatches;
 
-  constructor(store) {
+  constructor(store, { projectBatches = [] } = {}) {
     this.store = store;
+    this.#projectBatches = projectBatches;
     this.state = store.load() || EMPTY();
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null; // frase decifrada, só na memória e só enquanto destrancada
@@ -168,12 +170,14 @@ export class KeyWallet {
    * sem reutilizar chaves W-OTS+) e a mempool. Suporta busca progressiva (`start` e `minIndex`) para
    * atravessar grandes lacunas deixadas por lotes antigos de mineração/pool sem uso.
    */
-  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false, projectBatches = [] } = {}) {
+  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false, projectBatches = this.#projectBatches } = {}) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     if (this.#rescanInProgress) return this.#rescanInProgress;
     const derivedAddresses = this.#derivedAddresses;
     const run = (async () => {
+      const chainHeight = chain?.height ?? 0;
+      const chainTip = chain?.tipHex;
       const owners = new Set();
       for (const u of chain?.utxo?.values?.() || []) if (u?.addrHex) owners.add(u.addrHex);
       for (const outs of chain?.allOutputs?.values?.() || []) {
@@ -220,12 +224,14 @@ export class KeyWallet {
       if (Array.isArray(state.receive)) {
         state.receive = state.receive.filter((h) => !owners.has(h) && !state.keys[h]?.used);
       }
-      const chainHeight = chain?.height ?? 0;
-      state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight)
+      state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight || state.rescannedTip !== chainTip)
         ? checkedTo
         : Math.max(state.rescannedUpTo || 0, checkedTo);
       state.rescannedHeight = chainHeight;
-      if (typeof markSynced === 'function' ? markSynced() : markSynced) state.needsRescan = false;
+      state.rescannedTip = chainTip;
+      if (chain?.tipHex === chainTip && (typeof markSynced === 'function' ? markSynced() : markSynced)) {
+        state.needsRescan = false;
+      }
       this.save();
       return lastFound + 1;
     })();

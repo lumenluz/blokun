@@ -43,7 +43,7 @@ function balanceControls(ctx) {
     refresh() {
       const net = ctx.net;
       const downloading = navigator.onLine && net.running && net.connected > 0 &&
-        (!net.synced || net.reportedHeight > ctx.chain.height || net.applyingBlocks || net.blockQueue?.length > 0);
+        !ctx.walletChainCaughtUp();
       indicator.hidden = !(ctx.balanceSync?.updating || ctx.wallet.rescanning || downloading);
       const label = ctx.balanceHidden ? t('Mostrar saldo') : t('Ocultar saldo');
       if (toggle.title !== label) {
@@ -200,9 +200,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const poolDownloadHash = poolZipChecksum();
   const linuxMinerDownloadHash = linuxMinerChecksum();
   // Dois caminhos separados na tela inicial: baixar para o próprio PC ou minerar num servidor na nuvem.
-  const poolDownloadShortcut = poolDownloadHash ? h('div', { class: 'universe-miner-shortcuts', role: 'group', 'aria-label': t('Minerador') },
-    createPoolDownloadButton(true),
-    linuxMinerDownloadHash ? h('span', { class: 'universe-miner-shortcuts-divider', 'aria-hidden': 'true' }) : '',
+  const poolDownloadShortcut = poolDownloadHash || linuxMinerDownloadHash ? h('div', { class: 'universe-miner-shortcuts', role: 'group', 'aria-label': t('Minerador') },
+    poolDownloadHash ? createPoolDownloadButton(true) : '',
+    poolDownloadHash && linuxMinerDownloadHash ? h('span', { class: 'universe-miner-shortcuts-divider', 'aria-hidden': 'true' }) : '',
     linuxMinerDownloadHash ? createCloudShortcut() : '') : null;
   const mainAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
   const walletAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
@@ -265,10 +265,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},t('Transferências'));
     const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},t('Mineração'));
     const historyTabs=h('div',{class:'wallet-history-tabs',role:'tablist'},tabTransfers,tabMining);
-    function paintWalletBalance(b=wallet.balance(chain)) {
+    let balanceAmounts = [];
+    function paintWalletStatus() {
       controls.refresh();
+      const status = ctx.walletChainCaughtUp() ? '' : t('Saldo local até o bloco #{height}', { height: number(chain.height) });
+      const note = [status, ...balanceAmounts].filter(Boolean).join(' · ');
+      if (sub.textContent !== note) sub.textContent = note;
+    }
+    function paintWalletBalance(b=wallet.balance(chain)) {
       total.textContent = balanceText(ctx, b.spendable, number(b.spendable / 100000000)) + ' BLUN';
-      sub.textContent = ctx.balanceHidden ? '' : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      balanceAmounts = ctx.balanceHidden ? [] : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''];
+      paintWalletStatus();
     }
     function paintWallet(){
       const b=wallet.balance(chain),allRows=wallet.history(chain,Infinity,{includeUnverified:true});
@@ -293,10 +300,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),walletAddressStatus,pcMinerPanel(),receiveListPanel(),projectAddressesPanel(ctx, walletCleanup));paintWallet();paintAddressStatus();walletCleanup.add(chain.onChange(paintWallet));
     addEventListener('blokun:balance', paintWallet);
     walletCleanup.add(() => removeEventListener('blokun:balance', paintWallet));
-    const updateControls = () => controls.refresh();
     for (const event of ['online', 'offline', 'blokun:net']) {
-      addEventListener(event, updateControls);
-      walletCleanup.add(() => removeEventListener(event, updateControls));
+      addEventListener(event, paintWalletStatus);
+      walletCleanup.add(() => removeEventListener(event, paintWalletStatus));
     }
   }
   let pcMinerBusy = false;
@@ -363,6 +369,21 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     return button;
   }
 
+  function showServerCommand(text) {
+    const title = t('Copie o comando e cole no terminal do servidor.');
+    const input = h('textarea', { readonly: true, rows: 5, 'aria-label': title }, text);
+    const dialog = h('dialog', { class: 'server-command-dialog', 'aria-label': title },
+      h('p', {}, title), input,
+      h('button', { type: 'button', class: 'link', onclick: () => dialog.close() }, t('Fechar')));
+    const remove = () => dialog.remove();
+    cleanup.add(remove);
+    dialog.addEventListener('close', () => { cleanup.delete(remove); remove(); }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+    input.select();
+  }
+
   async function copyServerCommand(button, note) {
     if (pcMinerBusy) return;
     if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
@@ -371,12 +392,26 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
-      const lines = await exportarEnderecosDeMineracao(wallet, chain, owner);
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner).then(lines => {
+        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
+      });
+      // WebKit requires a user gesture for clipboard.write, before address generation yields.
+      let clipboard;
+      if (typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+        const content = command.then(text => new Blob([text], { type: 'text/plain' }));
+        void content.catch(() => {});
+        try {
+          clipboard = navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })]).then(() => true, () => false);
+        } catch { /* use the text fallback */ }
+      }
+      const text = await command;
+      const copied = await clipboard || await copyText(text, { notify: false });
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      await copyText(serverMinerCommand(lines, linuxMinerDownloadHash, location.origin));
       owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
       wallet.save();
       paintAddressStatus();
+      if (!copied) { showServerCommand(text); return; }
       const dica = t('Cole no terminal do servidor. O comando inclui 100 endereços públicos.');
       if (note) note.textContent = dica;
       else toast(dica, 'ok', 6000);

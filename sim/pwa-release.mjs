@@ -12,7 +12,7 @@ import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { COIN, NETWORKS } from '../src/core/params.js';
-import { KIND_TX } from '../src/transport/nostr.js';
+import { KIND_BLOCK, KIND_TX } from '../src/transport/nostr.js';
 
 const pin = '750413';
 const files = {
@@ -125,6 +125,32 @@ async function verify(engine, viewport, initial, upgrading = false) {
     }
 
     await button('Fechar carteira').click();
+    if (!upgrading && candidate.assets.get('index.html').bytes.includes('name="blokun-linux-miner-sha256"')) {
+      await page.evaluate(() => {
+        globalThis.testClipboard = { allowed: true, value: null };
+        async function write(value) {
+          if (!testClipboard.allowed) throw new DOMException('clipboard', 'NotAllowedError');
+          testClipboard.value = value;
+        }
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: write, async write([item]) {
+          await write(await (await item.getType('text/plain')).text());
+        } } });
+        document.execCommand = () => false;
+      });
+      const cloud = button(/minerar na nuvem: copiar comando/i);
+      await cloud.click();
+      await page.waitForFunction(() => !!globalThis.testClipboard.value);
+      const command = await page.evaluate(() => globalThis.testClipboard.value);
+      assert.equal((command.match(/\bblk1[a-z0-9]{60}\b/g) ?? []).length, 100);
+      assert.ok(command.includes('sha256sum') && command.endsWith('./minerar-gpu.sh'));
+      await page.evaluate(() => { globalThis.testClipboard.allowed = false; });
+      await cloud.click();
+      const dialog = page.getByRole('dialog', { name: 'Copie o comando e cole no terminal do servidor.' });
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('textarea').inputValue(), command);
+      await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
+      console.log(`✓ ${engine.name()} ${viewport.width}px · o comando Linux contém 100 endereços e fica disponível mesmo se a área de transferência for bloqueada`);
+    }
     await button('Ocultar saldo').click();
     assert.equal(await page.locator('.universe-balance-value').textContent(), '••••');
     await button('Carteira').click();
@@ -139,6 +165,18 @@ async function verify(engine, viewport, initial, upgrading = false) {
     assert.deepEqual(errors, []);
     console.log(`✓ ${engine.name()} ${viewport.width}px · abertura, PIN, 17 palavras, QR, saldo ocultável e reabertura com origem indisponível`);
   } finally { await browser.close(); }
+}
+
+async function mineFixtureBlock(chain, wallet) {
+  const template = await chain.template(await wallet.minerAddress(), 'simulação de retomada');
+  const header = Buffer.from(template.headerBytes);
+  let nonce = 0;
+  do { header.writeUInt32BE(nonce++, header.length - 4); }
+  while (!hashMeetsTarget(createHash('sha256').update(header).digest(), template.target));
+  const bytes = encodeBlock({ ...template.header, nonce: header.subarray(-8) }, template.txs);
+  const result = await chain.addBlock(bytes);
+  assert.equal(result.status, 'aceito');
+  return { hex: result.hex, height: chain.height, bytes: [...bytes] };
 }
 
 async function recoveryFixture() {
@@ -157,15 +195,7 @@ async function recoveryFixture() {
   const blocks = [];
   for (let height = 1; height <= net.coinbaseMaturity; height++) {
     now += net.blockTime;
-    const template = await chain.template(await wallet.minerAddress(), 'simulação de retomada');
-    const header = Buffer.from(template.headerBytes);
-    let nonce = 0;
-    do { header.writeUInt32BE(nonce++, header.length - 4); }
-    while (!hashMeetsTarget(createHash('sha256').update(header).digest(), template.target));
-    const bytes = encodeBlock({ ...template.header, nonce: header.subarray(-8) }, template.txs);
-    const result = await chain.addBlock(bytes);
-    assert.equal(result.status, 'aceito');
-    blocks.push({ hex: result.hex, height, bytes: [...bytes] });
+    blocks.push(await mineFixtureBlock(chain, wallet));
   }
   const recipient = new KeyWallet(memoryKeyStore());
   await recipient.createNew();
@@ -177,6 +207,23 @@ async function recoveryFixture() {
   failSignedWrite = false;
   const original = await wallet.resumePayment(chain, payment.txidHex, 'internet');
   return { net, state, blocks, address: await addressToText(dest), txidHex: original.txidHex, signature: Buffer.from(original.bytes).toString('base64') };
+}
+
+async function seedBlocks(page, net, blocks) {
+  await page.evaluate(({ name, rows }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 3);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('blocks', { keyPath: 'hex' });
+      request.result.createObjectStore('payments', { keyPath: 'hex' });
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const transaction = request.result.transaction('blocks', 'readwrite');
+      for (const row of rows) transaction.objectStore('blocks').put({ ...row, bytes: Uint8Array.from(row.bytes) });
+      transaction.oncomplete = () => { request.result.close(); resolve(); };
+      transaction.onabort = () => reject(transaction.error);
+    };
+  }), { name: `blokun-${net.id}`, rows: blocks });
 }
 
 async function verifyRecovery(engine, viewport, fixture) {
@@ -210,20 +257,7 @@ async function verifyRecovery(engine, viewport, fixture) {
     const title = text => page.getByText(text, { exact: true });
     await page.goto(url);
     await button(/^entrar$/i).waitFor();
-    await page.evaluate(({ name, rows }) => new Promise((resolve, reject) => {
-      const request = indexedDB.open(name, 3);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore('blocks', { keyPath: 'hex' });
-        request.result.createObjectStore('payments', { keyPath: 'hex' });
-      };
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const transaction = request.result.transaction('blocks', 'readwrite');
-        for (const row of rows) transaction.objectStore('blocks').put({ ...row, bytes: Uint8Array.from(row.bytes) });
-        transaction.oncomplete = () => { request.result.close(); resolve(); };
-        transaction.onabort = () => reject(transaction.error);
-      };
-    }), { name: `blokun-${net.id}`, rows: blocks });
+    await seedBlocks(page, net, blocks);
     await button(/^entrar$/i).click();
     await title('digite sua senha').waitFor();
     await page.keyboard.type(pin);
@@ -252,11 +286,108 @@ async function verifyRecovery(engine, viewport, fixture) {
   } finally { await browser.close(); }
 }
 
+async function balanceFixture(net) {
+  let now = net.genesisTime;
+  const chain = await new Chain(memoryChainStore(), { net, clock: () => now }).init();
+  const wallet = new KeyWallet(memoryKeyStore());
+  const sender = new KeyWallet(memoryKeyStore());
+  const phrase = await wallet.createNew();
+  await sender.createNew();
+  await wallet.setPin(pin);
+  const addresses = [await wallet.newAddress()];
+  const oldState = JSON.stringify(wallet.state);
+  addresses.push(await wallet.newAddress());
+
+  const restored = new KeyWallet(memoryKeyStore());
+  await restored.restore(phrase);
+  await restored.setPin(pin);
+  const blocks = [];
+  async function mine() {
+    now += net.blockTime;
+    blocks.push(await mineFixtureBlock(chain, sender));
+  }
+  for (let i = 0; i < net.coinbaseMaturity; i++) await mine();
+  for (const address of addresses) {
+    const { bytes } = await sender.pay(chain, address, COIN, 0, { channel: 'internet' });
+    assert.equal((await chain.addTx(bytes)).status, 'aceita');
+    await mine();
+  }
+  return { net, blocks, oldState, restoredState: JSON.stringify(restored.state) };
+}
+
+async function verifyBalanceCatchup(engine, viewport, { net, blocks, oldState, restoredState }) {
+  active = published ?? candidate;
+  online = true;
+  const browser = await engine.launch();
+  try {
+    let relayAvailable = false;
+    const latest = blocks.at(-1);
+    const event = { kind: KIND_BLOCK, tags: [['t', net.id], ['x', latest.hex], ['h', String(latest.height)]],
+      content: Buffer.from(latest.bytes).toString('base64') };
+    async function openWallet(state, storedBlocks) {
+      const context = await browser.newContext({ locale: 'pt-BR', viewport,
+        storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [
+          { name: `blokun.keys.${net.id}`, value: state },
+        ] }] } });
+      await context.addInitScript(({ genesisTime, maturity }) => {
+        globalThis.BLOKUN_TEST_GENESIS = genesisTime;
+        globalThis.BLOKUN_TEST_MATURITY = maturity;
+        globalThis.BLOKUN_TEST_POW = 'sha256';
+      }, { genesisTime: net.genesisTime, maturity: net.coinbaseMaturity });
+      await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
+      await context.routeWebSocket(/^wss?:/, socket => socket.onMessage(message => {
+        const [type, id, filter] = JSON.parse(message);
+        if (!relayAvailable || type !== 'REQ') return;
+        if (!filter['#h'] || filter['#h'].includes(String(latest.height))) {
+          socket.send(JSON.stringify(['EVENT', id, event]));
+        }
+        socket.send(JSON.stringify(['EOSE', id]));
+      }));
+      const page = await context.newPage();
+      await page.goto(url);
+      await page.getByRole('button', { name: /^entrar$/i }).waitFor();
+      await seedBlocks(page, net, storedBlocks);
+      return page;
+    }
+    async function unlockWallet(page) {
+      await page.getByRole('button', { name: /^entrar$/i }).click();
+      await page.getByText('digite sua senha', { exact: true }).waitFor();
+      await page.keyboard.type(pin);
+      await page.getByRole('button', { name: 'Carteira', exact: true }).click();
+    }
+    async function expectBalance(page, amount, count) {
+      await page.locator('.wallet-balance').getByText(`${amount} BLUN`, { exact: true }).waitFor();
+      await page.locator('.wallet-history').getByText('Movimentações', { exact: true }).click();
+      await page.getByRole('button', { name: `Transferências (${count})`, exact: true }).waitFor();
+    }
+
+    const old = await openWallet(oldState, blocks.slice(0, -1));
+    await unlockWallet(old);
+    await expectBalance(old, 1, 1);
+    active = candidate;
+    await old.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+    await old.reload();
+    await unlockWallet(old);
+    await old.getByText(`Saldo local até o bloco #${latest.height - 1}`, { exact: true }).waitFor();
+    relayAvailable = true;
+    await old.evaluate(() => dispatchEvent(new Event('online')));
+    await expectBalance(old, 2, 2);
+    await old.getByText(`Saldo local até o bloco #${latest.height}`, { exact: true }).waitFor({ state: 'hidden' });
+
+    const fresh = await openWallet(restoredState, blocks);
+    await unlockWallet(fresh);
+    await expectBalance(fresh, 2, 2);
+    console.log(`✓ ${engine.name()} ${viewport.width}px · após atualizar e recuperar a rede, a carteira existente e a restaurada mostram os mesmos 2 BLUN e 2 pagamentos`);
+  } finally { await browser.close(); }
+}
+
 try {
   const fixture = await recoveryFixture();
+  const balance = await balanceFixture(fixture.net);
   for (const [engine, viewport] of [[chromium, { width: 1440, height: 900 }], [webkit, { width: 390, height: 844 }]]) {
     await verify(engine, viewport, candidate);
     if (published) await verify(engine, viewport, published, true);
     await verifyRecovery(engine, viewport, fixture);
+    await verifyBalanceCatchup(engine, viewport, balance);
   }
 } finally { server.close(); }

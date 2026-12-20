@@ -266,7 +266,7 @@ async function boot() {
   // Transparência pública, com link direto: #scan, #scan/bloco/123, #scan/tx/<txid>, #scan/endereco/<endereço>.
   const scanRoute = lerRota(location.hash);
   const publicScan = scanRoute !== undefined;
-  const wallet = publicScan ? null : new KeyWallet(localKeyStore());
+  const wallet = publicScan ? null : new KeyWallet(localKeyStore(), { projectBatches: PROJECT_PAYMENT_BATCHES });
   // Pede ao navegador para não apagar os dados do site (carteira) por falta de espaço ou inatividade.
   try { navigator.storage?.persist?.(); } catch { /* sem suporte */ }
   bootWallet = wallet;
@@ -358,10 +358,11 @@ async function boot() {
     retainFor: address => wallet.isMine(address),
     onStatus: st => { ctx.netStatus = st; ctx.balanceSync?.resume(); updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
   });
+  ctx.walletChainCaughtUp = () => ctx.net.hasSyncedRelay && !ctx.net.applyingBlocks
+    && !ctx.net.blockQueue.length && chain.height >= ctx.net.reportedHeight;
   ctx.balanceSync = watchWalletBalance(wallet, chain, {
-    projectBatches: PROJECT_PAYMENT_BATCHES,
     isActive: () => !pageLeaving && !locking,
-    isCaughtUp: () => ctx.net.connected > 0 && ctx.net.synced && !ctx.net.blockQueue.length && chain.height >= ctx.net.reportedHeight,
+    isCaughtUp: ctx.walletChainCaughtUp,
     onChange: () => {
       if (pageLeaving || locking) return;
       dispatchEvent(new Event('blokun:balance'));

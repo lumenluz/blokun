@@ -430,6 +430,10 @@ export class NostrSync {
 
   get connected() { return [...this.conns.values()].filter((c) => c.state === 'conectado').length; }
 
+  get hasSyncedRelay() {
+    return [...this.conns.values()].some(c => c.state === 'conectado' && c.historyComplete && c.seenTip === this.chain.tipHex);
+  }
+
   get verifiedTip() {
     if (!this.running) return null;
     for (const c of this.conns.values()) {
@@ -462,10 +466,16 @@ export class NostrSync {
       return;
     }
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
+      c.historyComplete = true;
       this.synced = true;
       for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
       this._scheduleParents();
       this.publishBacklog();
+      this._status();
+      return;
+    }
+    if (msg[0] === 'CLOSED' && msg[1] === 'blokun') {
+      c.historyComplete = false;
       this._status();
       return;
     }
@@ -562,23 +572,33 @@ export class NostrSync {
         this._scheduleParents();
         this._status();
       }
-    } finally { this.applyingBlocks = false; }
+    } finally {
+      this.applyingBlocks = false;
+      if (this.running) this._status();
+    }
   }
 
   async _verifyTip(c, event, bytes) {
+    const tip = this.chain.tip;
+    if (event.tags.find(t => t?.[0] === 'x')?.[1] !== tip.hex ||
+      typeof event.content !== 'string' || event.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+    try {
+      if (!bytesEqual(bytes ?? fromBase64(event.content), tip.bytes)) return;
+    } catch { return; }
+    if (c.seenTip !== tip.hex) {
+      c.seenTip = tip.hex;
+      this._status();
+    }
     const now = Date.now();
     const signedAt = event.created_at * 1000;
     const expires = signedAt + INTERNET_EVIDENCE_MS;
     if (!Number.isSafeInteger(event.created_at) || signedAt > now + 30_000 || expires <= now) return;
-    if (typeof event.content !== 'string' || event.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
     if (!/^[a-f0-9]{64}$/.test(event.pubkey) || !/^[a-f0-9]{128}$/.test(event.sig)) return;
-    const tip = this.chain.tip;
-    if (event.tags.find(t => t?.[0] === 'x')?.[1] !== tip.hex || (c.tip?.hex === tip.hex && c.tip.expires >= expires)) return;
+    if (c.tip?.hex === tip.hex && c.tip.expires >= expires) return;
     try {
       const schnorr = schnorrLib();
       this.pubkey ??= toHex(schnorr.getPublicKey(this.sk));
       if (event.pubkey === this.pubkey) return;
-      if (!bytesEqual(bytes ?? fromBase64(event.content), tip.bytes)) return;
       const serialized = JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content]);
       const digest = await sha256(textEncoder.encode(serialized));
       if (!this._isCurrent(c) || c.state !== 'conectado' || this.chain.tipHex !== tip.hex) return;
