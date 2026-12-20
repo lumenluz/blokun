@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
+import { projectAddressesPanel } from './project-addresses.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
@@ -289,7 +290,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),walletAddressStatus,pcMinerPanel(),receiveListPanel());paintWallet();paintAddressStatus();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),walletAddressStatus,pcMinerPanel(),receiveListPanel(),projectAddressesPanel(ctx, walletCleanup));paintWallet();paintAddressStatus();walletCleanup.add(chain.onChange(paintWallet));
     addEventListener('blokun:balance', paintWallet);
     walletCleanup.add(() => removeEventListener('blokun:balance', paintWallet));
     const updateControls = () => controls.refresh();

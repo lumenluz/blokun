@@ -497,6 +497,19 @@ export function buildMethods(node, { stop }) {
     }
     return { imported: added };
   }, 'Watch-only import of addresses exported by blokun-signer (with their key index, for offline signing).');
+  def('blokun_importprojectkeys', ['keys'], async (keys) => {
+    const w = wallet();
+    if (!w.watchOnly) fail(RPC.INVALID_PARAMETER, 'Project keys require a watch-only wallet');
+    if (!Array.isArray(keys)) fail(RPC.TYPE_ERROR, 'keys must be an array of {address, index}');
+    const parsed = keys.map(k => {
+      const x = address(k?.address);
+      if (x.type !== ADDR_TYPE_WOTS) fail(RPC.INVALID_PARAMETER, 'Project keys must be W-OTS addresses');
+      return { hex: x.hex, index: int(k.index, 'index', { min: 0, max: 0xffffffff }) };
+    });
+    let imported = 0;
+    for (const { hex, index } of parsed) if (await w.importAddress(hex, { index, project: true })) imported++;
+    return { imported };
+  }, 'Watch project addresses for offline withdrawals, excluding them from receiving address and change allocation.');
   def('blokun_createunsigned', ['outputs', 'request_id'], async (outputs, req) => {
     requireSynced();
     return wallet().createUnsigned({ outputs: outputsParam(outputs), requestId: req == null ? null : str(req, 'request_id') });

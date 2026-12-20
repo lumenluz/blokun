@@ -1,12 +1,11 @@
-# Quantos endereços da taxa da pool (src/pool/taxa.js) já foram usados na rede principal.
-# A pool para quando todos estiverem usados: este workflow avisa (falha) quando restarem 40 ou menos.
-name: Lista da taxa da pool
+# Verifica as duas reservas na cadeia principal e sinaliza quando faltarem 500 ou menos.
+name: Reservas de endereços do projeto
 on:
   schedule:
     - cron: '23 */6 * * *'
   workflow_dispatch:
   pull_request:
-    paths: ['tools/pool-taxa.mjs', '.github/workflows/pool-taxa.yml', 'src/pool/taxa.js']
+    paths: ['tools/pool-taxa.mjs', '.github/workflows/pool-taxa.yml', 'src/pool/taxa.js', 'src/ui/donation.js']
 permissions:
   contents: read
 jobs:
@@ -18,4 +17,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node tools/pool-taxa.mjs
+      - run: |
+          status=0
+          node tools/pool-taxa.mjs || status=$?
+          if [ "$status" = 2 ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::warning::Uma das reservas de endereços do projeto está abaixo do limite."
+            exit 0
+          fi
+          exit "$status"

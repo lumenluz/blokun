@@ -824,5 +824,12 @@ export const translations = [
   ["Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.","Creates 150 new addresses from this wallet, for anyone who needs a list (for example, the pool fee). Use them in order: each address receives once.","Genera 150 direcciones nuevas de esta billetera, para quien necesita una lista (por ejemplo, la comisión de la pool). Úsalas en orden: cada dirección recibe una vez."],
   ["Gerar lista (150 endereços)","Create list (150 addresses)","Generar lista (150 direcciones)"],
   ["Gerando {done} de {total}…","Creating {done} of {total}…","Generando {done} de {total}…"],
+  ["Lotes de endereços do projeto","Project address batches","Lotes de direcciones del proyecto"],
+  ["Baixar 5.001 endereços da taxa","Download 5,001 pool fee addresses","Descargar 5.001 direcciones de la comisión"],
+  ["Baixar 5.001 endereços de doação","Download 5,001 donation addresses","Descargar 5.001 direcciones de donación"],
+  ["Use a carteira original do projeto. Reabra esta opção após restaurar as palavras para recuperar o mesmo lote.","Use the original project wallet. Open this option again after restoring the recovery phrase to recover the same batch.","Usa la cartera original del proyecto. Vuelve a abrir esta opción tras restaurar la frase de recuperación para recuperar el mismo lote."],
+  ["Conferindo a carteira do projeto…","Checking the project wallet…","Verificando la cartera del proyecto…"],
+  ["Abra a carteira que já recebe para essa finalidade.","Open the wallet that already receives funds for this purpose.","Abre la cartera que ya recibe fondos para esta finalidad."],
+  ["Lista pronta ({file})","List ready ({file})","Lista preparada ({file})"],
   ["Lista pronta: enderecos-lista.txt","List ready: enderecos-lista.txt","Lista lista: enderecos-lista.txt"],
 ];

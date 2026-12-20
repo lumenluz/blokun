@@ -159,7 +159,7 @@ export class ExchangeWallet {
         this.byIndex.set(r.i, r.a);
         this.nextIndex = Math.max(this.nextIndex, r.i + 1);
         break;
-      case 'import': this.version++; this.imported.set(r.a, { label: r.l ?? '', type: r.ty ?? ADDR_TYPE_WOTS, index: r.i ?? null }); if (r.l) this.labels.set(r.a, r.l); break;
+      case 'import': this.version++; this.imported.set(r.a, { label: r.l ?? '', type: r.ty ?? ADDR_TYPE_WOTS, index: r.i ?? null, reserved: r.k }); if (r.l) this.labels.set(r.a, r.l); break;
       case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.l) this.labels.set(r.a, r.l); break; }
       case 'label': this.labels.set(r.a, r.l); { const k = this.keys.get(r.a); if (k) k.label = r.l; } break;
       case 'pick': this.picks.set(r.a, r.k); break;
@@ -346,8 +346,21 @@ export class ExchangeWallet {
   setLabel(addrHex, label) { return this.exclusive(() => this.#commitSync({ t: 'label', a: addrHex, l: label, c: now() })); }
 
   /** Watch-only import. `index` lets blokun-signer sign for this address offline. */
-  importAddress(addrHex, { label = '', type = ADDR_TYPE_WOTS, index = null } = {}) {
+  importAddress(addrHex, { label = '', type = ADDR_TYPE_WOTS, index = null, project = false } = {}) {
     return this.exclusive(() => {
+      if (project) {
+        const current = this.imported.get(addrHex);
+        if (this.isMine(addrHex) && (current?.index !== index || (current.reserved && current.reserved !== 'project'))) {
+          throw werr(RPC.INVALID_PARAMETER, 'Project address already assigned to a different use');
+        }
+        if (current?.reserved === 'project') return false;
+        const reserve = { t: 'reserve', a: addrHex, k: 'project', c: now() };
+        if (current) { this.#commitSync(reserve); return false; }
+        // Store the reservation on import and in the existing record format, so
+        // a project address remains unavailable for change after a restart.
+        this.#commitSync({ t: 'import', a: addrHex, ty: type, i: index, k: 'project', c: now() }, reserve);
+        return true;
+      }
       if (this.isMine(addrHex)) { if (label) this.#commitSync({ t: 'label', a: addrHex, l: label, c: now() }); return false; }
       this.#commitSync({ t: 'import', a: addrHex, l: label || undefined, ty: type, i: index ?? undefined, c: now() });
       return true;

@@ -13,6 +13,9 @@ import { wotsAddressFromSig, wotsKeygen, wotsLookupAddress, wotsSign } from '../
 import { watchWalletBalance } from '../src/core/wallet-sync.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
+import { addressFromText } from '../src/core/address.js';
+import { PROJECT_BATCH_SIZE, siteProjectBatch } from '../src/core/project-batches.js';
+import { carregarListaTaxa } from '../src/pool/rede.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -138,6 +141,53 @@ await test('carteira restaurada sem blocos acompanha saldo, troco e histórico a
     assert.ok(restored.wallet.history(restored.chain).some(row => row.txid === incoming.txidHex && row.kind === 'recebido'));
     assert.ok(syncStates.includes(true) && syncStates.includes(false));
   } finally { balanceSync.stop(); }
+});
+
+await test('carteira antiga exporta duas listas de 5.001 e recupera o saldo do último endereço', async () => {
+  const original = await device('projeto');
+  const donor = await device('doador');
+  const restored = await device('projeto restaurado');
+  const legacy = await original.wallet.newAddress();
+  const legacyHex = toHex(legacy);
+  const ordinaryIndex = original.wallet.state.nextKey;
+  await assert.rejects(donor.wallet.exportProjectAddresses('pool-fee', legacyHex, donor.chain), /Abra a carteira/);
+
+  const stopped = new AbortController();
+  await assert.rejects(original.wallet.exportProjectAddresses('pool-fee', legacyHex, original.chain, {
+    signal: stopped.signal, onProgress: () => stopped.abort(),
+  }), { name: 'AbortError' });
+  assert.equal(Object.keys(original.wallet.state.keys).length, 1);
+
+  const fee = await original.wallet.exportProjectAddresses('pool-fee', legacyHex, original.chain);
+  const donation = await original.wallet.exportProjectAddresses('donations', legacyHex, original.chain);
+  const { lista: feeList } = await carregarListaTaxa(fee, null);
+  const { lista: donationList } = await carregarListaTaxa(donation, null);
+  assert.equal(feeList.length, PROJECT_BATCH_SIZE);
+  assert.equal(donationList.length, PROJECT_BATCH_SIZE);
+  assert.equal(new Set([...feeList, ...donationList].map(row => toHex(row.addr))).size, 2 * PROJECT_BATCH_SIZE);
+  assert.equal(original.wallet.state.nextKey, ordinaryIndex);
+  const ordinary = await original.wallet.newAddress();
+  assert.equal(original.wallet.state.keys[toHex(ordinary)].index, ordinaryIndex);
+
+  const [header, ...lines] = donation.trim().split('\n');
+  assert.match(header, /blokun-project-addresses-v1 .* donations carteira-doacao-001/);
+  const last = await addressFromText(lines.at(-1));
+  const projectIndex = siteProjectBatch(original.chain.net.id, 'donations').to - 1;
+  assert.equal(original.wallet.state.keys[toHex(last)].index, projectIndex);
+  await mine(donor, 6);
+  for (const [address, amount] of [[legacy, 3], [last, 7]]) {
+    const sent = await donor.wallet.pay(donor.chain, address, amount * COIN, 0, { channel: 'internet' });
+    assert.equal((await donor.chain.addTx(sent.bytes)).status, 'aceita');
+    await mine(donor);
+  }
+  await sync(donor, restored);
+  await restored.wallet.restore(original.wallet.phrase, restored.chain);
+  assert.equal(restored.wallet.balance(restored.chain).spendable, 3 * COIN);
+  assert.equal(await restored.wallet.exportProjectAddresses('donations', legacyHex, restored.chain), donation);
+  assert.equal(restored.wallet.balance(restored.chain).spendable, 10 * COIN);
+  const spent = await restored.wallet.pay(restored.chain, await donor.wallet.newAddress(), 6 * COIN, 0, { channel: 'internet' });
+  assert.equal((await restored.chain.addTx(spent.bytes)).status, 'aceita');
+  assert.ok(restored.wallet.state.keys[toHex(last)].used, 'o gasto confere a assinatura do índice alto');
 });
 
 await test('reabrir antes do envio recupera os mesmos bytes do pagamento já salvo', async () => {
