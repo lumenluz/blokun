@@ -3,6 +3,8 @@
 // muda a impressão, e a pool desse aparelho deixa de concordar com as dos outros.
 // (Lista nova = nova versão do software, com nova impressão, anunciada publicamente.)
 
+import { TAXA_CARTEIRA_001, TAXA_CARTEIRA_001_IMPRESSAO } from './taxa-carteira-001.js';
+
 export const TAXA_LISTA = `
 blk1af4kvmvdktppmivikceunvw7rhgibo4rukhidsf32cqqgpq7s57qckrnliua
 blk1ahburm343teagfedhjg6b2ehzz43dtat3ogcpwzed4t2fhp72pulgrwldgoa
@@ -270,6 +272,8 @@ blk1afp2eer53dbwsy3lvtiavkolxumaloelrmxorjnkuudhhw3x5otmlsfeiixa
 `,
     impressao: 'f9d6ee0bcd43114e76da843e298d76891ea9ce9e32b954eec1f30aaf1204b708',
   },
+  // Continuação 2, depois dos 250 endereços já publicados.
+  { texto: TAXA_CARTEIRA_001, impressao: TAXA_CARTEIRA_001_IMPRESSAO },
 ];
 
 /** Todas as partes da lista, em ordem de uso: [texto, impressão]. */
