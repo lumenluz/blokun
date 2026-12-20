@@ -160,4 +160,68 @@ async function eventually(predicate) {
     assert.equal(relay.conns.size, 1, 'só a conexão nova está na lista');
   } finally { relay.stop(); }
 }
-console.log('Pool: janela inicial, janela estendida, atualização ao vivo, conexão interrompida e socket preso em "fechando" passaram.');
+{
+  const [preferido, reserva] = ['wss://pool-preferida', 'wss://pool-reserva'];
+  const consultas = [];
+  const sockets = new Map();
+  let preferidoOffline = false;
+  let liberarHistorico;
+  const historicoDisponivel = new Promise(resolve => { liberarHistorico = resolve; });
+  class RelayComAtraso {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      sockets.set(url, this);
+      queueMicrotask(() => {
+        if (preferidoOffline && url === preferido) { this.onerror?.(); return; }
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(data) {
+      const [tipo, id] = JSON.parse(data);
+      if (tipo !== 'REQ') return;
+      consultas.push([this.url, id]);
+      const responder = () => this.onmessage?.({ data: JSON.stringify(['EOSE', id]) });
+      if (this.url === preferido && id !== 'vivo') void historicoDisponivel.then(responder);
+      else queueMicrotask(responder);
+    }
+    close() {
+      this.readyState = 3;
+      queueMicrotask(() => this.onclose?.());
+    }
+  }
+  const cadeia = { ponta: null, nOrfas: 0, async adicionarLista() {}, async ancorar() {} };
+  const abrir = () => new PoolRelay({
+    cadeia, tag: 'teste', relays: [preferido, reserva], WebSocketImpl: RelayComAtraso, priorizarHistorico: true,
+  });
+  const relay = abrir();
+  relay._denovo = () => {};
+  relay.start();
+  try {
+    await eventually(() => consultas.some(([url]) => url === preferido));
+    await wait(25);
+    assert.ok(consultas.every(([url]) => url === preferido), 'histórico secundário aguarda a origem preferida');
+    assert.equal(relay.pronto, false);
+
+    liberarHistorico();
+    await eventually(() => consultas.some(([url, id]) => url === reserva && id === 'vivo'));
+    assert.ok(consultas.every(([url, id]) => url === preferido || id === 'vivo'), 'reserva acompanha ao vivo sem reler o histórico');
+    assert.equal(relay.pronto, true);
+
+    sockets.get(preferido).close();
+    await eventually(() => relay.conns.get(reserva)?.sincronizada);
+    assert.ok(consultas.some(([url, id]) => url === reserva && id !== 'vivo'), 'reserva baixa o histórico ao assumir');
+  } finally { relay.stop(); }
+
+  preferidoOffline = true;
+  consultas.length = 0;
+  const comFalhaInicial = abrir();
+  comFalhaInicial._denovo = () => {};
+  comFalhaInicial.start();
+  try {
+    await eventually(() => comFalhaInicial.pronto);
+    assert.ok(consultas.some(([url, id]) => url === reserva && id !== 'vivo'), 'o reserva assume se o preferido nem abrir');
+  } finally { comFalhaInicial.stop(); }
+}
+console.log('Pool: paginação, atualização ao vivo, recuperação de conexão e prioridade do histórico passaram.');

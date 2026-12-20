@@ -8,8 +8,8 @@ import { makeEvent } from '../transport/nostr.js';
 
 export const KIND_PARTE = 4749;
 export const KIND_LISTA = 4750;
-// Cloudflare (plano pago, sempre no ar) primeiro; o servidor próprio fica de reserva. As partes vão para os dois.
-export const POOL_RELAYS = ['wss://relay.blokun.org', 'wss://relay2.blokun.org'];
+// O servidor próprio recebe as partes diretamente. O relay Cloudflare é a reserva.
+export const POOL_RELAYS = ['wss://relay2.blokun.org', 'wss://relay.blokun.org'];
 const PAGINA = 1000;
 // Começa com aproximadamente duas zonas de âncora; busca mais apenas se faltar encadeamento.
 const HISTORICO_PARTES = 1600;
@@ -37,8 +37,8 @@ export class PoolRelay {
    * @param {Uint8Array} o.sk         chave Nostr (só assina o envelope; não tem relação com as moedas)
    * @param {string} o.tag            rede (ex.: 'blokun-1')
    */
-  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {} }) {
-    Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar });
+  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, priorizarHistorico = relays === POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {} }) {
+    Object.assign(this, { cadeia, sk, tag, relays, priorizarHistorico, WS: WebSocketImpl, aoMudar });
     this.conns = new Map();
     this.fila = [];                 // eventos esperando conexão
     this.recebidas = 0;
@@ -140,18 +140,22 @@ export class PoolRelay {
         p.tentativas++; p.em = agora; this._enviar(p.ev);
       }
     }, 5000);
-    for (const url of this.relays) this._conectar(url, 0);
+    const urls = this.priorizarHistorico ? this.relays.slice(0, 1) : this.relays;
+    for (const url of urls) this._conectar(url, 0);
   }
 
   stop() {
     this.rodando = false;
     clearInterval(this.timerReenvio);
     for (const c of this.conns.values()) {
+      clearTimeout(c.timerAbertura);
       clearTimeout(c.timerVivo);
       for (const pedido of c.pedidos.values()) pedido.falhar(new Error('Sincronização da pool encerrada.'));
       try { c.ws.close(); } catch { /* já fechada */ }
     }
     this.conns.clear();
+    this.fonteHistorico = null;
+    this.reservasAbertas = false;
   }
 
   _ativa(c) { return this.rodando && this.conns.get(c.url) === c && c.ws.readyState === 1; }
@@ -159,17 +163,23 @@ export class PoolRelay {
   _conectar(url, tentativa) {
     if (!this.rodando || this.conns.has(url)) return;
     let ws;
-    try { ws = new this.WS(url); } catch { return this._denovo(url, tentativa); }
+    try { ws = new this.WS(url); } catch {
+      if (this.priorizarHistorico && url === this.relays[0]) this._abrirReservas();
+      return this._denovo(url, tentativa);
+    }
     const c = { ws, url, pedidos: new Map(), fila: Promise.resolve() };
     this.conns.set(url, c);
+    if (this.priorizarHistorico) c.timerAbertura = setTimeout(() => this._derrubar(c), 15_000);
     ws.onopen = () => {
       if (!this._ativa(c)) return;
+      clearTimeout(c.timerAbertura);
       tentativa = 0;
       for (const ev of this.fila.splice(0)) this._enviar(ev);
       // com mais de um relay, o que estava na fila só foi para o primeiro que abriu: as listas
       // deste aparelho vão para cada relay que conecta (repetir não faz mal, o relay ignora a cópia)
       for (const lista of this.minhasListas) { try { ws.send(JSON.stringify(['EVENT', lista])); } catch { /* */ } }
-      void this._sincronizar(c).catch(() => this._derrubar(c));
+      if (this.priorizarHistorico) this._organizarHistorico();
+      else void this._sincronizar(c).catch(() => this._derrubar(c));
       this.aoMudar();
     };
     // mensagens processadas uma de cada vez, na ordem em que chegaram (auditoria A1)
@@ -177,6 +187,36 @@ export class PoolRelay {
     c.tentativa = () => tentativa;
     ws.onclose = () => this._derrubar(c);
     ws.onerror = () => this._derrubar(c);
+  }
+
+  _abrirReservas() {
+    if (this.reservasAbertas) return;
+    this.reservasAbertas = true;
+    for (const url of this.relays.slice(1)) this._conectar(url, 0);
+  }
+
+  // Uma conexão por vez ancora o histórico. Quando há uma fonte em dia,
+  // as reservas acompanham ao vivo até precisarem assumir o histórico.
+  _organizarHistorico() {
+    if (this.fonteHistorico) return;
+    const preferido = this.conns.get(this.relays[0]);
+    const candidatos = preferido ? [preferido] : [...this.conns.values()];
+    const fonte = candidatos.find(c => !c.sincronizada && this._ativa(c));
+    if (fonte && (preferido || !this.pronto)) {
+      this.fonteHistorico = fonte;
+      if (fonte.orfasAoInscrever !== undefined) {
+        clearTimeout(fonte.timerVivo);
+        fonte.orfasAoInscrever = undefined;
+        try { fonte.ws.send(JSON.stringify(['CLOSE', 'vivo'])); } catch { /* a consulta histórica tenta novamente */ }
+      }
+      void this._sincronizar(fonte).catch(() => this._derrubar(fonte));
+      return;
+    }
+    if (!this.pronto) return;
+    this._abrirReservas();
+    for (const c of this.conns.values()) {
+      if (this._ativa(c) && c.orfasAoInscrever === undefined) this._inscreverAoVivo(c, false);
+    }
   }
 
   /**
@@ -187,11 +227,17 @@ export class PoolRelay {
    */
   _derrubar(c) {
     if (this.conns.get(c.url) !== c) return; // já tratada
+    clearTimeout(c.timerAbertura);
     clearTimeout(c.timerVivo);
     this.conns.delete(c.url);
     c.sincronizada = false;
     for (const pedido of c.pedidos.values()) pedido.falhar(new Error('O relay da pool desconectou.'));
     try { c.ws.close(); } catch { /* já fechada */ }
+    if (this.priorizarHistorico) {
+      if (this.fonteHistorico === c) this.fonteHistorico = null;
+      if (c.url === this.relays[0]) this._abrirReservas();
+      this._organizarHistorico();
+    }
     this.aoMudar();
     this._denovo(c.url, (c.tentativa?.() ?? 0) + 1);
   }
@@ -268,7 +314,12 @@ export class PoolRelay {
     if (this._ativa(c) && !this.cadeia.ponta && this.cadeia.nOrfas > 0 && (!cursor.terminou || cursor.fila.length)) {
       await aplicarHistorico(HISTORICO_MAXIMO);
     }
-    if (!this._ativa(c)) return;
+    if (this._ativa(c)) this._inscreverAoVivo(c, true);
+  }
+
+  _inscreverAoVivo(c, historicoCompleto) {
+    c.vivoConfirmado = false;
+    c.historicoCompleto = historicoCompleto;
     c.orfasAoInscrever = this.cadeia.nOrfas;
     c.timerVivo = setTimeout(() => this._derrubar(c), 30_000);
     c.ws.send(JSON.stringify(['REQ', 'vivo', { kinds: [KIND_PARTE, KIND_LISTA], '#t': [this.tag], since: Math.floor(Date.now() / 1000) - 600 }]));
@@ -297,12 +348,17 @@ export class PoolRelay {
       pedido.pronto();
       return;
     }
-    if (tipo === 'EOSE' && sub === 'vivo' && c.orfasAoInscrever !== undefined && !c.sincronizada) {
+    if (tipo === 'EOSE' && sub === 'vivo' && c.orfasAoInscrever !== undefined && !c.vivoConfirmado) {
       clearTimeout(c.timerVivo);
       if (!this.cadeia.ponta && this.cadeia.nOrfas >= this.cadeia.zona && this.cadeia.nOrfas > c.orfasAoInscrever) {
         await this._ancorar();
       }
-      c.sincronizada = this._ativa(c);
+      c.vivoConfirmado = this._ativa(c);
+      c.sincronizada = c.vivoConfirmado && c.historicoCompleto;
+      if (this.fonteHistorico === c) {
+        this.fonteHistorico = null;
+        this._organizarHistorico();
+      }
       this.aoMudar();
       return;
     }
