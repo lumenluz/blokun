@@ -1,8 +1,16 @@
 # Endereços da taxa da pool e de doação
 
-O assinador offline gera 5.001 endereços por lote. Use um assinador dedicado a essas duas listas, sob controle do responsável pelo projeto. A frase, a senha e o `signer.log` ficam nesse computador. Os arquivos dos lotes contêm somente endereços públicos e os dados necessários para recuperar a ordem.
+Os lotes de taxa e de doação têm 5.001 endereços cada. Os arquivos contêm somente endereços públicos e os dados necessários para recuperar a ordem.
 
-## Gerar no seu computador
+## Continuar com a carteira do site
+
+Abra a carteira original em que os endereços anteriores foram gerados. Em **Minha carteira → Lotes de endereços do projeto**, baixe o lote de taxa ou de doações. A carteira confere se possui um endereço já publicado para a finalidade escolhida e deriva o lote da mesma frase. Os saldos e endereços anteriores pertencem à mesma carteira.
+
+Cada botão recupera sempre o mesmo lote. Os índices dos lotes são separados dos usados para recebimentos comuns, mineração e troco. Depois de restaurar a carteira em outro aparelho, espere o histórico sincronizar e abra a mesma opção para recuperar os saldos dos lotes. Se o endereço antigo estiver além da busca inicial, use **Procurar moedas na cadeia** para localizar os recebimentos antigos. Guarde os dois arquivos originais e use somente os arquivos públicos para preparar a publicação.
+
+## Gerar no assinador offline
+
+Para usar uma carteira dedicada no assinador, mantenha a frase, a senha e o `signer.log` sob controle do responsável.
 
 Abra o PowerShell na raiz do repositório com Node.js 22.13 ou mais recente. Na primeira vez, inicialize o assinador em uma pasta local fora do repositório e guarde offline as 17 palavras exibidas.
 

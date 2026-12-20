@@ -1,10 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { ADDR_TYPE_WOTS } from '../../src/core/tx.js';
+import { PROJECT_BATCH_SIZE, PROJECT_BATCH_FORMAT, projectBatchHeader } from '../../src/core/project-batches.js';
 import { decodeAddress, encodeAddress } from './addr.mjs';
 import { deriveAddress } from './wots-native.mjs';
 
-export const PROJECT_BATCH_SIZE = 5001;
-const FORMAT = 'blokun-project-addresses-v1';
+export { PROJECT_BATCH_SIZE };
 const PURPOSES = { 'pool-fee': PROJECT_BATCH_SIZE, donations: PROJECT_BATCH_SIZE, change: 32 };
 const BATCH_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
@@ -23,7 +23,7 @@ function addressAt(net, master, index) {
 }
 
 export function encodeProjectBatch(net, master, batch) {
-  const lines = [`# ${FORMAT} ${batch.network} ${batch.purpose} ${batch.id} ${batch.from}`];
+  const lines = [projectBatchHeader(batch)];
   for (let index = batch.from; index < batch.to; index++) lines.push(addressAt(net, master, index));
   return lines.join('\n') + '\n';
 }
@@ -32,7 +32,7 @@ export function readProjectBatch(net, path, master = null) {
   if (statSync(path).size > 512 * 1024) throw new Error('project address file exceeds 512 KiB');
   const [header, ...lines] = readFileSync(path, 'utf8').trimEnd().split(/\r?\n/);
   const [marker, format, network, purpose, id, start, ...extra] = header.split(' ');
-  if (marker !== '#' || format !== FORMAT || network !== net.id ||
+  if (marker !== '#' || format !== PROJECT_BATCH_FORMAT || network !== net.id ||
       !/^(0|[1-9][0-9]{0,9})$/.test(start ?? '') || extra.length) {
     throw new Error('invalid project address header or wrong network');
   }

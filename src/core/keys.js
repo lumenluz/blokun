@@ -11,6 +11,8 @@ import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.j
 import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
+import { addressToText } from './address.js';
+import { PROJECT_INDEX_START, projectBatchHeader, siteProjectBatch } from './project-batches.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
@@ -235,6 +237,7 @@ export class KeyWallet {
   async newAddress(label = 'receber') {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
+    if (state.nextKey >= PROJECT_INDEX_START) throw new Error('Limite de endereços da carteira atingido');
     const index = state.nextKey++;
     const k = await wotsKeygen(master, index);
     this.#checkSession(master, state);
@@ -243,6 +246,49 @@ export class KeyWallet {
     state.keys[hex] ??= { index, used: null, label };
     this.save();
     return k.address;
+  }
+
+  /** Re-exports the same project range after a restore, without moving the ordinary address counter. */
+  async exportProjectAddresses(purpose, recipient, chain, { onProgress, signal } = {}) {
+    const { master, state } = this;
+    const batch = siteProjectBatch(NET.id, purpose);
+    const check = () => { this.#checkSession(master, state); signal?.throwIfAborted(); };
+    check();
+    const owner = state.keys[recipient];
+    if (!owner || toHex(await wotsLookupAddress(master, owner.index)) !== recipient) {
+      throw new Error('Abra a carteira que já recebe para essa finalidade.');
+    }
+    const entries = [];
+    const lines = [projectBatchHeader(batch)];
+    let lastYield = performance.now();
+    for (let index = batch.from; index < batch.to; index++) {
+      check();
+      let hex = this.#derivedAddresses.get(index);
+      if (!hex) {
+        hex = toHex(await wotsLookupAddress(master, index));
+        check();
+        this.#derivedAddresses.set(index, hex);
+      }
+      lines.push(await addressToText(fromHex(hex)));
+      entries.push([hex, { index, used: null, label: purpose }]);
+      if (performance.now() - lastYield >= 60) {
+        onProgress?.(entries.length);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
+    }
+    check();
+    const previousKeys = state.keys;
+    try {
+      state.keys = { ...previousKeys };
+      for (const [hex, key] of entries) state.keys[hex] ??= key;
+      this._syncUsedFromChain(chain, { persist: false });
+      this.save();
+    } catch (error) {
+      state.keys = previousKeys;
+      throw error;
+    }
+    return lines.join('\n') + '\n';
   }
 
   isMine(addrHex) { return !!this.state.keys[addrHex]; }

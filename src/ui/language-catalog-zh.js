@@ -1111,5 +1111,12 @@ export const zhHansTranslations = [
   ["Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.","从此钱包生成 150 个新地址，供需要地址列表的人使用（例如矿池手续费）。请按顺序使用：每个地址只接收一次。"],
   ["Gerar lista (150 endereços)","生成列表（150 个地址）"],
   ["Gerando {done} de {total}…","正在生成 {done}/{total}…"],
+  ["Lotes de endereços do projeto","项目地址批次"],
+  ["Baixar 5.001 endereços da taxa","下载 5,001 个矿池费用地址"],
+  ["Baixar 5.001 endereços de doação","下载 5,001 个捐赠地址"],
+  ["Use a carteira original do projeto. Reabra esta opção após restaurar as palavras para recuperar o mesmo lote.","请使用原有的项目钱包。恢复助记词后，再次打开此选项以恢复同一批次。"],
+  ["Conferindo a carteira do projeto…","正在检查项目钱包…"],
+  ["Abra a carteira que já recebe para essa finalidade.","请打开已有此类收款用途的钱包。"],
+  ["Lista pronta ({file})","列表已就绪（{file}）"],
   ["Lista pronta: enderecos-lista.txt","列表已就绪：enderecos-lista.txt"],
 ];
