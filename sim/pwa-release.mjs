@@ -128,6 +128,10 @@ async function verify(engine, viewport, initial, upgrading = false) {
     if (!upgrading && candidate.assets.get('index.html').bytes.includes('name="blokun-linux-miner-sha256"')) {
       await page.evaluate(() => {
         globalThis.testClipboard = { allowed: true, value: null };
+        Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: class {
+          constructor(content) { this.content = content; }
+          getType(type) { return this.content[type]; }
+        } });
         async function write(value) {
           if (!testClipboard.allowed) throw new DOMException('clipboard', 'NotAllowedError');
           testClipboard.value = value;
@@ -139,9 +143,15 @@ async function verify(engine, viewport, initial, upgrading = false) {
       });
       const cloud = button(/minerar na nuvem: copiar comando/i);
       await cloud.click();
-      await page.waitForFunction(() => !!globalThis.testClipboard.value);
-      const command = await page.evaluate(() => globalThis.testClipboard.value);
-      assert.equal((command.match(/\bblk1[a-z0-9]{60}\b/g) ?? []).length, 100);
+      await page.waitForFunction(() => !document.querySelector('.universe-cloud-shortcut[aria-busy="true"]'), null, { timeout: 90_000 });
+      const { command, addresses } = await page.evaluate(() => ({
+        command: globalThis.testClipboard.value,
+        addresses: JSON.parse(localStorage.getItem('blokun.keys.blokun-1')).pcMiningAddresses?.slice(0, 100),
+      }));
+      assert.ok(command, 'O navegador precisa entregar o comando ao clipboard quando autorizado.');
+      const included = command.match(/\bblk1[a-z0-9]{60}\b/g) ?? [];
+      assert.equal(included.length, 100);
+      assert.deepEqual(included, addresses, 'O comando precisa conter os endereços da carteira aberta na tela.');
       assert.ok(command.includes('sha256sum') && command.endsWith('./minerar-gpu.sh'));
       await page.evaluate(() => { globalThis.testClipboard.allowed = false; });
       await cloud.click();
