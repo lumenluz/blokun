@@ -1,3 +1,6 @@
+import { addressFromText } from './address.js';
+import { toHex } from './bytes.js';
+
 export const PROJECT_BATCH_SIZE = 5001;
 export const PROJECT_BATCH_FORMAT = 'blokun-project-addresses-v1';
 
@@ -17,4 +20,21 @@ export function siteProjectBatch(network, purpose) {
 
 export function projectBatchHeader({ network, purpose, id, from }) {
   return `# ${PROJECT_BATCH_FORMAT} ${network} ${purpose} ${id} ${from}`;
+}
+/** Public, ordered addresses. Decode the full list only for its owner. */
+export function projectPaymentBatch(network, purpose, text) {
+  const { from, to } = siteProjectBatch(network, purpose);
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.length !== to - from) throw new Error('Lote de endereços do projeto incompleto');
+  let decoded;
+  return {
+    purpose, from, first: lines[0],
+    addresses() {
+      return decoded ??= (async () => {
+        const addresses = [];
+        for (const text of lines) addresses.push(toHex(await addressFromText(text)));
+        return addresses;
+      })();
+    },
+  };
 }

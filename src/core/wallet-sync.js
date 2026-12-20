@@ -1,5 +1,5 @@
 /** Atualiza os endereços da carteira com os dados já validados pelo aparelho. */
-export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChange, delay = 350 }) {
+export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChange, delay = 350, projectBatches = [] }) {
   let state = null;
   let pending = true;
   let running = false;
@@ -27,7 +27,7 @@ export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChan
     try {
       const gap = 500;
       const minIndex = Math.max(state.rescannedUpTo || 0, state.nextKey + gap);
-      await wallet.rescan(chain, 10000, gap, { minIndex, markSynced: () => !pending && isCaughtUp() });
+      await wallet.rescan(chain, 10000, gap, { minIndex, projectBatches, markSynced: () => !pending && isCaughtUp() });
     } catch (error) {
       if (wallet.master !== master || !canScan()) pending = true;
       else console.warn('[Blokun] Atualização da carteira:', error.message);
