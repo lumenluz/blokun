@@ -165,6 +165,7 @@ point) and returns them as JSON numbers with 8 decimals.
 | `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
 | `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
 | `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
+| `blokun_importprojectkeys keys` | Watch-only import of public project addresses, reserved against general receiving and change allocation. |
 | `blokun_createunsigned outputs request_id` | Watch-only: unsigned withdrawal for the offline signer. |
 | `blokun_submitsigned txid hex` | Watch-only: records and broadcasts the signed withdrawal. |
 | `blokun_status` | Sync state, relays, wallet counters. |

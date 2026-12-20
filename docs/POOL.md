@@ -27,7 +27,7 @@ A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criad
 
 - **Cálculo:** taxa = 2% do valor total do bloco (recompensa + taxas das transações), em kostab, arredondado para baixo. O restante é dividido entre os mineradores (ver "Divisão da recompensa").
 - **Faz parte da regra 6:** a coinbase de toda parte precisa trazer a saída da taxa exatamente como calculada. Uma parte sem ela, ou com valor ou endereço diferente, é **inválida**. Ninguém consegue tirar a taxa sem sair da pool.
-- **Endereços da taxa.** Cada chave de gasto do Blokun é de uso único (W-OTS+). O software da pool registra a lista pública de 100 endereços da taxa e seu SHA-256. O endereço da taxa é o primeiro da lista que ainda não recebeu uma saída de recompensa de pelo menos 0,1 BLUN até o bloco `prev`. Qualquer participante calcula o mesmo endereço.
+- **Endereços da taxa.** Cada chave de gasto do Blokun é de uso único (W-OTS+). O software da pool registra a lista pública inicial, suas continuações e a impressão digital de cada parte. O endereço da taxa é o primeiro da lista que ainda não recebeu uma saída de recompensa de pelo menos 0,1 BLUN até o bloco `prev`. Qualquer participante calcula o mesmo endereço. A preparação de novos lotes está no [procedimento de endereços do projeto](ENDERECOS-DO-PROJETO.md).
 - **Rotação da lista.** A rotação por altura e o aviso de saldo de endereços ainda estão planejados. A nova lista precisa estar pronta antes de a atual se esgotar.
 
 ## Lista de endereços do minerador (v0.3)
