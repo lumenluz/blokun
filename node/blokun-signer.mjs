@@ -29,7 +29,7 @@ import { deriveAddress, sign } from './lib/wots-native.mjs';
 import { encodeAddress, decodeAddress } from './lib/addr.mjs';
 import { networkParams } from './lib/networks.mjs';
 import { amountText, parseAmount } from './lib/amount.mjs';
-import { encodeProjectBatch, projectBatch, readProjectBatch, PROJECT_BATCH_SIZE } from './lib/project-addresses.mjs';
+import { encodeProjectBatch, projectBatch, readProjectBatch } from './lib/project-addresses.mjs';
 
 installRuntime();
 const { deriveMaster, seedToPhrase, phraseToSeed } = await import('../src/core/seed.js');
@@ -107,7 +107,7 @@ if (cmd === 'init') {
   // reproduces the file after a failed write without allocating another range.
   if (!previous) journal.appendSync({ t: 'export', from: batch.from, to: batch.to, project: batch, c: Date.now() });
   writeFileSync(opt.out, text, { flag: 'wx', mode: 0o644 });
-  console.log(`exported ${PROJECT_BATCH_SIZE} public addresses for ${batch.purpose} to ${opt.out}`);
+  console.log(`exported ${batch.to - batch.from} public addresses for ${batch.purpose} to ${opt.out}`);
 } else if (cmd === 'recover-project') {
   if (!opt.in) die('-in=<public address file> is required');
   const { master } = await unlock();
@@ -120,7 +120,7 @@ if (cmd === 'init') {
     if (other.id !== batch.id && batch.from < other.to && other.from < batch.to) die('batch overlaps a previously reserved range');
   }
   if (!previous) journal.appendSync({ t: 'export', from: batch.from, to: batch.to, project: batch, c: Date.now() });
-  console.log(`verified ${PROJECT_BATCH_SIZE} addresses and reserved indexes ${batch.from}..${batch.to - 1}`);
+  console.log(`verified ${batch.to - batch.from} addresses and reserved indexes ${batch.from}..${batch.to - 1}`);
 } else if (cmd === 'reconcile') {
   if (!opt.in) die('-in=reservations.json is required (from blokun_signerreservations on the watch-only node)');
   const r = JSON.parse(readFileSync(opt.in, 'utf8'));

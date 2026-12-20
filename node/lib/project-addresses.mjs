@@ -5,16 +5,17 @@ import { deriveAddress } from './wots-native.mjs';
 
 export const PROJECT_BATCH_SIZE = 5001;
 const FORMAT = 'blokun-project-addresses-v1';
-const PURPOSES = new Set(['pool-fee', 'donations']);
+const PURPOSES = { 'pool-fee': PROJECT_BATCH_SIZE, donations: PROJECT_BATCH_SIZE, change: 32 };
 const BATCH_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
 export function projectBatch(network, purpose, id, from) {
-  if (!PURPOSES.has(purpose)) throw new Error('-purpose must be pool-fee or donations');
+  if (!Object.hasOwn(PURPOSES, purpose)) throw new Error('-purpose must be pool-fee, donations or change');
   if (!BATCH_ID.test(id ?? '')) throw new Error('-batch must be a lowercase name with up to 48 letters, numbers or hyphens');
-  if (!Number.isSafeInteger(from) || from < 0 || from + PROJECT_BATCH_SIZE > 2 ** 32) {
+  const to = from + PURPOSES[purpose];
+  if (!Number.isSafeInteger(from) || from < 0 || to > 2 ** 32) {
     throw new Error('project address index out of range');
   }
-  return { network, purpose, id, from, to: from + PROJECT_BATCH_SIZE };
+  return { network, purpose, id, from, to };
 }
 
 function addressAt(net, master, index) {
@@ -36,7 +37,7 @@ export function readProjectBatch(net, path, master = null) {
     throw new Error('invalid project address header or wrong network');
   }
   const batch = projectBatch(network, purpose, id, Number(start));
-  if (lines.length !== PROJECT_BATCH_SIZE) throw new Error(`expected ${PROJECT_BATCH_SIZE} addresses`);
+  if (lines.length !== batch.to - batch.from) throw new Error(`expected ${batch.to - batch.from} addresses`);
   const seen = new Set();
   for (const [offset, address] of lines.entries()) {
     const index = batch.from + offset;

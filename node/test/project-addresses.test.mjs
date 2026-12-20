@@ -22,6 +22,7 @@ const run = (...args) => {
 const net = networkParams('regtest', { genesisTime: 1 });
 const taxa = join(dir, 'taxa.txt');
 const doacao = join(dir, 'doacao.txt');
+const troco = join(dir, 'troco.txt');
 
 let watcher;
 try {
@@ -32,12 +33,15 @@ try {
   assert.match(failed.stderr, /ENOENT/);
   run(signerDir, ...args, `-out=${taxa}`);
   run(signerDir, 'export-project', '-purpose=donations', '-batch=doacao-001', `-out=${doacao}`);
+  run(signerDir, 'export-project', '-purpose=change', '-batch=troco-001', `-out=${troco}`);
 
   const a = readProjectBatch(net, taxa);
   const b = readProjectBatch(net, doacao);
+  const c = readProjectBatch(net, troco);
   assert.equal(a.batch.from, 0, 'retry after a write failure uses the original reservation');
   assert.equal(b.batch.from, PROJECT_BATCH_SIZE);
-  assert.equal(new Set([...a.lines, ...b.lines]).size, 2 * PROJECT_BATCH_SIZE);
+  assert.equal(c.batch.from, 2 * PROJECT_BATCH_SIZE);
+  assert.equal(new Set([...a.lines, ...b.lines, ...c.lines]).size, 2 * PROJECT_BATCH_SIZE + c.lines.length);
   assert.notEqual(invoke(signerDir, ...args, `-out=${taxa}`).status, 0, 'keeps the original file');
   assert.match(invoke(signerDir, 'export-project', '-purpose=donations', '-batch=taxa-001',
     `-out=${join(dir, 'wrong-purpose.txt')}`).stderr, /another purpose/);
@@ -52,8 +56,9 @@ try {
   assert.match(invoke(restoredDir, 'recover-project', `-in=${mixed}`).stderr, /does not belong/);
   run(restoredDir, 'recover-project', `-in=${taxa}`);
   run(restoredDir, 'recover-project', `-in=${doacao}`);
-  const next = JSON.parse(run(restoredDir, 'export', '-count=3'));
-  assert.equal(next[0].index, a.lines.length + b.lines.length, 'keeps unused published indexes reserved');
+  run(restoredDir, 'recover-project', `-in=${troco}`);
+  const next = JSON.parse(run(restoredDir, 'export', '-count=2'));
+  assert.equal(next[0].index, c.batch.to, 'keeps published and private indexes reserved');
 
   const watchOptions = { datadir: join(dir, 'watcher'), args: ['-watchonly', '-spendminconf=1'] };
   watcher = await startNode(watchOptions);
@@ -63,7 +68,7 @@ try {
   await watcher.stop();
   watcher = await startNode(watchOptions);
   await assert.rejects(watcher.rpc('getnewaddress'), /No fresh signer address/);
-  assert.equal((await watcher.rpc('blokun_importsignerkeys', [next[2]])).imported, 1);
+  assert.equal((await watcher.rpc('blokun_importsignerkeys', [{ address: c.lines[0], index: c.batch.from }])).imported, 1);
   await watcher.rpc('generatetoaddress', 1, keys.at(-1).address);
   await watcher.rpc('generatetoaddress', 11, next[0].address);
   assert.equal((await watcher.rpc('getbalances')).watchonly.trusted, '50.00000000');

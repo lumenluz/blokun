@@ -12,6 +12,7 @@ try {
   if (modo === 'chaves') {
     console.log(JSON.stringify(lines.map((address, offset) => ({ address, index: batch.from + offset }))));
   } else {
+    if (batch.purpose === 'change') throw new Error('lote de uso interno do assinador. Publique apenas lotes de taxa ou doação');
     const { linhas: taxa } = await impressaoLista(TAXA_TEXTO_COMPLETO());
     const publicos = new Set([...taxa, ...DOACAO_LISTA]);
     if (lines.some(address => publicos.has(address))) throw new Error('o lote contém endereços já publicados para a taxa ou para doações');
