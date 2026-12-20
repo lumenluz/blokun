@@ -230,7 +230,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent=t('Frase secreta');hide();toast(t('Frase guardada'),'ok');}},t('Anotei no papel'));
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
   const deepLimit=10000;
-  const canContinue=()=>{const upTo=wallet.state.rescannedUpTo||0;return upTo>0&&upTo<deepLimit&&wallet.state.rescannedHeight===(ctx.chain?.height??-1);};
+  const canContinue=()=>{const upTo=wallet.state.rescannedUpTo||0;return upTo>0&&upTo<deepLimit&&wallet.state.rescannedTip===ctx.chain?.tipHex;};
   const idleRescanText=()=>canContinue()?t('Procurar mais fundo (a partir de #{index})',{index:n(wallet.state.rescannedUpTo)}):t('Procurar moedas na cadeia (re-escanear)');
   const rescanLabel=h('span',{},idleRescanText());
   const rescanBtn=h('button',{class:'link',type:'button',onclick:async()=>{
@@ -244,9 +244,11 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
     rescanLabel.textContent=t('Procurando moedas ({current}/{target})…',{current:n(start),target:n(Math.min(deepLimit,minIndex))});
     try{
       const beforeCount=Object.keys(wallet.state.keys).length;
-      const synced=!ctx.net?.reportedHeight||ctx.chain.height>=ctx.net.reportedHeight;
+      const { net }=ctx;
+      if(navigator.onLine&&net?.running&&!net.applyingBlocks&&!net.blockQueue.length&&!net.parentRequest)net.reconnect();
+      const tip=ctx.chain.tipHex;
       await wallet.rescan(ctx.chain,deepLimit,600,{
-        start,minIndex,markSynced:synced,
+        start,minIndex,markSynced:ctx.walletChainCaughtUp,
         onProgress:({index,target})=>{
           if(closed)return;
           const now=performance.now();
@@ -256,6 +258,11 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
         },
       });
       if(closed||wallet.locked)return;
+      if(tip!==ctx.chain.tipHex||!ctx.walletChainCaughtUp()){
+        toast(t('Busca local concluída. Aguardando a rede para completar a atualização.'),'ok');
+        refresh();
+        return;
+      }
       const added=Object.keys(wallet.state.keys).length-beforeCount;
       const bal=wallet.balance(ctx.chain);
       const total=bal.spendable+bal.immature+bal.incoming;

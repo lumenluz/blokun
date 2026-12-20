@@ -141,6 +141,7 @@ await test('estado de sincronização exige evidência recente da ponta exata e 
   d.sync.start();
   try {
     assert.ok(await waitFor(() => d.sync.synced)); // EOSE sozinho não comprova sincronização.
+    assert.equal(d.sync.hasSyncedRelay, false);
     assert.equal(d.sync.verifiedTip, null);
     const conn = [...d.sync.conns.values()][0];
     const deliver = event => d.sync._onMessage(conn, JSON.stringify(['EVENT', 'blokun', event]));
@@ -152,6 +153,9 @@ await test('estado de sincronização exige evidência recente da ponta exata e 
     assert.equal(d.sync.verifiedTip, null);
     await deliver(signed);
     assert.deepEqual(d.sync.verifiedTip, { hex: tip.hex, height: tip.height, expires });
+    assert.equal(d.sync.hasSyncedRelay, true);
+    await d.sync._onMessage(conn, JSON.stringify(['CLOSED', 'blokun', 'assinatura de histórico encerrada']));
+    assert.equal(d.sync.hasSyncedRelay, false);
     d.sync.stop();
     await deliver(signed);
     assert.equal(relay.clients.size, 0);

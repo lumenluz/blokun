@@ -34,7 +34,10 @@ export function projectPaymentBatch(network, purpose, text) {
         const addresses = [];
         for (const text of lines) addresses.push(toHex(await addressFromText(text)));
         return addresses;
-      })();
+      })().catch(error => {
+        decoded = undefined;
+        throw error;
+      });
     },
   };
 }

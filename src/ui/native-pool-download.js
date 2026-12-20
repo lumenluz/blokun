@@ -96,7 +96,7 @@ export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org
   return [
     `T="$(mktemp)"`,
     `{ curl -fsSL ${url} -o "$T" || wget -qO "$T" ${url}; }`,
-    `echo "${checksum}  $T" | sha256sum -c --status`,
+    `{ echo "${checksum}  $T" | sha256sum -c --status || { rm -f "$T"; printf '%s\\n' 'Blokun: o pacote nao confere com este comando. Reabra blokun.org e copie um novo comando.' >&2; false; }; }`,
     `tar xzf "$T" -C "$HOME"`,
     `rm -f "$T"`,
     `cd "$HOME/blokun-official-miner"`,

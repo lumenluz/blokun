@@ -143,7 +143,7 @@ await test('carteira restaurada sem blocos acompanha saldo, troco e histórico a
   } finally { balanceSync.stop(); }
 });
 
-await test('carteira restaurada recupera automaticamente a taxa e as doações dos lotes', async () => {
+await test('carteiras atualizadas e restauradas recuperam a taxa e as doações dos lotes', async () => {
   const original = await device('projeto');
   const donor = await device('doador');
   const restored = await device('projeto restaurado');
@@ -186,13 +186,32 @@ await test('carteira restaurada recupera automaticamente a taxa e as doações d
     const sent = await donor.wallet.pay(donor.chain, address, amount * COIN, 0, { channel: 'internet' });
     assert.equal((await donor.chain.addTx(sent.bytes)).status, 'aceita');
     await mine(donor);
+    if (address === legacy) await sync(donor, restored);
   }
+  const saved = memoryKeyStore();
+  const existing = new KeyWallet(saved);
+  await existing.restore(original.wallet.phrase, restored.chain);
+  await existing.setPin('750413');
+  assert.equal(existing.balance(restored.chain).spendable, 3 * COIN);
+  const updated = new KeyWallet(saved, { projectBatches: batches });
+  await updated.unlock('750413');
   await sync(donor, restored);
-  await restored.wallet.restore(original.wallet.phrase, restored.chain);
-  assert.equal(restored.wallet.balance(restored.chain).spendable, 3 * COIN);
-  await restored.wallet.setPin('750413');
+  await updated.rescan(restored.chain);
+  assert.equal(updated.balance(restored.chain).spendable, 12 * COIN);
+  assert.equal(updated.history(restored.chain).length, 3);
+
+  restored.wallet = new KeyWallet(memoryKeyStore(), { projectBatches: batches });
+  await restored.wallet.restore(original.wallet.phrase);
+  const password = '750413';
+  await restored.wallet.setPin(password);
+  let scans = 0;
+  const rescan = restored.wallet.rescan.bind(restored.wallet);
+  restored.wallet.rescan = (...args) => {
+    if (++scans === 1) throw Error('interrupção temporária da busca');
+    return rescan(...args);
+  };
   const balanceSync = watchWalletBalance(restored.wallet, restored.chain, {
-    projectBatches: batches, isActive: () => true, isCaughtUp: () => true, delay: 0, onChange: () => {},
+    isActive: () => true, isCaughtUp: () => true, delay: 0, onChange: () => {},
   });
   const until = async (predicate) => {
     const deadline = Date.now() + 20_000;
@@ -205,6 +224,7 @@ await test('carteira restaurada recupera automaticamente a taxa e as doações d
   try {
     balanceSync.resume();
     await until(balance => balance.spendable === 12 * COIN);
+    assert.equal(scans, 2, 'retoma a busca sem exigir alterações na cadeia ou ação no aparelho');
     assert.equal(restored.wallet.state.nextKey, ordinaryIndex);
     assert.equal(restored.wallet.state.keys[toHex(last)].index, projectIndex);
     assert.equal(restored.wallet.history(restored.chain).filter(row => row.kind === 'recebido').length, 3);
