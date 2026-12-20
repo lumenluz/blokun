@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { chromium, webkit } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
 import { addressToText } from '../src/core/address.js';
 import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
@@ -252,6 +252,57 @@ async function verifyRecovery(engine, viewport, fixture) {
   } finally { await browser.close(); }
 }
 
+async function verifyPoolOnAndroid() {
+  active = candidate;
+  online = true;
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ ...devices['Pixel 7'], locale: 'pt-BR', reducedMotion: 'reduce' });
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
+    let conectado = false;
+    await context.routeWebSocket(/^wss?:/, socket => {
+      if (!conectado) return socket.close();
+      socket.onMessage(data => {
+        const [tipo, id] = JSON.parse(data);
+        if (tipo === 'REQ') socket.send(JSON.stringify(['EOSE', id]));
+        if (tipo === 'EVENT') socket.send(JSON.stringify(['OK', id.id, true, '']));
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(url);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Criar carteira nova').click();
+    await page.getByText('crie uma senha de 6 números', { exact: true }).waitFor();
+    await page.keyboard.type(pin);
+    await page.getByText('repita a senha', { exact: true }).waitFor();
+    await page.keyboard.type(pin);
+    await button('Anotei no papel').click();
+    await button('Fechar carteira').click();
+
+    await page.clock.install();
+    await button('Mineração').click();
+    await page.waitForFunction(() => Boolean(JSON.parse(localStorage.getItem('blokun.keys.blokun-1'))?.['pool.pool.lista']));
+    await page.clock.runFor(93_000);
+    const indicacao = page.locator('.universe-mine-state');
+    await indicacao.filter({ hasText: 'A pool não respondeu a tempo' }).waitFor();
+    assert.equal(await button('Mineração').getAttribute('aria-pressed'), 'false');
+    await button('Pool de mineração').click();
+    await button('Minerar sozinho').click();
+    await indicacao.filter({ hasText: /solo ·/ }).waitFor();
+    await button('Parar mineração solo').click();
+    await page.waitForFunction(() => document.querySelector('.main-mine').getAttribute('aria-pressed') === 'false');
+
+    conectado = true;
+    await button('Minerar na pool').click();
+    await page.clock.runFor(65_000);
+    await indicacao.filter({ hasText: /pool ·/ }).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('✓ Chromium Android emulado · falha visível, solo por escolha e nova conexão à pool');
+  } finally { await browser.close(); }
+}
+
 try {
   const fixture = await recoveryFixture();
   for (const [engine, viewport] of [[chromium, { width: 1440, height: 900 }], [webkit, { width: 390, height: 844 }]]) {
@@ -259,4 +310,5 @@ try {
     if (published) await verify(engine, viewport, published, true);
     await verifyRecovery(engine, viewport, fixture);
   }
+  await verifyPoolOnAndroid();
 } finally { server.close(); }
