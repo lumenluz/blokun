@@ -365,8 +365,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, materialIcon('terminal', 14),
         h('span', { class: 'wallet-miner-arrow' }, svgIcon('copy', 8))),
       h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Minerar na Nuvem')), h('small', {}, t('servidor · vast.ai'))));
-    button.addEventListener('click', () => copyServerCommand(button, null));
+    button.addEventListener('click', () => prepareServerCommand(button, null));
     return button;
+  }
+
+  function downloadServerScript(command) {
+    downloadBlob(new Blob(['#!/usr/bin/env bash\n', command, '\n'], { type: 'application/x-sh' }), 'minerar-blokun.sh');
   }
 
   function showServerCommand(text) {
@@ -374,6 +378,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const input = h('textarea', { readonly: true, rows: 5, 'aria-label': title }, text);
     const dialog = h('dialog', { class: 'server-command-dialog', 'aria-label': title },
       h('p', {}, title), input,
+      h('button', { type: 'button', class: 'link', onclick: () => downloadServerScript(text) }, t('Baixar script Linux')),
       h('button', { type: 'button', class: 'link', onclick: () => dialog.close() }, t('Fechar')));
     const remove = () => dialog.remove();
     cleanup.add(remove);
@@ -384,7 +389,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     input.select();
   }
 
-  async function copyServerCommand(button, note) {
+  async function prepareServerCommand(button, note, { download = false } = {}) {
     if (pcMinerBusy) return;
     if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
     const owner = wallet.state;
@@ -398,7 +403,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       });
       // WebKit requires a user gesture for clipboard.write, before address generation yields.
       let clipboard;
-      if (typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+      if (!download && typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
         const content = command.then(text => new Blob([text], { type: 'text/plain' }));
         void content.catch(() => {});
         try {
@@ -406,11 +411,16 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         } catch { /* use the text fallback */ }
       }
       const text = await command;
-      const copied = await clipboard || await copyText(text, { notify: false });
+      const copied = !download && (await clipboard || await copyText(text, { notify: false }));
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
       wallet.save();
       paintAddressStatus();
+      if (download) {
+        downloadServerScript(text);
+        note.textContent = t('Envie minerar-blokun.sh para o servidor e execute bash minerar-blokun.sh.');
+        return;
+      }
       if (!copied) { showServerCommand(text); return; }
       const dica = t('Cole no terminal do servidor. O comando inclui 100 endereços públicos.');
       if (note) note.textContent = dica;
@@ -430,8 +440,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const button = h('button', { type: 'button', class: 'material-command wallet-miner-download', title: label, 'aria-label': label },
       materialIcon('terminal', 27),
       h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('copy', 12)));
-    button.addEventListener('click', () => copyServerCommand(button, note));
-    return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note));
+    const script = h('button', { type: 'button', class: 'link' }, t('Baixar script Linux'));
+    button.addEventListener('click', () => prepareServerCommand(button, note));
+    script.addEventListener('click', () => prepareServerCommand(script, note, { download: true }));
+    return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note, script));
   }
 
   // Lista de endereços novos desta carteira, em ordem (ex.: continuação da lista da taxa da pool).

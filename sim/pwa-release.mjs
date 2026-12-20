@@ -158,8 +158,20 @@ async function verify(engine, viewport, initial, upgrading = false) {
       const dialog = page.getByRole('dialog', { name: 'Copie o comando e cole no terminal do servidor.' });
       await dialog.waitFor();
       assert.equal(await dialog.locator('textarea').inputValue(), command);
+      async function expectScript(downloadButton) {
+        const pending = page.waitForEvent('download');
+        await downloadButton.click();
+        const file = await pending;
+        assert.equal(file.suggestedFilename(), 'minerar-blokun.sh');
+        assert.equal(await readFile(await file.path(), 'utf8'), '#!/usr/bin/env bash\n' + command + '\n');
+      }
+      await expectScript(dialog.getByRole('button', { name: 'Baixar script Linux', exact: true }));
       await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
-      console.log(`✓ ${engine.name()} ${viewport.width}px · o comando Linux contém 100 endereços e fica disponível mesmo se a área de transferência for bloqueada`);
+      await button('Carteira').click();
+      await page.getByText('Minerador do computador', { exact: true }).click();
+      await expectScript(button('Baixar script Linux'));
+      await button('Fechar carteira').click();
+      console.log(`✓ ${engine.name()} ${viewport.width}px · cópia e download do script Linux com os mesmos 100 endereços da carteira`);
     }
     await button('Ocultar saldo').click();
     assert.equal(await page.locator('.universe-balance-value').textContent(), '••••');
