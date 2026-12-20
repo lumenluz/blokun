@@ -152,7 +152,7 @@ async function verify(engine, viewport, initial, upgrading = false) {
       const included = command.match(/\bblk1[a-z0-9]{60}\b/g) ?? [];
       assert.equal(included.length, 100);
       assert.deepEqual(included, addresses, 'O comando precisa conter os endereços da carteira aberta na tela.');
-      assert.ok(command.includes('sha256sum') && command.endsWith('./minerar-gpu.sh'));
+      assert.ok(command.includes('sha256sum') && command.endsWith('./minerar-gpu.sh # Blokun'));
       await page.evaluate(() => { globalThis.testClipboard.allowed = false; });
       await cloud.click();
       const dialog = page.getByRole('dialog', { name: 'Copie o comando e cole no terminal do servidor.' });

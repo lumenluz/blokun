@@ -93,7 +93,7 @@ export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org
   }
   if (!/^https?:\/\/[a-z0-9.:-]+$/i.test(origin)) throw new Error('Endereço do site inválido.');
   const url = `${origin}/${LINUX_PACKAGE}`;
-  return [
+  const install = [
     `T="$(mktemp)"`,
     `{ curl -fsSL ${url} -o "$T" || wget -qO "$T" ${url}; }`,
     `{ echo "${checksum}  $T" | sha256sum -c --status || { rm -f "$T"; printf '%s\\n' 'Blokun: o pacote nao confere com este comando. Reabra blokun.org e copie um novo comando.' >&2; false; }; }`,
@@ -105,4 +105,7 @@ export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org
     `mv -f "$A" miner/enderecos.txt`,
     `./minerar-gpu.sh`,
   ].join(' && ');
+  // Alguns terminais Jupyter entregam os delimitadores de colagem ao Bash.
+  // O primeiro fica no comando inofensivo e o último fica no comentário.
+  return `true 2>/dev/null || true; ${install} # Blokun`;
 }
