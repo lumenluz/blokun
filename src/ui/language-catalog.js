@@ -241,6 +241,8 @@ export const translations = [
   ["Baixar endereços (enderecos.txt)", "Download addresses (enderecos.txt)", "Descargar direcciones (enderecos.txt)"],
   ["Copiar comando para servidor", "Copy server command", "Copiar comando para servidor"],
   ["Copie o comando e cole no terminal do servidor.", "Copy the command and paste it into the server terminal.", "Copia el comando y pégalo en la terminal del servidor."],
+  ["Baixar script Linux", "Download Linux script", "Descargar script para Linux"],
+  ["Envie minerar-blokun.sh para o servidor e execute bash minerar-blokun.sh.", "Upload minerar-blokun.sh to the server and run bash minerar-blokun.sh.", "Sube minerar-blokun.sh al servidor y ejecuta bash minerar-blokun.sh."],
   ["Minerar na Nuvem", "Mine in the Cloud", "Minar en la Nube"],
   ["servidor · vast.ai", "server · vast.ai", "servidor · vast.ai"],
   ["no seu PC · Windows", "on your PC · Windows", "en tu PC · Windows"],

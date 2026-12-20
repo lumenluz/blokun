@@ -33,8 +33,8 @@ const lines = ['# Blokun · endereços públicos de mineração'];
 for (let i = 0; i < MINING_ADDRESS_COUNT; i++) lines.push(await addressToText(new Uint8Array(createHash('sha256').update('srv' + i).digest())));
 const cmd = serverMinerCommand(lines, hash, origin);
 // Assíncrono: o site local roda neste mesmo processo e precisa responder enquanto o bash baixa.
-const rodar = (home) => new Promise((ok) => {
-  const p = spawn('bash', ['-c', cmd], { env: { ...process.env, HOME: home } });
+const rodar = (home, comando = cmd) => new Promise((ok) => {
+  const p = spawn('bash', ['-c', comando], { env: { ...process.env, HOME: home } });
   let stderr = ''; p.stderr.on('data', (d) => { stderr += d; });
   p.on('close', (status) => ok({ status, stderr }));
 });
@@ -50,6 +50,16 @@ try {
   assert.deepEqual(gravados, lines.slice(1, SERVER_MINING_ADDRESS_COUNT + 1));
   assert.equal(readFileSync(join(home1, 'rodou.txt'), 'utf8').trim(), '100');
   console.log(`  ✓ instala, grava os 100 endereços públicos e inicia o minerador · comando de ${cmd.length} caracteres`);
+
+  const homeJupyter = join(dir, 'jupyter'); mkdirSync(homeJupyter);
+  const colagem = `\x1b[200~${cmd}\x1b[201~`;
+  r = await rodar(homeJupyter, colagem);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.equal(readFileSync(join(homeJupyter, 'rodou.txt'), 'utf8').trim(), '100');
+  assert.equal(readFileSync(join(homeJupyter, 'blokun-official-miner/miner/enderecos.txt'), 'utf8'),
+    readFileSync(join(home1, 'blokun-official-miner/miner/enderecos.txt'), 'utf8'));
+  console.log('  ✓ cola e inicia no Bash mesmo quando o Jupyter inclui os delimitadores de colagem');
 
   mkdirSync(join(home1, 'blokun-official-miner/miner/dados'), { recursive: true });
   writeFileSync(join(home1, 'blokun-official-miner/miner/dados/estado.json'), '{"ok":1}');
@@ -72,5 +82,5 @@ try {
   assert.throws(() => serverMinerCommand([...lines.slice(0, 100), 'blk1abc; rm -rf ~'], hash, origin));
   assert.throws(() => serverMinerCommand(lines, hash, 'https://x.org/$(id)'));
   console.log('  ✓ hash, quantidade, endereço e site inválidos são barrados');
-  console.log('4 testes do comando para servidor passaram');
+  console.log('5 testes do comando para servidor passaram');
 } finally { srv.close(); }

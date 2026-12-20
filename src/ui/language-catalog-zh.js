@@ -241,6 +241,8 @@ export const zhHansTranslations = [
   ["Baixar endereços (enderecos.txt)","下载地址（enderecos.txt）"],
   ["Copiar comando para servidor","复制服务器命令"],
   ["Copie o comando e cole no terminal do servidor.","复制命令并将其粘贴到服务器终端。"],
+  ["Baixar script Linux","下载 Linux 脚本"],
+  ["Envie minerar-blokun.sh para o servidor e execute bash minerar-blokun.sh.","将 minerar-blokun.sh 上传到服务器，然后运行 bash minerar-blokun.sh。"],
   ["Minerar na Nuvem","云端挖矿"],
   ["servidor · vast.ai","服务器 · vast.ai"],
   ["no seu PC · Windows","在您的电脑上 · Windows"],
