@@ -144,15 +144,13 @@ const SVG_CHANNELS = `
   <rect x="18" y="72" width="118" height="56" rx="12" fill="#0d1018" stroke="#ffb547" stroke-width="1.6"/>
   <text x="77" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Sua carteira</text>
   <text x="77" y="114" text-anchor="middle" fill="#ffb547" font-size="10" font-family="monospace">PIN autoriza</text>
-  <path d="M136 100 L182 100" stroke="#ffb547" stroke-width="1.6"/>
-  <rect x="182" y="30" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="52" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.blokun.org</text>
-  <rect x="182" y="83" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="105" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay2.blokun.org</text>
-  <rect x="182" y="136" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
-  <text x="238" y="158" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="sans-serif">Relays Nostr públicos</text>
-  <path d="M182 47 L160 100 L182 153" stroke="#ffb547" stroke-width="1.2" stroke-opacity=".6"/>
-  <path d="M294 47 C330 47, 330 100, 360 100 M294 100 L360 100 M294 153 C330 153, 330 100, 360 100" stroke="#7ef0ff" stroke-width="1.3" stroke-dasharray="4 3"/>
+  <path d="M136 100 L160 100" stroke="#ffb547" stroke-width="1.6"/>
+  <rect x="182" y="48" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
+  <text x="238" y="70" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="monospace">relay.blokun.org</text>
+  <rect x="182" y="118" width="112" height="34" rx="9" fill="#0d1018" stroke="#7d8191" stroke-opacity=".7"/>
+  <text x="238" y="140" text-anchor="middle" fill="#c9ccd4" font-size="10.5" font-family="sans-serif">Relays Nostr públicos</text>
+  <path d="M182 65 L160 100 L182 135" stroke="#ffb547" stroke-width="1.2" stroke-opacity=".6"/>
+  <path d="M294 65 C330 65, 330 100, 360 100 M294 135 C330 135, 330 100, 360 100" stroke="#7ef0ff" stroke-width="1.3" stroke-dasharray="4 3"/>
   <rect x="360" y="72" width="122" height="56" rx="12" fill="#0d1018" stroke="#7ef0ff" stroke-width="1.6"/>
   <text x="421" y="97" text-anchor="middle" fill="#eef0f6" font-size="12.5" font-weight="600" font-family="sans-serif">Cada aparelho</text>
   <text x="421" y="114" text-anchor="middle" fill="#7ef0ff" font-size="10" font-family="monospace">valida sozinho</text>
