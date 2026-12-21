@@ -36,6 +36,12 @@ const soltos = [...blocos.keys()].filter((x) => raiz(x) !== GENESE).length;
 const semH = [...blocos.values()].filter(({ e }) => tag(e, 'h') === undefined).length;
 console.log(`blocos: ${blocos.size} · cadeia principal: ${principal.length} · fora dela: ${blocos.size - principal.length} · sem ligação até o gênese: ${soltos} · sem etiqueta de altura: ${semH}`);
 const errados = principal.filter((e, i) => tag(e, 'h') !== undefined && Number(tag(e, 'h')) !== i + 1).length; console.log('blocos da principal com altura anunciada errada:', errados);
+{ const ids = new Set(principal.map((e) => e.id)); const fora = [...blocos.entries()].filter(([, b]) => !ids.has(b.e.id)); const faixas = {};
+  const { compactToTarget, hashMeetsTarget } = await import(NOVA + '/src/core/block.js'); let alvoErrado = 0, semPai = 0; const autores = new Map();
+  for (const [x, b] of fora) { const h = Number(tag(b.e, 'h')); const f = Math.floor(h / 100) * 100; faixas[f] = (faixas[f] ?? 0) + 1; autores.set(b.e.pubkey, (autores.get(b.e.pubkey) ?? 0) + 1);
+    if (raiz(x) !== GENESE) semPai++; else { const irmao = principal[altura(x) - 1]; if (irmao && decodeBlock(fromBase64(irmao.content)).header.bits !== decodeBlock(fromBase64(b.e.content)).header.bits) alvoErrado++; } }
+  console.log('ramos por faixa de altura:', JSON.stringify(faixas)); console.log('ramo mais alto:', Math.max(...fora.map(([, b]) => Number(tag(b.e, 'h')))), '· dificuldade diferente do bloco principal na mesma altura:', alvoErrado, '· sem pai:', semPai, '· publicadores:', [...autores.values()].sort((m, n) => n - m).slice(0, 8).join(','));
+  let maior = 0; for (const [n, x] of pontas) { let k = 0; for (let y = x; blocos.has(y) && !ids.has(blocos.get(y).e.id); y = blocos.get(y).prev) k++; maior = Math.max(maior, k); } console.log('ramo mais comprido:', maior); if (process.env.SO_RAMOS) process.exit(0); }
 const guardados = new Set(principal.slice(-3).map((e) => e.id));
 
 const DIR = mkdtempSync(join(tmpdir(), 'ensaio-'));
