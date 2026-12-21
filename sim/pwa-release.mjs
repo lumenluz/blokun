@@ -197,7 +197,7 @@ async function verify(engine, viewport, initial, upgrading = false) {
     online = false;
     const offlineVersion = new URL(page.url());
     offlineVersion.searchParams.set('blokun-update', candidate.build);
-    assert.ok((await page.goto(offlineVersion)).ok(), 'A PWA deve reabrir em uma navegação de atualização quando a origem retorna 503.');
+    assert.ok((await page.goto(offlineVersion.href)).ok(), 'A PWA deve reabrir em uma navegação de atualização quando a origem retorna 503.');
     await verifyRelease(candidate.build);
     await openExisting();
     await button('Mostrar saldo').click();
