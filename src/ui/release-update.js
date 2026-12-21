@@ -17,6 +17,8 @@ export function watchRelease({ canApply, onAvailable }) {
 
   let pending = null;
   let checking = null;
+  let recheck = null;
+  let navigating = false;
   let checkedAt = -Infinity;
   let checked = false;
   const available = build => {
@@ -54,11 +56,21 @@ export function watchRelease({ canApply, onAvailable }) {
     if (!html.includes('<meta name="blokun-build" content="' + pending + '" />') || !canApply()) return;
     destination.hash = location.hash;
     location.replace(destination);
+    navigating = true;
   }
 
   function check(force = false) {
     if (document.hidden || navigator.onLine === false) return Promise.resolve('offline');
-    if (checking) return checking;
+    if (navigating) return Promise.resolve('available');
+    if (checking) {
+      if (!force) return checking;
+      // Uma volta da rede durante a leitura de uma página antiga pede uma nova consulta.
+      recheck ??= checking.then(() => {
+        recheck = null;
+        return check(true);
+      });
+      return recheck;
+    }
     checking = (async () => {
       try {
         if (force || Date.now() - checkedAt >= WAKE_INTERVAL) {

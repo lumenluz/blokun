@@ -191,7 +191,7 @@ async function lockNow() {
   history.replaceState(null, '', location.pathname + location.search);
   render(true);
   releaseIdle = !mining;
-  void appRelease?.check();
+  void appRelease?.check(true);
 }
 // Explicit locally started transfer: finite foreground allowance; never renewed by packets.
 let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;

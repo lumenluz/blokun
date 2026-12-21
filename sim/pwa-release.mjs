@@ -42,6 +42,7 @@ const published = process.argv[2] ? await readRelease(process.argv[2]) : null;
 let active = candidate;
 let cachedIndex = null;
 let versionedIndexReady = true;
+let finishStaleProbe = null;
 let updateProbes = 0;
 
 const server = createServer((req, res) => {
@@ -54,6 +55,16 @@ const server = createServer((req, res) => {
     ? cachedIndex : active.assets.get(name);
   if (!online || !asset) { res.writeHead(online ? 404 : 503); res.end(); return; }
   res.writeHead(200, { 'content-type': asset.type, 'cache-control': 'no-store' });
+  if (name === 'index.html' && versioned && !versionedIndexReady) {
+    // A resposta de uma CDN atrasada já chegou, mas o corpo ainda está sendo baixado.
+    const firstChunk = 2048;
+    res.write(asset.bytes.subarray(0, firstChunk));
+    finishStaleProbe = () => {
+      finishStaleProbe = null;
+      res.end(asset.bytes.subarray(firstChunk));
+    };
+    return;
+  }
   res.end(asset.bytes);
 }).listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -508,7 +519,9 @@ async function verifyAutomaticUpdate(engine, viewport, { net, oldState }) {
     await staleResponse;
     assert.equal(await build(), previous.build, 'O HTML antigo não deve disparar um recarregamento.');
     versionedIndexReady = true;
+    assert.ok(finishStaleProbe, 'A primeira consulta ainda precisa estar em andamento.');
     await page.evaluate(() => dispatchEvent(new Event('online')));
+    finishStaleProbe();
     await page.waitForFunction(expected => document.querySelector('meta[name="blokun-build"]')?.content === expected, candidate.build);
     assert.equal(new URL(page.url()).searchParams.has('blokun-update'), false);
     assert.deepEqual(await storedLock(), lock);
@@ -516,6 +529,7 @@ async function verifyAutomaticUpdate(engine, viewport, { net, oldState }) {
     assert.deepEqual(errors, []);
     console.log(`✓ ${engine.name()} ${viewport.width}px · menu, atualização automática na volta da rede, bloqueio com HTML defasado e mesmo PIN após trancar`);
   } finally {
+    finishStaleProbe?.();
     cachedIndex = null;
     versionedIndexReady = true;
     await browser.close();
