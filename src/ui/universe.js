@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
-import { projectAddressesPanel } from './project-addresses.js';
+import { projectAddressesPanel, projectRecipients } from './project-addresses.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
@@ -248,11 +248,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let msTentativas=0,msUltimo=0,msPintado=0;
   const dock=h('nav',{class:'universe-dock unified-keys','aria-label':t('Comandos do Blokun')},h('div',{class:'analog-pair'},primary('enviar',t('Transferir'),'send'),primary('receber',t('Receber'),'receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
-  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent);
+  const walletFooter = h('footer', { class: 'wallet-menu-footer' });
+  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent,walletFooter);
   const walletCleanup=new Set();
   function closeWallet(){
     for(const fn of walletCleanup){try{fn();}catch{}}walletCleanup.clear();
-    walletContent.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
+    walletContent.replaceChildren();walletFooter.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
   }
   function toggleWallet(force){
     if(force===false||(!walletPanel.hidden&&force!==true)){closeWallet();return;}
@@ -297,12 +298,134 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),walletAddressStatus,pcMinerPanel(),receiveListPanel(),projectAddressesPanel(ctx, walletCleanup));paintWallet();paintAddressStatus();walletCleanup.add(chain.onChange(paintWallet));
-    addEventListener('blokun:balance', paintWallet);
-    walletCleanup.add(() => removeEventListener('blokun:balance', paintWallet));
+    const vault = buildSecurity(walletCleanup);
+    const overview = h('div', { class: 'wallet-overview' },
+      h('div', { class:'wallet-summary' }, h('div', { class:'wallet-balance-line' }, total, controls.element), sub),
+      receiveAddressCard(ctx, walletCleanup), vault.overview);
+    const history = h('div', { class: 'wallet-history' }, historyTabs, activity);
+    const syncStatus = h('p', { class: 'wallet-miner-note', role: 'status' });
+    const releaseStatus = h('p', { class: 'wallet-miner-note', role: 'status' });
+    const reconnect = h('button', { class: 'wallet-menu-action', type: 'button', onclick: () => ctx.retryWalletSync() },
+      materialIcon('retry', 20), t('Sincronizar agora'));
+    const version = h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      version.disabled = true;
+      releaseStatus.textContent = t('Verificando a versão…');
+      const result = await ctx.checkForRelease();
+      if (!version.isConnected) return;
+      const messages = {
+        current: 'Você já está na versão mais recente.',
+        available: 'Nova versão disponível. Tranque a carteira para atualizar.',
+        offline: 'Conecte-se à internet para verificar a versão.',
+      };
+      releaseStatus.textContent = t(messages[result] ?? 'Não foi possível verificar a versão agora.');
+      version.disabled = false;
+    } }, svgIcon('download', 18), t('Verificar atualização'));
+    const sync = h('div', { class:'wallet-menu-stack' }, syncStatus, reconnect, ctx.checkForRelease && [version, releaseStatus]);
+    function paintSync() {
+      reconnect.disabled = !navigator.onLine;
+      if (!navigator.onLine || !ctx.net.connected) {
+        syncStatus.textContent = t('Sem conexão com os relays · saldo local até o bloco #{height}', { height: number(chain.height) });
+      } else if (ctx.walletChainCaughtUp() && !ctx.balanceSync?.updating && !wallet.rescanning && !wallet.state.needsRescan) {
+        syncStatus.textContent = t('Carteira sincronizada até o bloco #{height}', { height: number(chain.height) });
+      } else {
+        syncStatus.textContent = t('Saldo local até o bloco #{height}', { height: number(chain.height) });
+      }
+    }
+
+    const grid = h('nav', { class: 'wallet-menu-grid', 'aria-label': t('Menu da carteira') });
+    const tools = h('div', { id: 'wallet-tools', class: 'wallet-tools', hidden: true });
+    const project = h('div', { class: 'wallet-project-link', hidden: true });
+    const menu = h('button', { class: 'wallet-menu-toggle', type: 'button', 'aria-controls': 'wallet-tools',
+      'aria-expanded': 'false', onclick: () => tools.hidden ? showMenu() : showOverview() },
+    materialIcon('menu', 19), t('Menu'));
+    let currentItem = null;
+    let projectEntry = null;
+    let projectPanel = null;
+    let recipients = new Map();
+    let checkingProject = false;
+
+    function showOverview() {
+      vault.hidePhrase?.();
+      tools.hidden = true;
+      overview.hidden = false;
+      menu.setAttribute('aria-expanded', 'false');
+      menu.focus({ preventScroll: true });
+      walletContent.scrollTop = 0;
+    }
+    function showMenu(focusItem = null) {
+      overview.hidden = true;
+      tools.hidden = false;
+      vault.hidePhrase?.();
+      currentItem = null;
+      tools.replaceChildren(grid, project);
+      menu.setAttribute('aria-expanded', 'true');
+      walletContent.scrollTop = 0;
+      (focusItem || grid.firstElementChild)?.focus({ preventScroll: true });
+      void refreshProject();
+    }
+    function openSection(item, label, content) {
+      currentItem = item;
+      const backToMenu = h('button', { class: 'wallet-menu-back', type: 'button', onclick: () => showMenu(item) },
+        materialIcon('receive', 16), t('Voltar ao menu'));
+      tools.replaceChildren(backToMenu, h('h3', {}, label), content);
+      walletContent.scrollTop = 0;
+      backToMenu.focus({ preventScroll: true });
+      paintSync();
+    }
+    function entry(label, icon, content) {
+      const item = h('button', { class: 'wallet-menu-action wallet-menu-item', type: 'button',
+        onclick: () => openSection(item, label, typeof content === 'function' ? content() : content) },
+      materialIcon(icon, 24), h('span', {}, label));
+      return item;
+    }
+    async function refreshProject() {
+      if (checkingProject || tools.hidden || currentItem || !vault.security || wallet.locked) return;
+      checkingProject = true;
+      try {
+        const owned = await projectRecipients(wallet);
+        if (!tools.isConnected || wallet.locked) return;
+        recipients = owned;
+        if (!projectEntry && owned.size) {
+          projectEntry = entry(t('Lotes de endereços do projeto'), 'pool', () => {
+            projectPanel ??= projectAddressesPanel(ctx, walletCleanup, recipients);
+            return projectPanel;
+          });
+          project.replaceChildren(projectEntry);
+        }
+        project.hidden = !owned.size;
+      } catch { /* Mantém os atalhos comuns disponíveis se a lista não puder ser conferida. */ }
+      finally { checkingProject = false; }
+    }
+    grid.append(
+      entry(t('Movimentações'), 'clock', history),
+      entry(t('Minerador do computador'), 'pickaxe', pcMinerPanel()),
+      entry(t('Lista de endereços para receber'), 'file', receiveListPanel()),
+      entry(t('Sincronizar carteira'), 'retry', sync));
+    if (vault.rescan) grid.append(entry(t('Procurar moedas na cadeia'), 'stats', h('div', { class: 'wallet-menu-stack' },
+      h('p', { class: 'wallet-miner-note' }, t('Faça uma busca adicional se faltar um pagamento depois da sincronização.')), vault.rescan)));
+    if (vault.security) grid.append(entry(t('Segurança e backup'), 'shield', vault.security));
+
+    walletContent.replaceChildren(overview, tools);
+    walletFooter.replaceChildren(menu);
+    walletPanel.addEventListener('keydown', handleEscape);
+    function handleEscape(event) {
+      if (event.key !== 'Escape' || tools.hidden) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (currentItem) showMenu(currentItem);
+      else showOverview();
+    }
+    walletCleanup.add(() => walletPanel.removeEventListener('keydown', handleEscape));
+    const paint = () => { paintWallet(); paintSync(); void refreshProject(); };
+    paint();
+    paintAddressStatus();
+    walletCleanup.add(chain.onChange(paint));
+    addEventListener('blokun:balance', paint);
+    walletCleanup.add(() => removeEventListener('blokun:balance', paint));
+    const paintNetwork = () => { paintWalletStatus(); paintSync(); };
     for (const event of ['online', 'offline', 'blokun:net']) {
-      addEventListener(event, paintWalletStatus);
-      walletCleanup.add(() => removeEventListener(event, paintWalletStatus));
+      addEventListener(event, paintNetwork);
+      walletCleanup.add(() => removeEventListener(event, paintNetwork));
     }
   }
   let pcMinerBusy = false;
@@ -314,11 +437,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     ];
     const button = h('button', {
       type: 'button', title: label, 'aria-label': label,
-      class: shortcut ? 'universe-pool-download-shortcut' : 'material-command wallet-miner-download',
+      class: shortcut ? 'universe-pool-download-shortcut' : 'wallet-menu-action',
     }, shortcut ? [
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, icon),
       h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Baixar Minerador')), h('small', {}, t('no seu PC · Windows'))),
-    ] : icon);
+    ] : [materialIcon('pickaxe', 20), label]);
     button.addEventListener('click', () => downloadPcMiner(button, true, note));
     return button;
   }
@@ -437,13 +560,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function serverMinerRow() {
     const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Servidor Linux com placa NVIDIA · vast.ai e similares'));
     const label = t('Copiar comando para servidor');
-    const button = h('button', { type: 'button', class: 'material-command wallet-miner-download', title: label, 'aria-label': label },
-      materialIcon('terminal', 27),
-      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('copy', 12)));
-    const script = h('button', { type: 'button', class: 'link' }, t('Baixar script Linux'));
+    const button = h('button', { type: 'button', class: 'wallet-menu-action' }, materialIcon('terminal', 20), label);
+    const script = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Baixar script Linux'));
     button.addEventListener('click', () => prepareServerCommand(button, note));
     script.addEventListener('click', () => prepareServerCommand(script, note, { download: true }));
-    return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note, script));
+    return h('div', { class: 'wallet-menu-stack' }, button, script, note);
   }
 
   // Lista de endereços novos desta carteira, em ordem (ex.: continuação da lista da taxa da pool).
@@ -451,8 +572,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let receiveListBusy = false;
   function receiveListPanel() {
     const total = 150;
-    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Gera 150 endereços novos desta carteira, para quem precisa de uma lista (por exemplo, a taxa da pool). Use em ordem: cada endereço recebe uma vez.'));
-    const button = h('button', { type: 'button', class: 'link' }, t('Gerar lista (150 endereços)'));
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Gera 150 endereços públicos desta carteira. Use em ordem: cada endereço recebe uma vez.'));
+    const button = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Gerar lista (150 endereços)'));
     button.addEventListener('click', async () => {
       if (receiveListBusy || wallet.locked) return;
       receiveListBusy = true; button.disabled = true;
@@ -468,15 +589,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       } catch (error) { toast(t(error.message), 'err'); }
       finally { receiveListBusy = false; button.disabled = false; }
     });
-    return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Lista de endereços para receber')), note, button);
+    return h('div', { class: 'wallet-menu-stack' }, note, button);
   }
 
   function pcMinerPanel() {
     const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 300 endereços'));
-    const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
+    const addresses = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
-    return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
-      poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton(false, note), note) : '',
+    return h('div', { class: 'wallet-menu-stack wallet-miner' }, walletAddressStatus,
+      poolDownloadHash ? [createPoolDownloadButton(false, note), note] : '',
       linuxMinerDownloadHash ? serverMinerRow() : '',
       addresses);
   }

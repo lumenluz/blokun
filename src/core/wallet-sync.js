@@ -60,6 +60,7 @@ export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChan
       if (!running && wallet.state.needsRescan && isCaughtUp()) pending = true;
       schedule();
     },
+    refresh() { pending = true; schedule(); },
     stop() { stopped = true; clearTimeout(timer); timer = null; unsubscribe(); },
   };
 }
