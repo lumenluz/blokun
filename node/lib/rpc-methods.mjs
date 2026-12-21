@@ -476,7 +476,12 @@ export function buildMethods(node, { stop }) {
   def('encryptwallet', ['passphrase'], async (p) => { await wallet().encrypt(str(p, 'passphrase')); return 'wallet encrypted; the keypool was filled. Unlock with walletpassphrase to sign.'; });
   def('walletpassphrase', ['passphrase', 'timeout'], async (p, t) => { await wallet().unlock(str(p, 'passphrase'), int(t, 'timeout', { min: 1, max: 100_000_000 })); return null; });
   def('walletlock', [], () => { wallet().lock(); return null; });
-  def('backupwallet', ['destination'], (d) => { const w = wallet(); copyFileSync(w.journal.file, str(d, 'destination')); return null; }, 'Copies the wallet journal (keys, labels, own transactions).');
+  def('backupwallet', ['destination'], async (d) => { await wallet().backupTo(str(d, 'destination')); return null; }, 'Copies the wallet journal (keys, labels, own transactions) atomically, under the wallet lock.');
+  def('blokun_walletrestore', [], () => {
+    const w = wallet();
+    return { restored: w.restorePending || w.reconciledAt != null, pending: !!w.restorePending, reconciled_height: w.reconciledAt ?? null, status: w.restorePending ? (node.restore?.reason ?? 'waiting') : 'ready' };
+  }, 'Progress of a restore from the phrase: signing and addresses wait until it is reconciled with the synced chain.');
+  def('blokun_signerreservations', [], () => wallet().signerReservations(), 'Key indexes already bound to a transaction (watch-only). After restoring blokun-signer from its phrase, load this with blokun-signer reconcile before signing.');
   def('blokun_backupphrase', [], async () => ({ phrase: await wallet().backupPhrase(), words: 17, note: 'Compatible with the Blokun app. Store offline. Anyone with these words can spend the wallet.' }));
   def('importaddress', ['address', 'label', 'rescan', 'p2sh'], async (a, l) => {
     const x = address(a);
@@ -492,6 +497,19 @@ export function buildMethods(node, { stop }) {
     }
     return { imported: added };
   }, 'Watch-only import of addresses exported by blokun-signer (with their key index, for offline signing).');
+  def('blokun_importprojectkeys', ['keys'], async (keys) => {
+    const w = wallet();
+    if (!w.watchOnly) fail(RPC.INVALID_PARAMETER, 'Project keys require a watch-only wallet');
+    if (!Array.isArray(keys)) fail(RPC.TYPE_ERROR, 'keys must be an array of {address, index}');
+    const parsed = keys.map(k => {
+      const x = address(k?.address);
+      if (x.type !== ADDR_TYPE_WOTS) fail(RPC.INVALID_PARAMETER, 'Project keys must be W-OTS addresses');
+      return { hex: x.hex, index: int(k.index, 'index', { min: 0, max: 0xffffffff }) };
+    });
+    let imported = 0;
+    for (const { hex, index } of parsed) if (await w.importAddress(hex, { index, project: true })) imported++;
+    return { imported };
+  }, 'Watch project addresses for offline withdrawals, excluding them from receiving address and change allocation.');
   def('blokun_createunsigned', ['outputs', 'request_id'], async (outputs, req) => {
     requireSynced();
     return wallet().createUnsigned({ outputs: outputsParam(outputs), requestId: req == null ? null : str(req, 'request_id') });

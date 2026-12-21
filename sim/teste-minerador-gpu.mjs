@@ -4,12 +4,13 @@
 // Uso: node sim/teste-minerador-gpu.mjs   (Linux/macOS; usa a pasta miner/ e devolve o que havia nela)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addressToText } from '../src/core/address.js';
+import { addressFromText, addressToText } from '../src/core/address.js';
+import { toHex } from '../src/core/bytes.js';
 
 const raiz = fileURLToPath(new URL('../', import.meta.url));
 const miner = join(raiz, 'miner');
@@ -26,8 +27,12 @@ chmodSync(motor, 0o755);
 const relay = spawn(process.execPath, ['--no-warnings', 'relay/server.mjs'], { cwd: raiz,
   env: { ...process.env, PORT: String(PORT), DB: join(tmp, 'relay.db'), UPSTREAM: '', POOL: '1', POW_VERIFY: '1' }, stdio: 'ignore' });
 
-async function rodar(modo, ateQue, limiteMs) {
+async function rodar(modo, ateQue, limiteMs, estadoInicial) {
   rmSync(join(miner, 'dados'), { recursive: true, force: true });
+  if (estadoInicial) {
+    mkdirSync(join(miner, 'dados'));
+    writeFileSync(join(miner, 'dados', 'estado.json'), JSON.stringify(estadoInicial));
+  }
   const m = spawn(process.execPath, ['--no-warnings', 'iniciar.mjs', '--gpu'], { cwd: miner, env: { ...process.env, MODO: modo,
     BLOKUN_TEST_GENESIS: String(GENESE), BLOKUN_TEST_RELAYS: `ws://127.0.0.1:${PORT}`, BLOKUN_TEST_MOTOR: motor } });
   let out = '';
@@ -55,6 +60,14 @@ try {
   assert.ok(mentiroso.ignoradas >= 5, 'resultados falsos foram barrados\n' + mentiroso.out);
   assert.equal(mentiroso.partes, 0, 'nenhum resultado falso virou parte');
   console.log(`✓ motor mentiroso: ${mentiroso.ignoradas} resultados falsos barrados no minerador, 0 enviados`);
+
+  const reserved = await Promise.all(lista.map(async addr => toHex(await addressFromText(addr))));
+  const esgotado = await rodar('honesto', o => /pool pausada/i.test(o) && /\b0 H\/s/.test(o), 40_000, { reserved });
+  assert.match(esgotado.out, /Endereços restantes: 0/);
+  assert.match(esgotado.out, /\[ ATENÇÃO \] Pool pausada/);
+  assert.match(esgotado.out, /\b0 H\/s/);
+  assert.equal(esgotado.partes + esgotado.recusadas + esgotado.blocos, 0);
+  console.log('✓ arquivo esgotado: minerador permanece parado, com aviso e zero partes enviadas');
 } finally {
   relay.kill();
   rmSync(join(miner, 'enderecos.txt'), { force: true });

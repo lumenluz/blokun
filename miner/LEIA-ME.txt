@@ -20,6 +20,7 @@ PLACA DE VÍDEO NVIDIA
 Windows: abra minerar-gpu.cmd. Linux: ./minerar-gpu.sh
 Antes da primeira vez, confira as placas: minerar-gpu.cmd --testar-gpu (Linux: ./minerar-gpu.sh --testar-gpu).
 Escolher placas: --gpus 0,1   Medir a velocidade por 60 s: --medir-gpu 60
+Outro arquivo de endereços (ex.: os 2.000 baixados na carteira, enviados ao servidor): --enderecos /caminho/enderecos.txt
 Precisa só do driver da NVIDIA (525 ou mais novo; 570 ou mais novo para a série RTX 50).
 
 SEGURANÇA

@@ -207,7 +207,7 @@ export function walletTab(ctx,refresh){return onboarding(ctx,refresh);}
 // ================================================================= COFRE (frase e backup)
 
 export function vaultTab(ctx, refresh, cleanup=new Set()) {
-  const {wallet}=ctx;if(!wallet.ready)return needWallet();
+  const {wallet}=ctx;if(!wallet.ready)return { overview: needWallet() };
   let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true,dir:'ltr',translate:'no'});
   const downloadCard=async()=>{
     const recoveryPhrase = wallet.phrase;
@@ -230,10 +230,10 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const done=h('button',{class:'cta',onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent=t('Frase secreta');hide();toast(t('Frase guardada'),'ok');}},t('Anotei no papel'));
   const doneRow=h('div',{class:'row center wrap',hidden:true},done,cardBtn);
   const deepLimit=10000;
-  const canContinue=()=>{const upTo=wallet.state.rescannedUpTo||0;return upTo>0&&upTo<deepLimit&&wallet.state.rescannedHeight===(ctx.chain?.height??-1);};
+  const canContinue=()=>{const upTo=wallet.state.rescannedUpTo||0;return upTo>0&&upTo<deepLimit&&wallet.state.rescannedTip===ctx.chain?.tipHex;};
   const idleRescanText=()=>canContinue()?t('Procurar mais fundo (a partir de #{index})',{index:n(wallet.state.rescannedUpTo)}):t('Procurar moedas na cadeia (re-escanear)');
   const rescanLabel=h('span',{},idleRescanText());
-  const rescanBtn=h('button',{class:'link',type:'button',onclick:async()=>{
+  const rescanBtn=h('button',{class:'wallet-menu-action',type:'button',onclick:async()=>{
     if(closed||wallet.locked||rescanBtn.disabled)return;
     if(!ctx.chain||ctx.chain.height===0){toast(t('Aguarde a cadeia sincronizar antes de procurar moedas'),'err');return;}
     rescanBtn.disabled=true;
@@ -244,9 +244,11 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
     rescanLabel.textContent=t('Procurando moedas ({current}/{target})…',{current:n(start),target:n(Math.min(deepLimit,minIndex))});
     try{
       const beforeCount=Object.keys(wallet.state.keys).length;
-      const synced=!ctx.net?.reportedHeight||ctx.chain.height>=ctx.net.reportedHeight;
+      const { net }=ctx;
+      if(navigator.onLine&&net?.running&&!net.applyingBlocks&&!net.blockQueue.length&&!net.parentRequest)net.reconnect();
+      const tip=ctx.chain.tipHex;
       await wallet.rescan(ctx.chain,deepLimit,600,{
-        start,minIndex,markSynced:synced,
+        start,minIndex,markSynced:ctx.walletChainCaughtUp,
         onProgress:({index,target})=>{
           if(closed)return;
           const now=performance.now();
@@ -256,31 +258,63 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
         },
       });
       if(closed||wallet.locked)return;
+      if(tip!==ctx.chain.tipHex||!ctx.walletChainCaughtUp()){
+        toast(t('Busca local concluída. Aguardando a rede para completar a atualização.'),'ok');
+        dispatchEvent(new Event('blokun:balance'));
+        return;
+      }
       const added=Object.keys(wallet.state.keys).length-beforeCount;
       const bal=wallet.balance(ctx.chain);
       const total=bal.spendable+bal.immature+bal.incoming;
       toast(ctx.balanceHidden ? t('Busca na cadeia concluída') : added>0
         ? t('Busca até #{index} · {count} endereço(s) recuperado(s) · {amount} BLUN',{index:n(wallet.state.rescannedUpTo||0),count:added,amount:formatPaymentAmount(total)})
         : t('Busca até #{index} · {amount} BLUN na carteira',{index:n(wallet.state.rescannedUpTo||0),amount:formatPaymentAmount(total)}),'ok');
-      refresh();
+      dispatchEvent(new Event('blokun:balance'));
     }catch(e){if(!closed)toast(e.message||t('Não foi possível procurar moedas'),'err');}
     finally{if(!closed){rescanBtn.disabled=false;rescanLabel.textContent=idleRescanText();}}
   }},svgIcon('chain',16),' ',rescanLabel);
-  const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':t('Opções de segurança'),title:t('Opções de segurança')},materialIcon('menu',22)),
-    h('div',{class:'row center wrap'},
-      h('button',{class:'icon-btn',title:t('Copiar frase'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para copiar as palavras'),cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),
-      h('button',{class:'icon-btn',title:t('Baixar cartão de backup (PNG)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para gerar o cartão de backup'),cleanup)&&!closed&&!wallet.locked)await downloadCard();}},svgIcon('light',18)),
-      h('button',{class:'icon-btn',title:t('Exportar chaves (backup)'),onclick:async()=>{if(!closed&&await askPin(wallet,t('senha para exportar chaves'),cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'blokun-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
-      h('button',{class:'icon-btn',title:t('Importar chaves'),onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,t('senha para importar chaves'),cleanup))||closed)return;wallet.importBackup(await f.text());ctx.balanceSync?.resume();toast(t('Chaves restauradas'),'ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
-    rescanBtn,
-    h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,t('senha para sair da carteira'),cleanup))||closed)return;if(!confirm(t('Sair apaga as chaves DESTE aparelho. Sem as {count} palavras, você pode perder acesso às moedas. Continuar?', { count: WORD_COUNT })))return;wallet.wipe();go('luz');}},t('Remover carteira deste aparelho')));
+  const security = h('div', { class: 'wallet-menu-stack' },
+    h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      if (!closed && await askPin(wallet, t('senha para copiar as palavras'), cleanup) && !closed && !wallet.locked) copyText(wallet.phrase || '');
+    } }, svgIcon('copy', 18), t('Copiar frase')),
+    h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      if (!closed && await askPin(wallet, t('senha para gerar o cartão de backup'), cleanup) && !closed && !wallet.locked) await downloadCard();
+    } }, svgIcon('light', 18), t('Baixar cartão de backup (PNG)')),
+    h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      if (!closed && await askPin(wallet, t('senha para exportar chaves'), cleanup) && !closed && !wallet.locked) {
+        downloadBlob(new Blob([wallet.exportBackup()], { type: 'application/json' }), 'blokun-chaves-' + Date.now() + '.json');
+      }
+    } }, svgIcon('download', 18), t('Exportar chaves (backup)')),
+    h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      const f = await pickFile('.json,application/json');
+      if (!f || closed) return;
+      try {
+        if (!(await askPin(wallet, t('senha para importar chaves'), cleanup)) || closed) return;
+        const data = await f.text();
+        if (closed || wallet.locked) return;
+        wallet.importBackup(data);
+        ctx.balanceSync?.resume();
+        toast(t('Chaves restauradas'), 'ok');
+        refresh();
+      } catch (e) { toast(e.message, 'err'); }
+    } }, svgIcon('upload', 18), t('Importar chaves')),
+    h('button', { class: 'wallet-menu-action danger', type: 'button', onclick: async () => {
+      if (closed || !(await askPin(wallet, t('senha para sair da carteira'), cleanup)) || closed) return;
+      if (!confirm(t('Sair apaga as chaves DESTE aparelho. Sem as {count} palavras, você pode perder acesso às moedas. Continuar?', { count: WORD_COUNT }))) return;
+      wallet.wipe();
+      go('luz');
+    } }, svgIcon('trash', 18), t('Remover carteira deste aparelho')));
   cleanup.add(()=>{closed=true;hide();});
   // Carteira recém-criada (a senha acabou de ser definida): já abre as palavras e o botão do cartão.
   if(ctx.revealPhraseOnce&&!wallet.state.backedUp){ctx.revealPhraseOnce=false;
     phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
     shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;doneRow.hidden=false;
     setTimeout(()=>phrase.scrollIntoView({block:'center',behavior:'smooth'}),400);}
-  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},t('Guarde suas {count} palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).', { count: WORD_COUNT })),phrase,doneRow,more);
+  const phraseCard = h('div', { class: 'vault-page wallet-security' }, reveal, h('p', { class: 'whisper wallet-secret-warning' },
+    t('Guarde suas {count} palavras em papel. Nunca compartilhe. Use a carteira em um aparelho por vez (regra W-OTS+: cada chave assina uma vez só).', { count: WORD_COUNT })), phrase, doneRow);
+  // Onboarding still displays the recovery phrase before asking the user to write it down.
+  if (wallet.state.backedUp) security.prepend(phraseCard);
+  return { overview: wallet.state.backedUp ? null : phraseCard, security, rescan: rescanBtn, hidePhrase: hide };
 }
 
 function onboarding(ctx, refresh) {

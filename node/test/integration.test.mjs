@@ -372,9 +372,31 @@ try {
     const replay = await cold.rpc('blokun_createunsigned', [{ address: to, amount: '5.00000000' }], 'cold-wd-1');
     check(replay.unsigned === pkg.unsigned && replay.txid === pkg.txid, 'offline replay returns the original intent');
     check((await cold.raw('blokun_createunsigned', [{ [to]: '5.00000001' }, 'cold-wd-1'])).body.error?.code === -8, 'offline intent binds the authorised amount');
+    check(pkg.prevtxs && Object.keys(pkg.prevtxs).length >= 1, 'package carries the previous transactions');
+    // The signer computes the fee from prevtxs; every way of lying about it is refused before anything is signed.
+    const refuse = async (name, mutate, re) => {
+      const bad = structuredClone(pkg);
+      await mutate(bad);
+      writeFileSync(join(dir, `${name}.json`), JSON.stringify(bad));
+      const r = signer('sign', `-in=${join(dir, `${name}.json`)}`, `-out=${join(dir, `${name}-out.json`)}`, '-yes');
+      check(r.status !== 0 && re.test(r.stderr), `${name}: ${r.stderr}`);
+      check(!existsSync(join(dir, `${name}-out.json`)), `${name}: no output written`);
+    };
+    const ptx = Object.keys(pkg.prevtxs)[0];
+    await refuse('no-prevtxs', (b) => { delete b.prevtxs; }, /no prevtxs/);
+    await refuse('missing-prevtx', (b) => { delete b.prevtxs[ptx]; }, /missing from prevtxs/);
+    await refuse('forged-prevtx', (b) => {
+      const { tx: p } = decodeTx(fromHex(b.prevtxs[ptx]));
+      for (const o of p.outputs) o.value += 1_000_000_000; // claims bigger inputs (hides a fee)
+      b.prevtxs[ptx] = toHex(encodeTx(p));
+    }, /does not hash/);
+    await refuse('fee-field', (b) => { b.fee = Number(b.fee) + 1; }, /package says fee/);
+    const retarget = async (b, edit) => { const { tx: x } = decodeTx(fromHex(b.unsigned)); edit(x); b.unsigned = toHex(encodeTx(x)); b.txid = toHex(await txidOf(x)); };
+    await refuse('high-fee', (b) => retarget(b, (x) => { x.outputs[0].value -= 50_000_000; b.fee = Number(b.fee) + 50_000_000; }), /above -maxfee/);
+    await refuse('pays-input-address', (b) => retarget(b, (x) => { x.outputs[0].addr = decodeAddress(net, b.inputs[0].address).addr; }), /input address/);
     writeFileSync(join(dir, 'u.json'), JSON.stringify(pkg));
     const s = signer('sign', `-in=${join(dir, 'u.json')}`, `-out=${join(dir, 's.json')}`, '-yes');
-    check(s.status === 0, s.stderr + s.stdout);
+    check(s.status === 0 && /values proven from prevtxs/.test(s.stdout), s.stderr + s.stdout);
     const signed = JSON.parse(readFileSync(join(dir, 's.json'), 'utf8'));
     const sub = await cold.rpc('blokun_submitsigned', signed.txid, signed.hex);
     check(sub.state === 'mempool', JSON.stringify(sub));
@@ -382,6 +404,7 @@ try {
     const evil = { ...pkg };
     const { tx } = decodeTx(fromHex(pkg.unsigned));
     tx.outputs[0].value -= 1;
+    evil.fee = Number(pkg.fee) + 1; // consistent fee, so the one-time-key rule is what refuses it
     evil.unsigned = toHex(encodeTx(tx));
     evil.txid = toHex(await txidOf(tx));
     writeFileSync(join(dir, 'evil.json'), JSON.stringify(evil));
@@ -392,6 +415,28 @@ try {
     await miner.rpc('blokun_generate', 1);
     await synced([cold], await height(miner));
     check((await users.rpc('gettransaction', signed.txid)).confirmations === 1, 'cold withdrawal confirmed');
+
+    // Signer restored from its phrase: signs nothing until it loads the node's reservations; then the key that
+    // already signed refuses a different transaction, exactly as the original signer did.
+    const phrase = signer('phrase').stdout.trim();
+    const dir2 = mkdtempSync(join(tmpdir(), 'signer-restored-'));
+    writeFileSync(join(dir2, 'phrase.txt'), phrase, { mode: 0o600 });
+    const signer2 = (...a) => spawnSync(process.execPath, [new URL('../blokun-signer.mjs', import.meta.url).pathname, ...a, `-dir=${dir2}`, '-network=regtest'], { env, encoding: 'utf8' });
+    check(signer2('init', `-restorephrasefile=${join(dir2, 'phrase.txt')}`).status === 0, 'restored signer init');
+    const r1 = signer2('sign', `-in=${join(dir, 'evil.json')}`, `-out=${join(dir2, 'x.json')}`, '-yes');
+    check(r1.status !== 0 && /restored from its phrase/.test(r1.stderr), `restored signer must wait: ${r1.stderr}`);
+    const resv = await cold.rpc('blokun_signerreservations');
+    check(resv.format === 'blokun-signer-reservations-v1' && resv.entries.some((e) => e.txid === signed.txid), JSON.stringify(resv));
+    writeFileSync(join(dir2, 'r.json'), JSON.stringify(resv));
+    const rc = signer2('reconcile', `-in=${join(dir2, 'r.json')}`);
+    check(rc.status === 0, rc.stderr);
+    const r2 = signer2('sign', `-in=${join(dir, 'evil.json')}`, `-out=${join(dir2, 'x.json')}`, '-yes');
+    check(r2.status !== 0 && /refusing to sign a different transaction/.test(r2.stderr), `reconciled signer keeps the one-time rule: ${r2.stderr}`);
+    // A reservation that contradicts the signer's own journal stops everything.
+    const contra = structuredClone(resv); contra.entries = contra.entries.map((e) => ({ ...e, txid: 'cd'.repeat(32) }));
+    writeFileSync(join(dir2, 'c.json'), JSON.stringify(contra));
+    const rc2 = signer2('reconcile', `-in=${join(dir2, 'c.json')}`);
+    check(rc2.status !== 0 && /Two transactions for one one-time key/.test(rc2.stderr), rc2.stderr);
     await cold.stop();
   });
 
@@ -400,8 +445,16 @@ try {
     check(phrase.split(' ').length === 17, 'phrase');
     const file = join(mkdtempSync(join(tmpdir(), 'phrase-')), 'p.txt');
     writeFileSync(file, phrase, { mode: 0o600 });
-    const restored = await node({ relays: [relay.url], name: 'restored', args: [`-restorephrasefile=${file}`, '-spendminconf=3'] });
+    const restored = await node({ relays: [relay.url], name: 'restored', args: [`-restorephrasefile=${file}`, '-spendminconf=3', '-restorewait=4'] });
+    // Until synced and reconciled: no address, no payment (a used one-time key could be handed out or signed again).
+    const early = await restored.raw('getnewaddress', []);
+    check(early.body.error && /restored from its phrase/.test(early.body.error.message), JSON.stringify(early.body));
+    const earlySend = await restored.raw('sendtoaddress', [await users.rpc('getnewaddress'), '1']);
+    check(earlySend.body.error && /restored from its phrase|Insufficient|downloading/.test(earlySend.body.error.message), JSON.stringify(earlySend.body));
+    check((await restored.rpc('blokun_walletrestore')).pending === true, 'restore pending');
     await synced([restored], await height(miner));
+    const st = await waitFor(async () => { const x = await restored.rpc('blokun_walletrestore'); return x.pending ? false : x; }, { what: 'restore reconciled', timeout: 120_000, every: 1000 });
+    check(st.status === 'ready' && st.reconciled_height >= 1, JSON.stringify(st));
     await waitFor(async () => JSON.stringify((await restored.rpc('getbalances')).mine) === JSON.stringify((await exchange.rpc('getbalances')).mine), { what: 'same balances', timeout: 30_000 });
     // A restored wallet must not hand out addresses the original already used.
     const fresh = await restored.rpc('getnewaddress');

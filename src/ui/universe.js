@@ -1,7 +1,8 @@
 import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
-import { addressFromText, addressToText } from '../core/address.js';
+import { addressToText } from '../core/address.js';
+import { projectAddressesPanel, projectRecipients } from './project-addresses.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
@@ -13,9 +14,11 @@ import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
 import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
+import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '../pool/enderecos.js';
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
-import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, serverMinerCommand } from './native-pool-download.js';
+import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
+import { derivarListaDaPool, exportarEnderecosDeMineracao, lerEnderecosExportados, LIMITE_RESTAURACAO } from './mining-addresses.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -40,7 +43,7 @@ function balanceControls(ctx) {
     refresh() {
       const net = ctx.net;
       const downloading = navigator.onLine && net.running && net.connected > 0 &&
-        (!net.synced || net.reportedHeight > ctx.chain.height || net.applyingBlocks || net.blockQueue?.length > 0);
+        !ctx.walletChainCaughtUp();
       indicator.hidden = !(ctx.balanceSync?.updating || ctx.wallet.rescanning || downloading);
       const label = ctx.balanceHidden ? t('Mostrar saldo') : t('Ocultar saldo');
       if (toggle.title !== label) {
@@ -128,7 +131,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(ctx.pool)return ctx.pool;
     const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
     const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
-      novosEnderecos:async n=>{const out=[];for(let i=0;i<n;i++)out.push({tipo:1,addr:await wallet.newAddress('pool')});return out;}});
+      novosEnderecos:n=>derivarListaDaPool(wallet,chain,n)});
     await s.iniciar();
     ctx.pool=s;return s;
   }
@@ -137,7 +140,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(miner.pool&&(miner.running||miningBusy)){miner.usarPool(null);miner.stop();refresh();refreshPool();return false;}
     if(wallet.locked){toast(t('Destrave a carteira primeiro'),'err');return false;}
     if(!POOL_LIGADA()){if(!silencioso)toast(t('A pool abre em instantes · atualize a página daqui a pouco'),'err');return false;}
-    poolBusy=true;miningError=t('Conectando à pool…');refresh();refreshPool();
+    poolBusy=true;problemaEnderecos='';miningError=t('Conectando à pool…');refresh();refreshPool();
     let s=null;
     try{
       const prontaCadeia=await esperarCadeia(()=>disposed||wallet.locked,true);
@@ -152,7 +155,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       miningError='';
       await toggleMining(true);
       return !!(miner.running||miningBusy);
-    }catch(e){if(!silencioso)toast(e.message,'err');miner.usarPool(null);return false;}
+    }catch(e){
+      if(e.message===PAUSA_ENDERECOS||e.message===LIMITE_RESTAURACAO)problemaEnderecos=e.message;
+      if(!silencioso)toast(t(e.message),'err');miner.usarPool(null);return false;
+    }
     finally{poolBusy=false;if(miningError===t('Conectando à pool…')||miningError.startsWith('Baixando a cadeia:'))miningError='';refresh();refreshPool();}
   }
   // A picareta minera na pool (padrão: o pequeno soma partes em vez de esperar meses por um bloco).
@@ -162,7 +168,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(miner.running||miningBusy){miner.usarPool(null);return toggleMining();}
     if(wallet.locked||document.hidden)return toggleMining();
     if(await togglePoolMining(true))return;
-    if(disposed||miner.running||miningBusy)return;
+    if(disposed||miner.running||miningBusy||problemaEnderecos)return;
     if(POOL_LIGADA())toast(t('Pool indisponível agora · minerando sozinho'));
     return toggleMining();
   }
@@ -194,11 +200,47 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const poolDownloadHash = poolZipChecksum();
   const linuxMinerDownloadHash = linuxMinerChecksum();
   // Dois caminhos separados na tela inicial: baixar para o próprio PC ou minerar num servidor na nuvem.
-  const poolDownloadShortcut = poolDownloadHash ? h('div', { class: 'universe-miner-shortcuts', role: 'group', 'aria-label': t('Minerador') },
-    createPoolDownloadButton(true),
-    linuxMinerDownloadHash ? h('span', { class: 'universe-miner-shortcuts-divider', 'aria-hidden': 'true' }) : '',
+  const poolDownloadShortcut = poolDownloadHash || linuxMinerDownloadHash ? h('div', { class: 'universe-miner-shortcuts', role: 'group', 'aria-label': t('Minerador') },
+    poolDownloadHash ? createPoolDownloadButton(true) : '',
+    poolDownloadHash && linuxMinerDownloadHash ? h('span', { class: 'universe-miner-shortcuts-divider', 'aria-hidden': 'true' }) : '',
     linuxMinerDownloadHash ? createCloudShortcut() : '') : null;
-  const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, poolDownloadShortcut);
+  const mainAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
+  const walletAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
+  const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, mainAddressStatus, poolDownloadShortcut);
+  let ultimoArquivo, problemaEnderecos = '';
+
+  function paintAddressStatus() {
+    const owner = wallet.state;
+    const lines = owner.pcMiningAddresses;
+    const tamanho = owner.pcMiningExportSize ?? MINING_ADDRESS_COUNT;
+    if (Array.isArray(lines) && !wallet.locked && (ultimoArquivo?.lines !== lines || ultimoArquivo.tamanho !== tamanho || ultimoArquivo.tip !== chain.tip)) {
+      const pedido = { lines, tamanho, tip: chain.tip };
+      ultimoArquivo = pedido;
+      void lerEnderecosExportados(owner, chain, lines.slice(0, tamanho)).then(result => {
+        if (ultimoArquivo !== pedido || wallet.state !== owner || disposed) return;
+        pedido.restantes = result?.semPagamento.size;
+        paintAddressStatus();
+      });
+    }
+    const s = ctx.pool;
+    const livres = s?.listaBytes ? s.livres() : null;
+    const reserva = reservaDaRede(chain);
+    const noArquivo = !wallet.locked && ultimoArquivo?.lines === lines ? ultimoArquivo?.restantes : undefined;
+    const avisoPC = noArquivo !== undefined && noArquivo < limiteAviso(reserva);
+    const trocar = livres !== null && livres <= reserva;
+    const poolText = livres === null ? '' : t('Endereços restantes: {n}', { n: number(livres) });
+    const pcText = noArquivo === undefined ? '' : t('Endereços sem pagamento no último arquivo: {n}', { n: number(noArquivo) });
+    const estadoPool = problemaEnderecos ? t(problemaEnderecos) : trocar ? t('A carteira troca a lista automaticamente.') : '';
+    const paint = (el, frases, alerta) => {
+      const conteudo = frases.filter(Boolean).join(' · ');
+      if (el.textContent !== conteudo) el.textContent = conteudo;
+      el.hidden = !conteudo;
+      el.classList.toggle('warning', !!alerta);
+    };
+    const modoPool = !!(miner.pool || problemaEnderecos);
+    paint(mainAddressStatus, [modoPool && poolText, modoPool && estadoPool, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+    paint(walletAddressStatus, [poolText, estadoPool, pcText, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+  }
 
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
   const msNums=h('code',{class:'ms-nums'},'0'),msLabel=h('span',{class:'ms-label'});
@@ -206,11 +248,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let msTentativas=0,msUltimo=0,msPintado=0;
   const dock=h('nav',{class:'universe-dock unified-keys','aria-label':t('Comandos do Blokun')},h('div',{class:'analog-pair'},primary('enviar',t('Transferir'),'send'),primary('receber',t('Receber'),'receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
-  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent);
+  const walletFooter = h('footer', { class: 'wallet-menu-footer' });
+  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':t('Minha carteira')},h('header',{},materialIcon('wallet',30),h('b',{},t('Minha carteira')),h('button',{class:'material-command wallet-close','aria-label':t('Fechar carteira'),onclick:()=>toggleWallet(false)},'×')),walletContent,walletFooter);
   const walletCleanup=new Set();
   function closeWallet(){
     for(const fn of walletCleanup){try{fn();}catch{}}walletCleanup.clear();
-    walletContent.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
+    walletContent.replaceChildren();walletFooter.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
   }
   function toggleWallet(force){
     if(force===false||(!walletPanel.hidden&&force!==true)){closeWallet();return;}
@@ -223,10 +266,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},t('Transferências'));
     const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},t('Mineração'));
     const historyTabs=h('div',{class:'wallet-history-tabs',role:'tablist'},tabTransfers,tabMining);
-    function paintWalletBalance(b=wallet.balance(chain)) {
+    let balanceAmounts = [];
+    function paintWalletStatus() {
       controls.refresh();
+      const status = ctx.walletChainCaughtUp() ? '' : t('Saldo local até o bloco #{height}', { height: number(chain.height) });
+      const note = [status, ...balanceAmounts].filter(Boolean).join(' · ');
+      if (sub.textContent !== note) sub.textContent = note;
+    }
+    function paintWalletBalance(b=wallet.balance(chain)) {
       total.textContent = balanceText(ctx, b.spendable, number(b.spendable / 100000000)) + ' BLUN';
-      sub.textContent = ctx.balanceHidden ? '' : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      balanceAmounts = ctx.balanceHidden ? [] : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''];
+      paintWalletStatus();
     }
     function paintWallet(){
       const b=wallet.balance(chain),allRows=wallet.history(chain,Infinity,{includeUnverified:true});
@@ -248,13 +298,134 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?t('Nenhuma transferência ainda'):t('Nenhum bloco minerado ainda')));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},h('div',{class:'wallet-balance-line'},total,controls.element),sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},t('Movimentações')),historyTabs,activity),pcMinerPanel());paintWallet();walletCleanup.add(chain.onChange(paintWallet));
-    addEventListener('blokun:balance', paintWallet);
-    walletCleanup.add(() => removeEventListener('blokun:balance', paintWallet));
-    const updateControls = () => controls.refresh();
+    const vault = buildSecurity(walletCleanup);
+    const overview = h('div', { class: 'wallet-overview' },
+      h('div', { class:'wallet-summary' }, h('div', { class:'wallet-balance-line' }, total, controls.element), sub),
+      receiveAddressCard(ctx, walletCleanup), vault.overview);
+    const history = h('div', { class: 'wallet-history' }, historyTabs, activity);
+    const syncStatus = h('p', { class: 'wallet-miner-note', role: 'status' });
+    const releaseStatus = h('p', { class: 'wallet-miner-note', role: 'status' });
+    const reconnect = h('button', { class: 'wallet-menu-action', type: 'button', onclick: () => ctx.retryWalletSync() },
+      materialIcon('retry', 20), t('Sincronizar agora'));
+    const version = h('button', { class: 'wallet-menu-action', type: 'button', onclick: async () => {
+      version.disabled = true;
+      releaseStatus.textContent = t('Verificando a versão…');
+      const result = await ctx.checkForRelease();
+      if (!version.isConnected) return;
+      const messages = {
+        current: 'Você já está na versão mais recente.',
+        available: 'Nova versão disponível. Tranque a carteira para atualizar.',
+        offline: 'Conecte-se à internet para verificar a versão.',
+      };
+      releaseStatus.textContent = t(messages[result] ?? 'Não foi possível verificar a versão agora.');
+      version.disabled = false;
+    } }, svgIcon('download', 18), t('Verificar atualização'));
+    const sync = h('div', { class:'wallet-menu-stack' }, syncStatus, reconnect, ctx.checkForRelease && [version, releaseStatus]);
+    function paintSync() {
+      reconnect.disabled = !navigator.onLine;
+      if (!navigator.onLine || !ctx.net.connected) {
+        syncStatus.textContent = t('Sem conexão com os relays · saldo local até o bloco #{height}', { height: number(chain.height) });
+      } else if (ctx.walletChainCaughtUp() && !ctx.balanceSync?.updating && !wallet.rescanning && !wallet.state.needsRescan) {
+        syncStatus.textContent = t('Carteira sincronizada até o bloco #{height}', { height: number(chain.height) });
+      } else {
+        syncStatus.textContent = t('Saldo local até o bloco #{height}', { height: number(chain.height) });
+      }
+    }
+
+    const grid = h('nav', { class: 'wallet-menu-grid', 'aria-label': t('Menu da carteira') });
+    const tools = h('div', { id: 'wallet-tools', class: 'wallet-tools', hidden: true });
+    const project = h('div', { class: 'wallet-project-link', hidden: true });
+    const menu = h('button', { class: 'wallet-menu-toggle', type: 'button', 'aria-controls': 'wallet-tools',
+      'aria-expanded': 'false', onclick: () => tools.hidden ? showMenu() : showOverview() },
+    materialIcon('menu', 19), t('Menu'));
+    let currentItem = null;
+    let projectEntry = null;
+    let projectPanel = null;
+    let recipients = new Map();
+    let checkingProject = false;
+
+    function showOverview() {
+      vault.hidePhrase?.();
+      tools.hidden = true;
+      overview.hidden = false;
+      menu.setAttribute('aria-expanded', 'false');
+      menu.focus({ preventScroll: true });
+      walletContent.scrollTop = 0;
+    }
+    function showMenu(focusItem = null) {
+      overview.hidden = true;
+      tools.hidden = false;
+      vault.hidePhrase?.();
+      currentItem = null;
+      tools.replaceChildren(grid, project);
+      menu.setAttribute('aria-expanded', 'true');
+      walletContent.scrollTop = 0;
+      (focusItem || grid.firstElementChild)?.focus({ preventScroll: true });
+      void refreshProject();
+    }
+    function openSection(item, label, content) {
+      currentItem = item;
+      const backToMenu = h('button', { class: 'wallet-menu-back', type: 'button', onclick: () => showMenu(item) },
+        materialIcon('receive', 16), t('Voltar ao menu'));
+      tools.replaceChildren(backToMenu, h('h3', {}, label), content);
+      walletContent.scrollTop = 0;
+      backToMenu.focus({ preventScroll: true });
+      paintSync();
+    }
+    function entry(label, icon, content) {
+      const item = h('button', { class: 'wallet-menu-action wallet-menu-item', type: 'button',
+        onclick: () => openSection(item, label, typeof content === 'function' ? content() : content) },
+      materialIcon(icon, 24), h('span', {}, label));
+      return item;
+    }
+    async function refreshProject() {
+      if (checkingProject || tools.hidden || currentItem || !vault.security || wallet.locked) return;
+      checkingProject = true;
+      try {
+        const owned = await projectRecipients(wallet);
+        if (!tools.isConnected || wallet.locked) return;
+        recipients = owned;
+        if (!projectEntry && owned.size) {
+          projectEntry = entry(t('Lotes de endereços do projeto'), 'pool', () => {
+            projectPanel ??= projectAddressesPanel(ctx, walletCleanup, recipients);
+            return projectPanel;
+          });
+          project.replaceChildren(projectEntry);
+        }
+        project.hidden = !owned.size;
+      } catch { /* Mantém os atalhos comuns disponíveis se a lista não puder ser conferida. */ }
+      finally { checkingProject = false; }
+    }
+    grid.append(
+      entry(t('Movimentações'), 'clock', history),
+      entry(t('Minerador do computador'), 'pickaxe', pcMinerPanel()),
+      entry(t('Lista de endereços para receber'), 'file', receiveListPanel()),
+      entry(t('Sincronizar carteira'), 'retry', sync));
+    if (vault.rescan) grid.append(entry(t('Procurar moedas na cadeia'), 'stats', h('div', { class: 'wallet-menu-stack' },
+      h('p', { class: 'wallet-miner-note' }, t('Faça uma busca adicional se faltar um pagamento depois da sincronização.')), vault.rescan)));
+    if (vault.security) grid.append(entry(t('Segurança e backup'), 'shield', vault.security));
+
+    walletContent.replaceChildren(overview, tools);
+    walletFooter.replaceChildren(menu);
+    walletPanel.addEventListener('keydown', handleEscape);
+    function handleEscape(event) {
+      if (event.key !== 'Escape' || tools.hidden) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (currentItem) showMenu(currentItem);
+      else showOverview();
+    }
+    walletCleanup.add(() => walletPanel.removeEventListener('keydown', handleEscape));
+    const paint = () => { paintWallet(); paintSync(); void refreshProject(); };
+    paint();
+    paintAddressStatus();
+    walletCleanup.add(chain.onChange(paint));
+    addEventListener('blokun:balance', paint);
+    walletCleanup.add(() => removeEventListener('blokun:balance', paint));
+    const paintNetwork = () => { paintWalletStatus(); paintSync(); };
     for (const event of ['online', 'offline', 'blokun:net']) {
-      addEventListener(event, updateControls);
-      walletCleanup.add(() => removeEventListener(event, updateControls));
+      addEventListener(event, paintNetwork);
+      walletCleanup.add(() => removeEventListener(event, paintNetwork));
     }
   }
   let pcMinerBusy = false;
@@ -266,44 +437,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     ];
     const button = h('button', {
       type: 'button', title: label, 'aria-label': label,
-      class: shortcut ? 'universe-pool-download-shortcut' : 'material-command wallet-miner-download',
+      class: shortcut ? 'universe-pool-download-shortcut' : 'wallet-menu-action',
     }, shortcut ? [
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, icon),
       h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Baixar Minerador')), h('small', {}, t('no seu PC · Windows'))),
-    ] : icon);
+    ] : [materialIcon('pickaxe', 20), label]);
     button.addEventListener('click', () => downloadPcMiner(button, true, note));
     return button;
-  }
-
-  // Os mesmos 100 endereços públicos de mineração do computador (reaproveitados enquanto houver 20 livres).
-  async function miningAddresses(owner) {
-    let lines = owner.pcMiningAddresses;
-    const validShape = Array.isArray(lines) && lines.length === MINING_ADDRESS_COUNT
-      && new Set(lines).size === MINING_ADDRESS_COUNT;
-    let reusable = false;
-    if (validShape) {
-      const usedOnChain = new Set();
-      for (const outs of chain.allOutputs?.values?.() || []) for (const o of outs || []) if (o?.addr) usedOnChain.add(toHex(o.addr));
-      let free = 0;
-      const checks = await Promise.all(lines.map(async line => {
-        try {
-          const hex = toHex(await addressFromText(line));
-          if (!wallet.isMine(hex)) return false;
-          if (!usedOnChain.has(hex) && !wallet.state.keys[hex]?.used) free++;
-          return true;
-        } catch { return false; }
-      }));
-      reusable = checks.every(Boolean) && free >= 20;
-    }
-    if (!reusable) {
-      lines = [];
-      for (let index = 0; index < MINING_ADDRESS_COUNT; index++) {
-        lines.push(await addressToText(await wallet.newAddress('minerar-pc')));
-      }
-      owner.pcMiningAddresses = lines;
-      wallet.save();
-    }
-    return lines;
   }
 
   async function downloadPcMiner(button, withProgram, note = null) {
@@ -319,7 +459,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     try {
       const base = withProgram ? await downloadPoolBase(poolDownloadHash) : null;
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      const lines = await miningAddresses(owner);
+      const lines = await exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; else if (!withProgram) button.textContent = msg; } });
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       const file = ['# Blokun · endereços públicos de mineração', ...lines];
       if (base) {
@@ -328,8 +468,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         if (note) note.textContent = nextStep;
         else toast(nextStep, 'ok');
       } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
+      owner.pcMiningExportSize = lines.length;
+      wallet.save();
+      paintAddressStatus();
     } catch (error) {
-      if (note) note.textContent = t('Windows · ZIP com 100 endereços');
+      if (note) note.textContent = t('Windows · ZIP com 2.000 endereços');
       toast(t(error.message), 'err');
     } finally {
       pcMinerBusy = false;
@@ -345,11 +488,31 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('span', { class: 'universe-pool-download-glyph', 'aria-hidden': 'true' }, materialIcon('terminal', 14),
         h('span', { class: 'wallet-miner-arrow' }, svgIcon('copy', 8))),
       h('span', { class: 'universe-pool-download-caption' }, h('b', {}, t('Minerar na Nuvem')), h('small', {}, t('servidor · vast.ai'))));
-    button.addEventListener('click', () => copyServerCommand(button, null));
+    button.addEventListener('click', () => prepareServerCommand(button, null));
     return button;
   }
 
-  async function copyServerCommand(button, note) {
+  function downloadServerScript(command) {
+    downloadBlob(new Blob(['#!/usr/bin/env bash\n', command, '\n'], { type: 'application/x-sh' }), 'minerar-blokun.sh');
+  }
+
+  function showServerCommand(text) {
+    const title = t('Copie o comando e cole no terminal do servidor.');
+    const input = h('textarea', { readonly: true, rows: 5, 'aria-label': title }, text);
+    const dialog = h('dialog', { class: 'server-command-dialog', 'aria-label': title },
+      h('p', {}, title), input,
+      h('button', { type: 'button', class: 'link', onclick: () => downloadServerScript(text) }, t('Baixar script Linux')),
+      h('button', { type: 'button', class: 'link', onclick: () => dialog.close() }, t('Fechar')));
+    const remove = () => dialog.remove();
+    cleanup.add(remove);
+    dialog.addEventListener('close', () => { cleanup.delete(remove); remove(); }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+    input.select();
+  }
+
+  async function prepareServerCommand(button, note, { download = false } = {}) {
     if (pcMinerBusy) return;
     if (wallet.locked) { toast(t('Destrave a carteira primeiro'), 'err'); return; }
     const owner = wallet.state;
@@ -357,10 +520,32 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
-      const lines = await miningAddresses(owner);
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
+        if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
+      });
+      // WebKit requires a user gesture for clipboard.write, before address generation yields.
+      let clipboard;
+      if (!download && typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+        const content = command.then(text => new Blob([text], { type: 'text/plain' }));
+        void content.catch(() => {});
+        try {
+          clipboard = navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })]).then(() => true, () => false);
+        } catch { /* use the text fallback */ }
+      }
+      const text = await command;
+      const copied = !download && (await clipboard || await copyText(text, { notify: false }));
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      await copyText(serverMinerCommand(lines, linuxMinerDownloadHash, location.origin));
-      const dica = t('Cole no terminal do servidor (ou no script de início do vast.ai). Só leva endereços públicos.');
+      owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
+      wallet.save();
+      paintAddressStatus();
+      if (download) {
+        downloadServerScript(text);
+        note.textContent = t('Envie minerar-blokun.sh para o servidor e execute bash minerar-blokun.sh.');
+        return;
+      }
+      if (!copied) { showServerCommand(text); return; }
+      const dica = t('Cole no terminal do servidor. O comando inclui 100 endereços públicos; para usar os 2.000, envie o enderecos.txt baixado ao servidor e inicie com --enderecos.');
       if (note) note.textContent = dica;
       else toast(dica, 'ok', 6000);
     } catch (error) {
@@ -375,19 +560,44 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function serverMinerRow() {
     const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Servidor Linux com placa NVIDIA · vast.ai e similares'));
     const label = t('Copiar comando para servidor');
-    const button = h('button', { type: 'button', class: 'material-command wallet-miner-download', title: label, 'aria-label': label },
-      materialIcon('terminal', 27),
-      h('span', { class: 'wallet-miner-arrow', 'aria-hidden': 'true' }, svgIcon('copy', 12)));
-    button.addEventListener('click', () => copyServerCommand(button, note));
-    return h('div', { class: 'wallet-miner-download-row' }, button, h('div', { class: 'wallet-miner-text' }, h('b', { class: 'wallet-miner-title' }, label), note));
+    const button = h('button', { type: 'button', class: 'wallet-menu-action' }, materialIcon('terminal', 20), label);
+    const script = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Baixar script Linux'));
+    button.addEventListener('click', () => prepareServerCommand(button, note));
+    script.addEventListener('click', () => prepareServerCommand(script, note, { download: true }));
+    return h('div', { class: 'wallet-menu-stack' }, button, script, note);
+  }
+
+  // Lista de endereços novos desta carteira, em ordem (ex.: continuação da lista da taxa da pool).
+  // Só endereços públicos; 150 por vez, abaixo da janela de 250 endereços vazios da restauração.
+  let receiveListBusy = false;
+  function receiveListPanel() {
+    const total = 150;
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Gera 150 endereços públicos desta carteira. Use em ordem: cada endereço recebe uma vez.'));
+    const button = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Gerar lista (150 endereços)'));
+    button.addEventListener('click', async () => {
+      if (receiveListBusy || wallet.locked) return;
+      receiveListBusy = true; button.disabled = true;
+      try {
+        const lines = [];
+        for (let done = 0; done < total; done++) {
+          lines.push(await addressToText(await wallet.newAddress('lista-exportada')));
+          if (done % 10 === 9) note.textContent = t('Gerando {done} de {total}…', { done: done + 1, total });
+        }
+        wallet.save();
+        downloadBlob(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }), 'enderecos-lista.txt');
+        note.textContent = t('Lista pronta: enderecos-lista.txt');
+      } catch (error) { toast(t(error.message), 'err'); }
+      finally { receiveListBusy = false; button.disabled = false; }
+    });
+    return h('div', { class: 'wallet-menu-stack' }, note, button);
   }
 
   function pcMinerPanel() {
-    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 100 endereços'));
-    const addresses = h('button', { type: 'button', class: 'link' }, t('Baixar endereços (enderecos.txt)'));
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 2.000 endereços'));
+    const addresses = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
-    return h('details', { class: 'wallet-history wallet-miner' }, h('summary', {}, t('Minerador do computador')),
-      poolDownloadHash ? h('div', { class: 'wallet-miner-download-row' }, createPoolDownloadButton(false, note), note) : '',
+    return h('div', { class: 'wallet-menu-stack wallet-miner' }, walletAddressStatus,
+      poolDownloadHash ? [createPoolDownloadButton(false, note), note] : '',
       linuxMinerDownloadHash ? serverMinerRow() : '',
       addresses);
   }
@@ -478,6 +688,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function refresh(){
     if(disposed||document.hidden)return;
     refreshConnection();
+    paintAddressStatus();
     const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
     paintBalance();
     if(sig!==signature){blocks=next;signature=sig;
@@ -687,10 +898,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
-  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();refreshPool();},
+  miner.h={onTemplate:()=>{problemaEnderecos='';refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();refreshPool();},
     onShare:(res)=>{if(res.bloco){foundAt=performance.now();rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},t('A pool achou um bloco!')));toast(t('Bloco da pool! Seu pagamento entra em maturação'),'ok');}
       else if(!res.parte&&res.motivo)console.warn('[Blokun/pool] parte recusada:',res.motivo);refreshPool();refresh();},
-    onError:(e)=>{toast(e.message,'err');refreshPool();}};
+    onError:(e)=>{if(e.message===PAUSA_ENDERECOS||e.message===LIMITE_RESTAURACAO)problemaEnderecos=e.message;toast(t(e.message),'err');refreshPool();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;

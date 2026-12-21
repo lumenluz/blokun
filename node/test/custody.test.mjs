@@ -107,7 +107,11 @@ try {
     n = await testnetNode(d, [`-restorephrasefile=${phf}`, `-walletpassphrasefile=${pf2}`], 'testnet-restored');
     check(n.port, `restored node started: ${n.lines.slice(-3).join(' | ')}`);
     check(!/"seed"/.test(journalText(d)), 'restored wallet: no plaintext seed');
-    check((await n.rpc('getnewaddress')) === addr, 'same derivation: first address matches');
+    check((await n.rpc('getaddressinfo', addr)).ismine === true, 'same derivation: the first address is ours');
+    // Not synced (no relay reachable): restored wallets hand out no address and sign nothing until reconciled.
+    const r = await n.rpc('getnewaddress').then(() => null, (e) => e);
+    check(r && /restored from its phrase/.test(r.message), `getnewaddress must wait: ${r?.message}`);
+    check((await n.rpc('blokun_walletrestore')).pending === true, 'restore pending while not synced');
     await n.stop();
   });
 
@@ -115,7 +119,8 @@ try {
     const d = mkdtempSync(join(tmpdir(), 'cust-'));
     const n = await testnetNode(d, ['-insecureplaintextwallet']);
     check(n.port, 'starts with the override');
-    check(n.lines.some((l) => /not encrypted/.test(l)), 'warns about the unencrypted wallet');
+    // The warning is logged right after start-up; wait for it instead of reading the log once (raced in CI).
+    await waitFor(() => n.lines.some((l) => /not encrypted/.test(l)), { timeout: 15_000, what: 'unencrypted-wallet warning' });
     await n.stop();
   });
 
@@ -123,7 +128,7 @@ try {
     const src = readFileSync(new URL('../lib/rpc-methods.mjs', import.meta.url), 'utf8');
     const all = [...src.matchAll(/def\('([a-z_]+)'/g)].map((m) => m[1]);
     const ADMIN = new Set(['stop', 'encryptwallet', 'walletpassphrase', 'walletlock', 'backupwallet', 'blokun_backupphrase', 'importaddress',
-      'blokun_importsignerkeys', 'keypoolrefill', 'settxfee', 'generatetoaddress', 'blokun_generate', 'setmocktime']);
+      'blokun_importsignerkeys', 'blokun_importprojectkeys', 'keypoolrefill', 'settxfee', 'generatetoaddress', 'blokun_generate', 'setmocktime']);
     const unclassified = all.filter((m) => !READ_METHODS.has(m) && !SEND_METHODS.has(m) && !ADMIN.has(m));
     check(!unclassified.length, `new methods must be classified on purpose (rpc-server.mjs and this test): ${unclassified.join(', ')}`);
     for (const m of ADMIN) check(!READ_METHODS.has(m) && !SEND_METHODS.has(m), `${m} must stay admin-only`);

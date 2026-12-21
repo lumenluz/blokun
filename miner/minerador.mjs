@@ -1,6 +1,6 @@
 import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync,
-  unlinkSync, writeFileSync,
+  statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { availableParallelism } from 'node:os';
@@ -13,7 +13,9 @@ import { addressFromText, addressToText } from '../src/core/address.js';
 import { hashMeetsTarget, HEADER_BYTES, POW_SALT, powHash, targetBytes } from '../src/core/block.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
+import { sha256 } from '../src/core/hash.js';
 import { NET } from '../src/core/params.js';
+import { enderecosInsuficientes, notificarEnderecos, PAUSA_ENDERECOS } from '../src/pool/enderecos.js';
 import { decodeLista } from '../src/pool/parte.js';
 import { PoolSessao } from '../src/pool/sessao.js';
 import { NostrSync, RELAYS } from '../src/transport/nostr.js';
@@ -50,12 +52,14 @@ function log(text) {
   console.log(new Date().toLocaleTimeString('pt-BR') + '  ' + text);
 }
 
-async function readAddresses() {
-  if (!existsSync(addrFile)) {
-    throw new Error('Baixe os endereços em Carteira › Minerador do computador e coloque enderecos.txt nesta pasta.');
-  }
-  const lines = readFileSync(addrFile, 'utf8').split(/\r?\n/)
-    .map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+// --enderecos <arquivo>: usa outro arquivo de endereços (ex.: os 2.000 baixados na carteira e enviados ao servidor).
+// O arquivo é conferido inteiro e copiado de forma atômica para enderecos.txt; o estado do minerador continua o mesmo.
+const enderecosOrigem = args.includes('--enderecos') ? valorDe('--enderecos', '') : '';
+if (args.includes('--enderecos') && (!enderecosOrigem || enderecosOrigem.startsWith('--'))) throw new Error('--enderecos precisa do caminho do arquivo de endereços.');
+const MAX_ADDRESS_FILE_BYTES = 2 * 1024 * 1024;
+
+async function parseAddresses(text) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   const addresses = new Map();
   for (const line of lines) {
     const address = await addressFromText(line);
@@ -66,6 +70,23 @@ async function readAddresses() {
   }
   if (addresses.size < 20) throw new Error('A lista precisa ter pelo menos 20 endereços únicos.');
   return addresses;
+}
+
+async function readAddresses() {
+  if (enderecosOrigem) {
+    if (!existsSync(enderecosOrigem)) throw new Error('Arquivo de endereços não encontrado: ' + enderecosOrigem);
+    if (statSync(enderecosOrigem).size > MAX_ADDRESS_FILE_BYTES) throw new Error('Arquivo de endereços grande demais (máximo 2 MB).');
+    const text = readFileSync(enderecosOrigem, 'utf8');
+    const addresses = await parseAddresses(text);
+    const tmp = addrFile + '.tmp-' + process.pid;
+    writeFileSync(tmp, text);
+    renameSync(tmp, addrFile);
+    return addresses;
+  }
+  if (!existsSync(addrFile)) {
+    throw new Error('Baixe os endereços em Carteira › Minerador do computador e coloque enderecos.txt nesta pasta.');
+  }
+  return parseAddresses(readFileSync(addrFile, 'utf8'));
 }
 
 function nativeHash(header) {
@@ -210,7 +231,13 @@ async function mine(addresses) {
       : 'Aguardando conexão com os relays…');
   }
 
-  let pendingReservations = [];
+  // Conserva a identidade da última lista de versões antigas, mesmo ao substituir o arquivo.
+  const listaAnterior = store.get('pool.pool.lista');
+  if (listaAnterior && !store.get('pool.pool.raizes')) {
+    store.set('pool.pool.raizes', [toHex(await sha256(fromHex(listaAnterior)))]);
+  }
+  const reservados = new Set(state.reserved ?? []);
+  let statusEnderecos;
   const poolStore = {
     get(key) {
       const saved = store.get('pool.' + key);
@@ -220,21 +247,25 @@ async function mine(addresses) {
       return entries.every(({ addr }) => addresses.has(toHex(addr))) ? saved : null;
     },
     set(key, value) {
-      if (key === 'pool.lista' && pendingReservations.length) {
-        state.reserved = [...new Set([...(state.reserved ?? []), ...pendingReservations])];
-        pendingReservations = [];
+      if (key === 'pool.lista') {
+        for (const { addr } of decodeLista(fromHex(value))) reservados.add(toHex(addr));
+        state.reserved = [...reservados];
+        statusEnderecos = null;
       }
       store.set('pool.' + key, value);
     },
   };
+  // Endereços do enderecos.txt que ainda não entraram em nenhuma lista da pool nem receberam nada.
+  function livresNoArquivo() {
+    const livres = new Set([...addresses.keys()].filter(hex => !reservados.has(hex)));
+    for (const outputs of chain.allOutputs.values()) for (const output of outputs) livres.delete(toHex(output.addr));
+    return [...livres];
+  }
   const pool = new PoolSessao({
     chain, sk: sync.sk, guarda: poolStore, ...relaysTeste,
-    async novosEnderecos(count) {
-      const used = new Set(state.reserved ?? []);
-      for (const outputs of chain.allOutputs.values()) for (const output of outputs) used.add(toHex(output.addr));
-      const free = [...addresses.keys()].filter(hex => !used.has(hex)).slice(0, count);
-      if (free.length < 20) throw new Error('Poucos endereços livres. Baixe enderecos.txt novamente na carteira.');
-      pendingReservations = free;
+    async novosEnderecos(count, min) {
+      const free = livresNoArquivo().slice(0, count);
+      if (free.length < Math.max(20, min)) throw enderecosInsuficientes();
       return free.map(hex => ({ tipo: 1, addr: addresses.get(hex) }));
     },
   });
@@ -246,7 +277,27 @@ async function mine(addresses) {
   let submitting = false;
   let nonce = randomBytes(8).readBigUInt64BE();
   let hashes = 0;
+  let pausada = false;
+  const avisarEnderecos = notificarEnderecos(log);
+  function conferirEnderecos() {
+    if (statusEnderecos?.tip !== chain.tipHex || statusEnderecos?.raiz !== pool.raizHex) {
+      const ativos = new Set(pool.listaBytes ? decodeLista(pool.listaBytes).map(({ addr }) => toHex(addr)) : []);
+      const indice = pool.pagamentos();
+      const pagos = new Map();
+      for (const hex of new Set([...addresses.keys(), ...reservados])) {
+        const altura = indice.get('01' + hex);
+        if (altura !== undefined) pagos.set(hex, { altura, conta: ativos.has(hex) || !reservados.has(hex) });
+      }
+      statusEnderecos = {
+        tip: chain.tipHex, raiz: pool.raizHex, pagos, reserva: pool.reservaCauda(),
+        restantes: pool.livres() + livresNoArquivo().length,
+      };
+    }
+    avisarEnderecos({ ...statusEnderecos, pausada });
+    return statusEnderecos.restantes;
+  }
   log((usarGpu ? 'Placa de vídeo NVIDIA' : threads + ' tarefas de CPU') + ' · ' + addresses.size + ' endereços carregados');
+  log('Endereços restantes: ' + conferirEnderecos());
 
   // Placa de vídeo: o motor só procura o nonce. Cada resultado volta para cá e é conferido com o
   // Argon2id oficial e comparado byte a byte com o trabalho enviado antes de ir para a pool.
@@ -282,7 +333,7 @@ async function mine(addresses) {
     try {
       const result = await pool.entregar(candidate, header, hash);
       if (result.parte) log('Parte validada · aguardando confirmação do relay.');
-      else log('Parte recusada · ' + result.motivo);
+      else if (result.motivo !== PAUSA_ENDERECOS) log('Parte recusada · ' + result.motivo);
       if (result.bloco) log('Bloco encontrado pela pool #' + candidate.altura);
     } finally { submitting = false; }
     await refresh();
@@ -291,6 +342,7 @@ async function mine(addresses) {
   async function refresh() {
     if (updating || submitting) return;
     void recoverStalledHistory();
+    conferirEnderecos();
     if (!ready() || !pool.pronta || !pool.relay.conectado) {
       template = null;
       enviarTrabalhoGpu();
@@ -304,10 +356,16 @@ async function mine(addresses) {
     template = null;
     try {
       const candidate = await pool.candidato();
+      pausada = false;
       template = { candidate, tip, partTip, at: Date.now() };
     } catch (error) {
-      status(error.message);
-    } finally { updating = false; enviarTrabalhoGpu(); }
+      pausada = error.message === PAUSA_ENDERECOS;
+      if (!pausada) status(error.message);
+    } finally {
+      conferirEnderecos();
+      updating = false;
+      enviarTrabalhoGpu();
+    }
   }
 
   async function worker() {
@@ -325,7 +383,7 @@ async function mine(addresses) {
       try {
         const result = await pool.entregar(candidate, header, hash);
         if (result.parte) log('Parte validada · aguardando confirmação do relay.');
-        else log('Parte recusada · ' + result.motivo);
+        else if (result.motivo !== PAUSA_ENDERECOS) log('Parte recusada · ' + result.motivo);
         if (result.bloco) log('Bloco encontrado pela pool #' + candidate.altura);
       } finally { submitting = false; }
       await refresh();
@@ -340,6 +398,7 @@ async function mine(addresses) {
     sample = { at: now, hashes };
     const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.relay.confirmadas + ' partes confirmadas pelo relay';
     log(line);
+    log('Endereços restantes: ' + conferirEnderecos());
   }, 15_000);
   await refresh();
   if (usarGpu) await new Promise(() => {}); // a placa trabalha pelo motor; os temporizadores mantêm o processo

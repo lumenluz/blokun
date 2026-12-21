@@ -38,7 +38,9 @@ const newKey = () => { const i = keyIndex++; return { i, addr: deriveAddress(mas
 
 const base = mem();
 const blocks = new BlockFile(file, net.maxBlockBytes);
-const chain = await new Chain(blocks.chainStore(), { net, clock: () => 2_000_000_000 }).init();
+const chain = new Chain(blocks.chainStore(), { net, clock: () => 2_000_000_000 });
+chain.incrementalReorg = true; // como no blokund
+await chain.init();
 
 async function mine(payTo) {
   const tpl = await chain.template(payTo, 'longchain');
@@ -97,16 +99,59 @@ const afterBuild = mem();
 
 // ---------------------------------------------------------------- reorganização (recalcula o UTXO do zero)
 const tr = performance.now();
-chain._rebuild();
+chain._rebuildFull(); // reconstrução completa (o que o app faz em toda reorganização)
 const rebuildMs = ms(tr);
+
+// Reorganização incremental (blokund): desfaz os 3 blocos do topo (invalidando o 3º de cima para baixo) e mede.
+const tipBeforeReorg = chain.height;
+chain._invalidate(chain.entries.get(chain.best[tipBeforeReorg - 2]));
+const ti = performance.now();
+chain._rebuild();
+const reorg3Ms = +(performance.now() - ti).toFixed(1);
+if (chain.height !== tipBeforeReorg - 3) throw new Error('reorg incremental: altura inesperada');
+for (const e of chain.entries.values()) if (e.status === 'invalid') e.status = 'valid';
+chain._rebuildFull();
+if (chain.height !== tipBeforeReorg) throw new Error('não voltou à ponta');
 
 // ---------------------------------------------------------------- reabrir o nó a partir do disco (RTO)
 const size = statSync(file).size;
 const tl = performance.now();
-const reopened = await new Chain(new BlockFile(file, net.maxBlockBytes).chainStore(), { net, clock: () => 2_000_000_000 }).init();
+let reopened = await new Chain(new BlockFile(file, net.maxBlockBytes).chainStore(), { net, clock: () => 2_000_000_000 }).init();
 const reopenMs = ms(tl);
 if (reopened.tipHex !== chain.tipHex) throw new Error('reaberto em outra ponta');
+// Reabrir confiando no registro dos blocos que o próprio nó validou (verified.json): só as assinaturas são puladas.
+const { VerifiedBlocks } = await import('../lib/verified.mjs');
+const vfile = join(dir, 'verified.json');
+new VerifiedBlocks(vfile, net.id).save(chain);
+const tv = performance.now();
+let fastChain = new Chain(new BlockFile(file, net.maxBlockBytes).chainStore(), { net, clock: () => 2_000_000_000 });
+const rec = new VerifiedBlocks(vfile, net.id);
+fastChain.assumeValid = (hex, bytes) => rec.check(hex, bytes);
+await fastChain.init();
+const reopenVerifiedMs = ms(tv);
+if (fastChain.tipHex !== chain.tipHex) throw new Error('reaberto (registro) em outra ponta');
 await pool?.close?.();
+
+// Divisão da memória (etapa F3), no fim (larga de verdade, em camadas, sem restaurar):
+const split = {};
+if (process.argv.includes('--split')) {
+  reopened = null; fastChain = null;
+  const m = () => { const x = mem(); return x.heap_mb + x.external_mb; };
+  const keep = (e) => e.height > chain.height - 100; // os 100 blocos do topo ficam
+  const r = (x) => +x.toFixed(1);
+  const m0 = m(); split.total_mb = r(m0);
+  for (const e of chain.entries.values()) if (!keep(e)) { e.bytes = null; e.txs = null; }
+  const m1 = m(); split.drop_buried_bytes_and_txs_mb = r(m0 - m1);
+  for (const u of chain.utxo.values()) u.addr = u.addr.slice();
+  for (const e of chain.entries.values()) if (!keep(e)) { e.header = { ...e.header, prev: e.header.prev.slice(), merkle: e.header.merkle.slice() }; e.hash = Uint8Array.from(e.hash); }
+  for (const [k, outs] of chain.allOutputs) chain.allOutputs.set(k, outs.map((o) => ({ ...o, addr: o.addr.slice() })));
+  const m2 = m(); split.then_unpin_from_block_buffers_mb = r(m1 - m2);
+  chain.allOutputs = new Map();
+  const m3 = m(); split.then_drop_all_outputs_mb = r(m2 - m3);
+  chain.txLoc = new Map();
+  const m4 = m(); split.then_drop_tx_index_mb = r(m3 - m4);
+  split.remaining_mb = r(m4);
+}
 
 const perBlock = { mem_kb: +(((afterBuild.rss_mb - base.rss_mb) * 1024) / height).toFixed(1) };
 const report = {
@@ -114,8 +159,9 @@ const report = {
   height, transactions: txCount, signatures_checked: inputsTotal, verify_threads: THREADS,
   archive_mb: +(size / 2 ** 20).toFixed(1),
   memory: { before: base, after_build: afterBuild },
-  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs,
+  build_ms: buildMs, rebuild_ms: rebuildMs, reopen_ms: reopenMs, reopen_with_record_ms: reopenVerifiedMs, reorg_3_blocks_incremental_ms: reorg3Ms,
   per_block: perBlock,
+  memory_split: split,
   per_tx: txCount > height ? { rebuild_us: +((rebuildMs * 1000) / txCount).toFixed(1), reopen_us: +((reopenMs * 1000) / txCount).toFixed(1), mem_bytes: Math.round(((afterBuild.rss_mb - base.rss_mb) * 2 ** 20) / txCount) } : null,
 };
 console.log(JSON.stringify(report, null, 2));

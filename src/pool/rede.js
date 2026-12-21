@@ -39,6 +39,27 @@ export async function carregarListaTaxa(texto, impressaoEsperada) {
   return { lista, impressao };
 }
 
+/**
+ * Carrega a lista da taxa em partes (original + continuações), cada uma com a sua impressão digital.
+ * Devolve uma lista única, na ordem de uso, recusando endereço repetido entre as partes.
+ */
+export async function carregarListasTaxa(partes) {
+  const lista = [];
+  const vistos = new Set();
+  const impressoes = [];
+  for (const [texto, impressao] of partes) {
+    const parte = await carregarListaTaxa(texto, impressao);
+    for (const e of parte.lista) {
+      const k = chaveEnd(e.tipo, e.addr);
+      if (vistos.has(k)) throw new Error('Endereço repetido na lista da taxa');
+      vistos.add(k);
+      lista.push(e);
+    }
+    impressoes.push(parte.impressao);
+  }
+  return { lista, impressoes };
+}
+
 // ---------- índice de endereços pagos na cadeia principal ----------
 
 /**
@@ -75,6 +96,11 @@ export class IndicePagos {
   /** O endereço já tinha recebido até a altura `altura` (inclusive)? */
   pagoAte(chave, altura) {
     this.atualizar();
+    return this.pagoNoIndiceAte(chave, altura);
+  }
+
+  /** Consulta após atualizar o índice, para quem percorre a lista inteira. */
+  pagoNoIndiceAte(chave, altura) {
     const a = this.primeira.get(chave);
     return a !== undefined && a <= altura;
   }
@@ -84,7 +110,8 @@ export class IndicePagos {
 
 export function criarContexto({ chain, listaTaxa, net = chain.net }) {
   const indice = new IndicePagos(chain);
-  const chavesTaxa = new Set(listaTaxa.map((e) => chaveEnd(e.tipo, e.addr)));
+  const taxaIndexada = listaTaxa.map((end) => [chaveEnd(end.tipo, end.addr), end]);
+  const chavesTaxa = new Set(taxaIndexada.map(([chave]) => chave));
   const blocoAnterior = (header) => {
     const e = chain.entries.get(toHex(header.prev));
     return e && e.status === 'valid' ? e : null;
@@ -128,14 +155,16 @@ export function criarContexto({ chain, listaTaxa, net = chain.net }) {
     enderecoTaxa(header) {
       const e = blocoAnterior(header);
       if (!e) throw new Error('bloco anterior da rede desconhecido');
-      for (const end of listaTaxa) if (!indice.pagoAte(chaveEnd(end.tipo, end.addr), e.height)) return end;
+      indice.atualizar();
+      for (const [chave, end] of taxaIndexada) if (!indice.pagoNoIndiceAte(chave, e.height)) return end;
       throw new Error('lista da taxa esgotada');
     },
 
     /** Quantos endereços da lista ainda estão livres (para avisar quando faltar pouco). */
     taxaLivres() {
       const alt = chain.height;
-      return listaTaxa.filter((end) => !indice.pagoAte(chaveEnd(end.tipo, end.addr), alt)).length;
+      indice.atualizar();
+      return taxaIndexada.filter(([chave]) => !indice.pagoNoIndiceAte(chave, alt)).length;
     },
   };
 }

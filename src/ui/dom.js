@@ -71,13 +71,17 @@ export function toast(msg, kind = 'info', ms = 3800) {
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
 }
 
-export async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); toast(t('Copiado'), 'ok', 1500); }
+export async function copyText(text, { notify = true } = {}) {
+  let copied;
+  try { await navigator.clipboard.writeText(text); copied = true; }
   catch {
     const ta = h('textarea', {}, text); document.body.append(ta); ta.select();
-    try { document.execCommand('copy'); toast(t('Copiado'), 'ok', 1500); } catch { toast(t('Não foi possível copiar'), 'err'); }
-    ta.remove();
+    try { copied = document.execCommand('copy'); }
+    catch { copied = false; }
+    finally { ta.remove(); }
   }
+  if (notify) toast(copied ? t('Copiado') : t('Não foi possível copiar'), copied ? 'ok' : 'err', copied ? 1500 : 3800);
+  return copied;
 }
 
 export function downloadBlob(blob, name) {

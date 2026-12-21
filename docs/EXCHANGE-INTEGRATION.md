@@ -94,7 +94,9 @@ node pins the mainnet genesis hash at start-up.
 | `-datadir` | `~/.blokun` | data directory (blocks, wallet journal, cookie) |
 | `-relay` (repeat) | 5 public relays | replaces the relay list; `-addrelay` adds to it |
 | `-rpcbind`, `-rpcport` | 127.0.0.1, 8747 | non-loopback binds require `-rpcallowip` and `-rpcuser`/`-rpcpassword` (≥ 16 chars) or `-rpcauth` |
-| `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs; localhost is always allowed |
+| `-rpcallowip` (repeat) | localhost | allowed client IPs/CIDRs, IPv4 or IPv6 (`10.0.0.0/8`, `fd00::/8`, `2001:db8::/32`); IPv4-mapped IPv6 matches the IPv4 rules; localhost is always allowed |
+| `-rpcbatchbudget` | 30000 | milliseconds one JSON-RPC batch may run; calls that would start later return error −1 "Batch time budget exceeded" with their own `id` and are **not run** (send them again) |
+| `-relayclaimwindow` | 3600 | seconds a relay's proven higher block keeps `behind_relays`/`not_synced` raised |
 | `-spendminconf` | 10 | confirmations before received coins are spent by the wallet |
 | `-paytxfee`, `-mintxfee` | 0 | fee rate (BLUN per 1,000 bytes) and minimum fee |
 | `-maxtxinputs` | 40 | inputs per transaction (≤ 50; transactions are capped at 64,000 bytes) |
@@ -163,6 +165,7 @@ point) and returns them as JSON numbers with 8 decimals.
 | `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
 | `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
 | `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
+| `blokun_importprojectkeys keys` | Watch-only import of public project addresses, reserved against general receiving and change allocation. |
 | `blokun_createunsigned outputs request_id` | Watch-only: unsigned withdrawal for the offline signer. |
 | `blokun_submitsigned txid hex` | Watch-only: records and broadcasts the signed withdrawal. |
 | `blokun_status` | Sync state, relays, wallet counters. |
@@ -233,6 +236,22 @@ online:  blokund -watchonly                       offline: blokun-signer (air-ga
 `blokun-signer` keeps its own fsync'ed journal of which key signed which txid and refuses to sign a
 different transaction with a key that already signed. Its seed is encrypted with scrypt + AES-256-GCM.
 
+The fee is **computed by the signer**, never taken from the package: `blokun_createunsigned` includes `prevtxs`,
+the full transactions that created the inputs; the signer hashes each one against its outpoint and reads the
+value and address from it. It refuses a package whose `fee` field disagrees, a fee above `-maxfee` (default
+0.1 BLUN), and any output that pays an input address (its one-time key is being spent). Packages from blokund
+before 0.6.0 have no `prevtxs` and are refused: update the online node first.
+
+**Restoring the signer from its phrase.** `blokun-signer init -restorephrasefile=F` creates a signer that signs
+nothing until it has loaded the online node's key reservations:
+
+```
+online:  blokun-cli blokun_signerreservations > reservations.json
+offline: blokun-signer reconcile -in=reservations.json      (then sign as usual)
+```
+
+A reservation that contradicts the signer's own journal (a key bound to two transactions) stops with an error.
+
 ## 7. Durability and crash safety
 
 * The wallet is an append-only journal (`wallet/wallet.log`): every record is checksummed and
@@ -243,6 +262,13 @@ different transaction with a key that already signed. Its seed is encrypted with
   transaction (signatures are deterministic) and broadcasts it.
 * Back up the 17-word phrase once (`blokun_backupphrase`) and the journal regularly
   (`backupwallet`). The phrase restores wallet keys with the same derivation as the Blokun app.
+  `backupwallet` copies the journal under the wallet lock and writes it atomically (temp file, fsync, rename,
+  mode 600), so a backup taken during withdrawals is always a whole journal.
+* **Restoring a hot wallet from the phrase** (`-restorephrasefile`): until the node is synced and has watched the
+  relays' mempool for `-restorewait` seconds (default 120), the restored wallet hands out no address and signs
+  nothing (error −4, progress in `blokun_walletrestore`). Then it re-scans its keys against the whole chain and
+  mempool and marks every used one-time key. An encrypted restore derives the scan window at restore time; if the
+  old wallet used keys beyond it, `blokun_walletrestore` asks for `walletpassphrase` to finish.
   Keep the journal and reconcile outstanding withdrawals before a restored custody wallet can sign.
   The journal also records, at the first confirmation, which output of an address is the spendable one, so
   a reorganisation that mines two payments to one address in another order cannot swap it. A wallet restored
@@ -292,7 +318,7 @@ your operators with the `reasons`:
 | `not_synced` | still downloading, or fewer relays connected than `-minrelays` |
 | `relays_below_quorum` | fewer relays connected than `-minrelays` (default 2) |
 | `tip_not_confirmed_by_quorum` | fewer than `-minrelays` relays delivered our tip block as published by someone else: a relay may be withholding or lagging |
-| `behind_relays` | a relay announced a higher block than our tip |
+| `behind_relays` | a relay delivered a higher block than our tip **with its proof of work** (the event's height tag alone never counts: forging it costs a real block, and the claim expires after `-relayclaimwindow`) |
 | `stale_tip` | no new block for `-maxtipage` seconds (default 7200) |
 | `clock` | the tip is more than 10 minutes ahead of this machine's clock: fix NTP |
 | `recent_reorg` | a reorganisation of `-reorgalertdepth` blocks or more (default 3) in the last `-reorgalertwindow` seconds; `last_reorg` has the depth and fork height |

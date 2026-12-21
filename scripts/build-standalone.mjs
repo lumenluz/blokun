@@ -106,6 +106,7 @@ const sha = createHash('sha256').update(html).digest('hex');
 writeFileSync(OUT + '.sha256', `${sha}  blokun.html\n`);
 // Versão PWA para hospedar (GitHub Pages): index.html + service worker + manifest.
 writeFileSync(join(DIST, 'index.html'), html);
+writeFileSync(join(DIST, 'version.json'), JSON.stringify({ build: buildId }) + '\n');
 writeFileSync(join(DIST, 'sw.js'), `// Blokun service worker — guarda o app para abrir rápido e consultar sem internet.
 const CACHE = 'blokun-${sha.slice(0, 12)}';
 const BUILD = '${buildId}';
@@ -159,9 +160,12 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   url.hash = '';
-  if (request.mode === 'navigate' && (url.href === INDEX || url.href === SCOPE)) e.respondWith(navigation(request));
+  if (request.mode === 'navigate') {
+    // Uma queda de rede entre a checagem e a navegação ainda abre a cópia local.
+    url.searchParams.delete('blokun-update');
+    if (url.href === INDEX || url.href === SCOPE) e.respondWith(navigation(request));
   // Sharing the installed app uses the same verified copy as the manifest and icon.
-  else if (url.href === INDEX || ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
+  } else if (url.href === INDEX || ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
 });
 `);
 writeFileSync(join(DIST, 'icon.svg'), ICON);
