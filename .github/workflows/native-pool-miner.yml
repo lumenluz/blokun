@@ -74,7 +74,7 @@ jobs:
         run: |
           Expand-Archive dist/blokun-minerador-pool-teste.zip .\pool-smoke
           $addresses = Get-Content .\pool-smoke\miner\enderecos.txt
-          if ($addresses.Count -ne 300 -or ($addresses | Sort-Object -Unique).Count -ne 300) { throw 'Os 300 endereços não conferem' }
+          if ($addresses.Count -ne 2000 -or ($addresses | Sort-Object -Unique).Count -ne 2000) { throw 'Os 2.000 endereços não conferem' }
           $files = @(Get-ChildItem .\pool-smoke -Recurse -File)
           if ($files.Name -match '^(estado\.json|minerador-estado\.json|cadeia\.bin|wallet\.json)$') { throw 'Dados locais no pacote' }
           if (-not (Test-Path .\pool-smoke\minerar-gpu.cmd)) { throw 'Falta minerar-gpu.cmd' }
