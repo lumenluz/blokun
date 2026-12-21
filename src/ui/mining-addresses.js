@@ -1,9 +1,12 @@
 import { addressFromText, addressToText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
+import { RECOVERY_GAP } from '../core/keys.js';
 import { MINING_ADDRESS_COUNT } from './native-pool-download.js';
 
 export const LIMITE_RESTAURACAO = 'Aguarde um pagamento confirmado em um endereço já emitido e ainda sem uso antes de gerar outra lista.';
-const GAP = 500; // Janela usada por Wallet.rescan.
+// Depois de emitir um lote, as chaves seguidas sem pagamento têm de caber na busca das 17 palavras, com folga para
+// endereços comuns pedidos em seguida.
+const MAX_SEM_PAGAMENTO = RECOVERY_GAP - 100;
 const filas = new WeakMap();
 
 function naVez(wallet, fn) {
@@ -32,14 +35,16 @@ function ultimoIndiceRecuperavel(owner, chain) {
   }
   let ultimo = -1;
   for (const index of [...indices].sort((a, b) => a - b)) {
-    if (index - ultimo > GAP) break;
+    if (index - ultimo > RECOVERY_GAP) break;
     ultimo = index;
   }
   return ultimo;
 }
 
-function exigirInicioRecuperavel(owner, chain) {
-  if (owner.nextKey - ultimoIndiceRecuperavel(owner, chain) > GAP) throw new Error(LIMITE_RESTAURACAO);
+const cabe = (owner, ultimo, quantidade) => owner.nextKey - ultimo + quantidade <= MAX_SEM_PAGAMENTO;
+
+function exigirInicioRecuperavel(owner, chain, quantidade) {
+  if (!cabe(owner, ultimoIndiceRecuperavel(owner, chain), quantidade)) throw new Error(LIMITE_RESTAURACAO);
 }
 
 export async function lerEnderecosExportados(owner, chain, lines = owner.pcMiningAddresses) {
@@ -55,17 +60,8 @@ export async function lerEnderecosExportados(owner, chain, lines = owner.pcMinin
 
 async function derivar(wallet, chain, owner, quantidade, label, onProgress = null) {
   exigirCarteira(wallet, owner);
-  exigirInicioRecuperavel(owner, chain);
-  const enderecos = [];
-  for (let i = 0; i < quantidade; i++) {
-    enderecos.push(await wallet.newAddress(label));
-    // 2.000 chaves W-OTS+: devolve a vez ao navegador a cada 25 para a aba não travar, e mostra o andamento
-    if ((i + 1) % 25 === 0 || i + 1 === quantidade) {
-      onProgress?.(i + 1, quantidade);
-      await new Promise((r) => setTimeout(r, 0));
-      exigirCarteira(wallet, owner);
-    }
-  }
+  exigirInicioRecuperavel(owner, chain, quantidade);
+  const enderecos = await wallet.newAddresses(quantidade, label, { onProgress });
   exigirCarteira(wallet, owner);
   return enderecos;
 }
@@ -78,23 +74,24 @@ export function derivarListaDaPool(wallet, chain, quantidade) {
   });
 }
 
-export function exportarEnderecosDeMineracao(wallet, chain, owner = wallet.state, { onProgress } = {}) {
+export function exportarEnderecosDeMineracao(wallet, chain, owner = wallet.state, { onProgress, quantidade = MINING_ADDRESS_COUNT } = {}) {
   return naVez(wallet, async () => {
     exigirCarteira(wallet, owner);
     const anterior = await lerEnderecosExportados(owner, chain);
     exigirCarteira(wallet, owner);
-    // nenhum recebeu nada ainda: o mesmo arquivo (baixar duas vezes não gasta chaves)
-    if (anterior?.semPagamento.size === MINING_ADDRESS_COUNT) return owner.pcMiningAddresses;
+    const semPagamento = () => owner.pcMiningAddresses.filter((_, i) => anterior.semPagamento.has(anterior.enderecos[i]));
+    // ainda há um lote inteiro sem pagamento: devolve o mesmo (baixar de novo não gasta chaves; o comando da nuvem aproveita o lote baixado)
+    if (anterior?.semPagamento.size >= quantidade) return semPagamento();
     const ultimo = ultimoIndiceRecuperavel(owner, chain);
-    if (owner.nextKey - ultimo > GAP) {
-      // Um lote novo deixaria um buraco maior que a janela da restauração (500). Enquanto houver endereços do lote
+    if (!cabe(owner, ultimo, quantidade)) {
+      // Um lote novo deixaria um buraco maior que a busca da restauração. Enquanto houver endereços do lote
       // atual sem pagamento, devolve esses, na ordem, sem derivar nada: o minerador continua e nada se perde.
       if (ultimo >= 0 && anterior && anterior.semPagamento.size >= 20) {
-        return owner.pcMiningAddresses.filter((_, i) => anterior.semPagamento.has(anterior.enderecos[i]));
+        return semPagamento();
       }
       throw new Error(LIMITE_RESTAURACAO);
     }
-    const enderecos = await derivar(wallet, chain, owner, MINING_ADDRESS_COUNT, 'minerar-pc', onProgress);
+    const enderecos = await derivar(wallet, chain, owner, quantidade, 'minerar-pc', onProgress);
     const lines = await Promise.all(enderecos.map(addr => addressToText(addr)));
     exigirCarteira(wallet, owner);
     owner.pcMiningAddresses = lines;

@@ -13,6 +13,7 @@ import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDurati
 import { makeTransmitter, makeReceiver } from './channels.js';
 import {unlockSound,playPacket,retainAudio} from '../transport/audio.js';
 import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate,emissionWave } from './visual.js';
+import { RECOVERY_GAP } from '../core/keys.js';
 import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, encodeSessionHello, encodeSessionOffer, encodeSessionAckSeen, encodeSessionQR, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
@@ -247,7 +248,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
       const { net }=ctx;
       if(navigator.onLine&&net?.running&&!net.applyingBlocks&&!net.blockQueue.length&&!net.parentRequest)net.reconnect();
       const tip=ctx.chain.tipHex;
-      await wallet.rescan(ctx.chain,deepLimit,600,{
+      await wallet.rescan(ctx.chain,deepLimit,wallet.state.needsRescan?RECOVERY_GAP:600,{
         start,minIndex,markSynced:ctx.walletChainCaughtUp,
         onProgress:({index,target})=>{
           if(closed)return;
