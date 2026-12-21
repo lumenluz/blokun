@@ -11,6 +11,7 @@ import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { watchWalletBalance } from './core/wallet-sync.js';
+import { watchRelease } from './ui/release-update.js';
 import { PROJECT_PAYMENT_BATCHES } from './ui/project-addresses.js';
 import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
@@ -35,7 +36,7 @@ let current=['enviar','receber','cadeia','confirmacoes','guia','p2p'].includes(f
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
-  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},t('Encerre a transferência antes de alterar as chaves da carteira.')):vaultTab(ctx,refresh,local))},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?{overview:h('p',{class:'whisper'},t('Encerre a transferência antes de alterar as chaves da carteira.'))}:vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
   {id:'p2p',view:(ctx,refresh,cleanup)=>marketView(ctx,cleanup)},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
@@ -67,12 +68,14 @@ const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':t('Voltar ao universo'), onclick: () => show('universo'), html: `${logoSVG(28)}<b>Blokun</b>` });
 let ctx = null, pageLeaving = false, bootWallet = null;
 let stallTimer;
+let releaseIdle = false;
+const releaseNotice = h('aside', { class: 'release-notice', role: 'status', hidden: true });
 
 document.getElementById('app').replaceChildren(
   h('header', { class: 'top' },
     brandBtn,
     h('div', { class: 'top-r' }, heightEl, menuBtn)),
-  main,navHost,transferHost);
+  main,navHost,transferHost,releaseNotice);
 
 
 function updateHeader() {
@@ -187,6 +190,8 @@ async function lockNow() {
   current = 'luz'; homeIntent = 'universo';
   history.replaceState(null, '', location.pathname + location.search);
   render(true);
+  releaseIdle = !mining;
+  void appRelease?.check(true);
 }
 // Explicit locally started transfer: finite foreground allowance; never renewed by packets.
 let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;
@@ -200,7 +205,7 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){hiddenAt=Date.now();checkLock();}
   else{checkLock();hiddenAt=0;}
 });
-for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted)lastTouch=Date.now();},{passive:true});
+for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted){lastTouch=Date.now();releaseIdle=false;}},{passive:true});
 setInterval(checkLock,5000);
 
 function show(id) {
@@ -276,15 +281,18 @@ async function boot() {
     heightEl.classList.add('hidden');
     request = await new Promise(resolve => {
       const start = () => {
+        releaseIdle = false;
         if (wallet.locked) renderPin(wallet, () => resolve({}));
         else resolve({ create: !wallet.exists });
       };
       const restore = wallet.exists ? null : async phrase => {
         await phraseToSeed(phrase);
+        releaseIdle = false;
         if (!pageLeaving) resolve({ phrase });
       };
       // Neither the welcome screen nor the PIN waits for IndexedDB, chain replay or relays.
       main.replaceChildren(welcomeScreen(start, restore));
+      releaseIdle = true;
     });
     if (pageLeaving) return;
     current = 'universo';
@@ -348,6 +356,15 @@ async function boot() {
   if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null, balanceHidden: kv.get('blokun.balance.hidden') === '1' };
+  ctx.checkForRelease = appRelease ? () => appRelease.check(true) : null;
+  ctx.retryWalletSync = () => {
+    if (!navigator.onLine || activeTransfer || pageLeaving || locking || wallet.locked) return;
+    if (ctx.net.running && !ctx.net.applyingBlocks && !ctx.net.blockQueue.length && !ctx.net.parentRequest) {
+      ctx.net.reconnect();
+    }
+    ctx.resumeInternet();
+    ctx.balanceSync.refresh();
+  };
   ctx.toggleBalanceVisibility = () => {
     ctx.balanceHidden = !ctx.balanceHidden;
     kv.set('blokun.balance.hidden', ctx.balanceHidden ? '1' : '0');
@@ -463,6 +480,17 @@ async function boot() {
     }
   }, 5000);
 }
+
+const appRelease = watchRelease({
+  canApply: () => releaseIdle && !document.hidden && !pageLeaving && !locking && !activeTransfer
+    && !bootWallet?.ready && (!ctx || (ctx.wallet.locked && !getMiner(ctx).running)),
+  onAvailable(available) {
+    releaseNotice.hidden = !available;
+    releaseNotice.replaceChildren(svgIcon('download', 16), h('span', {},
+      h('b', {}, t('Nova versão disponível')),
+      h('small', {}, t('Tranque a carteira para atualizar. Se estiver minerando, pause primeiro.'))));
+  },
+});
 
 boot().catch((error) => {
   console.error('[Blokun] falha ao abrir:', error);

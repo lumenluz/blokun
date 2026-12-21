@@ -7,11 +7,13 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright';
-import { addressToText } from '../src/core/address.js';
+import { addressFromText, addressToText } from '../src/core/address.js';
 import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { COIN, NETWORKS } from '../src/core/params.js';
+import { toHex } from '../src/core/bytes.js';
+import { PROJECT_PAYMENT_BATCHES, projectRecipients } from '../src/ui/project-addresses.js';
 import { KIND_BLOCK, KIND_TX } from '../src/transport/nostr.js';
 
 const pin = '750413';
@@ -27,20 +29,42 @@ async function readRelease(directory) {
   const assets = new Map(await Promise.all(Object.entries(files).map(async ([name, type]) => {
     return [name, { type, bytes: await readFile(join(directory, name)) }];
   })));
+  try { assets.set('version.json', { type: 'application/json', bytes: await readFile(join(directory, 'version.json')) }); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
   const build = assets.get('index.html').bytes.toString().match(/name="blokun-build" content="([a-f0-9]{16})"/)?.[1];
   assert.ok(build && assets.get('sw.js').bytes.toString().includes(`const BUILD = '${build}';`), 'HTML e service worker da versão precisam coincidir.');
   return { assets, build };
 }
 
 const candidate = await readRelease(fileURLToPath(new URL('../dist/', import.meta.url)));
+assert.equal(JSON.parse(candidate.assets.get('version.json').bytes).build, candidate.build);
 const published = process.argv[2] ? await readRelease(process.argv[2]) : null;
 let active = candidate;
+let cachedIndex = null;
+let versionedIndexReady = true;
+let finishStaleProbe = null;
+let updateProbes = 0;
 
 const server = createServer((req, res) => {
-  const name = req.url.split('?')[0].slice(1) || 'index.html';
-  const asset = active.assets.get(name);
+  const endpoint = new URL(req.url, 'http://localhost');
+  const name = endpoint.pathname.slice(1) || 'index.html';
+  const versioned = endpoint.searchParams.has('blokun-update');
+  if (name === 'index.html' && versioned) updateProbes++;
+  const install = endpoint.searchParams.get('blokun-build') === candidate.build;
+  const asset = name === 'index.html' && cachedIndex && (!(versioned || install) || !versionedIndexReady)
+    ? cachedIndex : active.assets.get(name);
   if (!online || !asset) { res.writeHead(online ? 404 : 503); res.end(); return; }
   res.writeHead(200, { 'content-type': asset.type, 'cache-control': 'no-store' });
+  if (name === 'index.html' && versioned && !versionedIndexReady) {
+    // A resposta de uma CDN atrasada já chegou, mas o corpo ainda está sendo baixado.
+    const firstChunk = 2048;
+    res.write(asset.bytes.subarray(0, firstChunk));
+    finishStaleProbe = () => {
+      finishStaleProbe = null;
+      res.end(asset.bytes.subarray(firstChunk));
+    };
+    return;
+  }
   res.end(asset.bytes);
 }).listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -117,6 +141,8 @@ async function verify(engine, viewport, initial, upgrading = false) {
       await verifyRelease(candidate.build);
       await openExisting();
       await button('Carteira').click();
+      await button('Menu').click();
+      await button('Segurança e backup').click();
       await button('Frase secreta').click();
       await title('senha para mostrar as palavras').waitFor();
       await page.keyboard.type(pin);
@@ -168,7 +194,8 @@ async function verify(engine, viewport, initial, upgrading = false) {
       await expectScript(dialog.getByRole('button', { name: 'Baixar script Linux', exact: true }));
       await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
       await button('Carteira').click();
-      await page.getByText('Minerador do computador', { exact: true }).click();
+      await button('Menu').click();
+      await button('Minerador do computador').click();
       await expectScript(button('Baixar script Linux'));
       await button('Fechar carteira').click();
       console.log(`✓ ${engine.name()} ${viewport.width}px · cópia e download do script Linux com os mesmos 100 endereços da carteira`);
@@ -179,7 +206,9 @@ async function verify(engine, viewport, initial, upgrading = false) {
     assert.equal(await page.locator('.wallet-balance').textContent(), '•••• BLUN');
 
     online = false;
-    assert.ok((await page.reload()).ok(), 'A PWA deve reabrir quando a origem retorna 503.');
+    const offlineVersion = new URL(page.url());
+    offlineVersion.searchParams.set('blokun-update', candidate.build);
+    assert.ok((await page.goto(offlineVersion.href)).ok(), 'A PWA deve reabrir em uma navegação de atualização quando a origem retorna 503.');
     await verifyRelease(candidate.build);
     await openExisting();
     await button('Mostrar saldo').click();
@@ -379,7 +408,13 @@ async function verifyBalanceCatchup(engine, viewport, { net, blocks, oldState, r
     }
     async function expectBalance(page, amount, count) {
       await page.locator('.wallet-balance').getByText(`${amount} BLUN`, { exact: true }).waitFor();
-      await page.locator('.wallet-history').getByText('Movimentações', { exact: true }).click();
+      const menu = page.getByRole('button', { name: 'Menu', exact: true });
+      if (await menu.isVisible()) {
+        await menu.click();
+        await page.getByRole('button', { name: 'Movimentações', exact: true }).click();
+      } else {
+        await page.locator('.wallet-history').getByText('Movimentações', { exact: true }).click();
+      }
       await page.getByRole('button', { name: `Transferências (${count})`, exact: true }).waitFor();
     }
 
@@ -403,7 +438,106 @@ async function verifyBalanceCatchup(engine, viewport, { net, blocks, oldState, r
   } finally { await browser.close(); }
 }
 
+async function verifyProjectMenuOwnership() {
+  const fee = toHex(await addressFromText(PROJECT_PAYMENT_BATCHES[0].first));
+  const donations = toHex(await addressFromText(PROJECT_PAYMENT_BATCHES[1].first));
+  const wallet = { ready: true, master: {}, state: {}, isMine: hex => hex === fee };
+  assert.deepEqual([...await projectRecipients(wallet)], [['pool-fee', fee]]);
+  wallet.isMine = hex => hex === donations;
+  assert.deepEqual([...await projectRecipients(wallet)], [['donations', donations]]);
+  wallet.isMine = () => false;
+  assert.equal((await projectRecipients(wallet)).size, 0);
+  console.log('✓ lotes do projeto só aparecem para a finalidade reconhecida na carteira aberta');
+}
+
+async function verifyAutomaticUpdate(engine, viewport, { net, oldState }) {
+  // A release with the new update client, but a different deterministic build identifier.
+  const previous = { build: '1234567890abcdef', assets: new Map(candidate.assets) };
+  for (const name of ['index.html', 'sw.js', 'version.json']) {
+    const asset = candidate.assets.get(name);
+    const bytes = Buffer.from(asset.bytes.toString().replace(candidate.build, previous.build)
+      .replace(/const CACHE = 'blokun-[a-f0-9]{12}'/, "const CACHE = 'blokun-1234567890ab'"));
+    previous.assets.set(name, { ...asset, bytes });
+  }
+  active = previous;
+  online = true;
+  const browser = await engine.launch();
+  try {
+    const key = `blokun.keys.${net.id}`;
+    const context = await browser.newContext({ viewport, locale: 'pt-BR', storageState: { cookies: [], origins: [
+      { origin: new URL(url).origin, localStorage: [{ name: key, value: oldState }] },
+    ] } });
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
+    await context.routeWebSocket(/^wss?:/, socket => socket.close());
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(15_000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const label = text => page.getByText(text, { exact: true });
+    const build = () => page.locator('meta[name="blokun-build"]').getAttribute('content');
+    const storedLock = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).lock, key);
+    async function unlock() {
+      await button(/^entrar$/i).click();
+      await label('digite sua senha').waitFor();
+      await page.keyboard.type(pin);
+      await button('Carteira').waitFor();
+    }
+
+    await page.goto(url);
+    await unlock();
+    assert.equal(await build(), previous.build);
+    await button('Carteira').click();
+    await button('Menu').click();
+    await button('Movimentações').waitFor();
+    assert.equal(await button('Lotes de endereços do projeto').isVisible(), false);
+    assert.equal(await button('Remover carteira deste aparelho').isVisible(), false);
+    if (process.env.BLOKUN_UI_SCREENSHOTS) {
+      await page.screenshot({ path: `sim/menu-${engine.name()}.png` });
+    }
+    await button('Segurança e backup').click();
+    await button('Remover carteira deste aparelho').waitFor();
+    await button('Voltar ao menu').click();
+    await button('Sincronizar carteira').click();
+    await button('Verificar atualização').click();
+    await label('Você já está na versão mais recente.').waitFor();
+
+    const lock = await storedLock();
+    cachedIndex = previous.assets.get('index.html');
+    active = candidate;
+    versionedIndexReady = false;
+    const probes = updateProbes;
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await label('Nova versão disponível').waitFor();
+    assert.equal(await build(), previous.build);
+    assert.equal(updateProbes, probes, 'Uma carteira aberta não deve tentar substituir a página.');
+    await button('Fechar carteira').click();
+    await page.locator('summary[aria-label="Operações"]').click();
+    const staleResponse = page.waitForResponse(r => r.url().includes('blokun-update='));
+    await button('Trancar').click();
+    await label('digite sua senha').waitFor();
+    await staleResponse;
+    assert.equal(await build(), previous.build, 'O HTML antigo não deve disparar um recarregamento.');
+    versionedIndexReady = true;
+    assert.ok(finishStaleProbe, 'A primeira consulta ainda precisa estar em andamento.');
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    finishStaleProbe();
+    await page.waitForFunction(expected => document.querySelector('meta[name="blokun-build"]')?.content === expected, candidate.build);
+    assert.equal(new URL(page.url()).searchParams.has('blokun-update'), false);
+    assert.deepEqual(await storedLock(), lock);
+    await unlock();
+    assert.deepEqual(errors, []);
+    console.log(`✓ ${engine.name()} ${viewport.width}px · menu, atualização automática na volta da rede, bloqueio com HTML defasado e mesmo PIN após trancar`);
+  } finally {
+    finishStaleProbe?.();
+    cachedIndex = null;
+    versionedIndexReady = true;
+    await browser.close();
+  }
+}
+
 try {
+  await verifyProjectMenuOwnership();
   const fixture = await recoveryFixture();
   const balance = await balanceFixture(fixture.net);
   for (const [engine, viewport] of [[chromium, { width: 1440, height: 900 }], [webkit, { width: 390, height: 844 }]]) {
@@ -411,5 +545,6 @@ try {
     if (published) await verify(engine, viewport, published, true);
     await verifyRecovery(engine, viewport, fixture);
     await verifyBalanceCatchup(engine, viewport, balance);
+    await verifyAutomaticUpdate(engine, viewport, balance);
   }
 } finally { server.close(); }
