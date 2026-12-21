@@ -105,6 +105,8 @@ test('equivalência: o relay nunca recusa um bloco que o nó aceita, em históri
     relay.blockIndex = new BlockIndex(sql, powHash, { networks: [[net.id, net]], clock });
     sql.exec("INSERT INTO meta(k, v) VALUES (?, 'done')", 'headers-v1:' + net.id);
     const blocos = [], hexes = [obra.genesisHex];
+    // ritmos de rede acelerada a lenta: a dificuldade sobe e desce, e o relay tem de chegar aos mesmos bits do nó
+    const ritmo = [60, 200, 700, 2000][seed % 4];
     for (let n = 0; n < 110; n++) {
       let paiHex = obra.tipHex;
       if (r() < 0.2) { paiHex = hexes[Math.max(0, hexes.length - 1 - Math.floor(r() * 12))]; ramos++; }
@@ -112,7 +114,7 @@ test('equivalência: o relay nunca recusa um bloco que o nó aceita, em históri
       const cb = { coinbase: { height: altura, extra: new TextEncoder().encode(`${seed}/${n}`) }, inputs: [], outputs: [{ value: blockReward(altura, net), type: 1, addr: crypto.getRandomValues(new Uint8Array(32)) }] };
       const mtp = obra.medianTimePast(pai);
       // tempos variados, inclusive menores que o do pai, para mover a dificuldade (LWMA) e a mediana
-      let time = Math.max(mtp + 1, pai.header.time + Math.floor((r() - 0.15) * 700));
+      let time = Math.max(mtp + 1, pai.header.time + Math.floor((r() - 0.15) * ritmo));
       let bits = obra.nextBits(pai);
       const defeito = r();
       if (defeito < 0.03) time = mtp; else if (defeito < 0.05) bits = Math.max(1, bits - 1);
@@ -149,7 +151,7 @@ test('equivalência: o relay nunca recusa um bloco que o nó aceita, em históri
     const melhor = relay.blockIndex.best(net.id);
     assert.equal(relay.blockIndex.row(net.id, melhor.x).work, no.tip.work, `semente ${seed}: mesmo trabalho na ponta`);
   }
-  assert.ok(aceitos > 80 * SEMENTES && ramos > 10 * SEMENTES && atrasados > 5 * SEMENTES && invalidos > 2 * SEMENTES && bitsDiferentes.size > 8, JSON.stringify({ aceitos, ramos, atrasados, invalidos, bits: bitsDiferentes.size, motivos }));
+  assert.ok(aceitos > 80 * SEMENTES && ramos > 10 * SEMENTES && atrasados > 5 * SEMENTES && invalidos > 2 * SEMENTES && bitsDiferentes.size > 20 * SEMENTES, JSON.stringify({ aceitos, ramos, atrasados, invalidos, bits: bitsDiferentes.size, motivos }));
   console.log(`# ${aceitos} blocos aceitos, ${ramos} ramos, ${atrasados} fora de ordem, ${invalidos} inválidos, ${bitsDiferentes.size} dificuldades`);
 });
 
