@@ -103,8 +103,8 @@ await test('carteira restaurada sem blocos acompanha saldo, troco e histórico a
     isActive: () => true, isCaughtUp: () => true, delay: 0,
     onChange: () => syncStates.push(balanceSync.updating),
   });
-  const untilUpdated = async predicate => {
-    const deadline = Date.now() + 20_000;
+  const untilUpdated = async (predicate, limit = 20_000) => {
+    const deadline = Date.now() + limit;
     while (Date.now() < deadline) {
       if (!balanceSync.updating && predicate(restored.wallet.balance(restored.chain))) return;
       await wait(20);
@@ -116,7 +116,11 @@ await test('carteira restaurada sem blocos acompanha saldo, troco e histórico a
     assert.equal(restored.wallet.balance(restored.chain).spendable, 0);
     await mine(original, 12);
     await sync(original, restored);
-    await untilUpdated(balance => balance.spendable === 500 * COIN);
+    // o saldo aparece com a busca comum; a busca funda da recuperação (3.000 chaves) termina depois
+    const shown = Date.now() + 20_000;
+    while (restored.wallet.balance(restored.chain).spendable !== 500 * COIN && Date.now() < shown) await wait(20);
+    assert.equal(restored.wallet.balance(restored.chain).spendable, 500 * COIN);
+    await untilUpdated(balance => balance.spendable === 500 * COIN, 180_000);
     assert.equal(restored.wallet.state.needsRescan, false);
     assert.equal(restored.wallet.history(restored.chain).length, 12);
 
@@ -214,7 +218,7 @@ await test('carteiras atualizadas e restauradas recuperam a taxa e as doações 
     isActive: () => true, isCaughtUp: () => true, delay: 0, onChange: () => {},
   });
   const until = async (predicate) => {
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 180_000; // inclui a busca funda da recuperação
     while (Date.now() < deadline) {
       if (!balanceSync.updating && predicate(restored.wallet.balance(restored.chain))) return;
       await wait(20);
@@ -224,7 +228,7 @@ await test('carteiras atualizadas e restauradas recuperam a taxa e as doações 
   try {
     balanceSync.resume();
     await until(balance => balance.spendable === 12 * COIN);
-    assert.equal(scans, 2, 'retoma a busca sem exigir alterações na cadeia ou ação no aparelho');
+    assert.equal(scans, 3, 'retoma a busca (comum e funda) sem exigir alterações na cadeia ou ação no aparelho');
     assert.equal(restored.wallet.state.nextKey, ordinaryIndex);
     assert.equal(restored.wallet.state.keys[toHex(last)].index, projectIndex);
     assert.equal(restored.wallet.history(restored.chain).filter(row => row.kind === 'recebido').length, 3);

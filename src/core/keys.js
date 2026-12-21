@@ -14,6 +14,12 @@ import { NET } from './params.js';
 import { addressFromText, addressToText } from './address.js';
 import { PROJECT_INDEX_START, projectBatchHeader, siteProjectBatch } from './project-batches.js';
 
+// Distância (chaves seguidas sem uso) coberta pela busca comum e pela recuperação das 17 palavras. A recuperação vai
+// mais fundo: o app gera lotes de 2.000 endereços de mineração, e um pagamento comum recebido depois de um lote desses
+// fica a mais de 2.000 chaves do anterior.
+export const SCAN_GAP = 500;
+export const RECOVERY_GAP = 3000;
+
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
 const PAYMENT_MISMATCH = 'Não foi possível conferir o pagamento guardado.';
@@ -227,6 +233,8 @@ export class KeyWallet {
       state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight || state.rescannedTip !== chainTip)
         ? checkedTo
         : Math.max(state.rescannedUpTo || 0, checkedTo);
+      // A busca funda da recuperação é feita uma vez: as próximas aberturas voltam a cobrir só a distância comum.
+      if (gap > 1000) state.rescannedUpTo = Math.min(state.rescannedUpTo, Math.max(targetMin, lastFound + 1 + SCAN_GAP));
       state.rescannedHeight = chainHeight;
       state.rescannedTip = chainTip;
       if (chain?.tipHex === chainTip && (typeof markSynced === 'function' ? markSynced() : markSynced)) {
@@ -279,6 +287,35 @@ export class KeyWallet {
     state.keys[hex] ??= { index, used: null, label };
     this.save();
     return k.address;
+  }
+
+  /**
+   * Vários endereços de uma vez (lotes de mineração). Mesmas chaves de newAddress, com a derivação de busca (muito mais
+   * rápida que wotsKeygen) e uma gravação a cada 25. Só devolve depois da última gravação: nenhum endereço sai da
+   * carteira sem estar guardado.
+   */
+  async newAddresses(count, label, { onProgress = null } = {}) {
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
+    if (state.nextKey + count > PROJECT_INDEX_START) throw new Error('Limite de endereços da carteira atingido');
+    const addresses = [];
+    let lastYield = performance.now();
+    for (let i = 1; i <= count; i++) {
+      const index = state.nextKey++;
+      const address = await wotsLookupAddress(master, index);
+      this.#checkSession(master, state);
+      const hex = toHex(address);
+      this.#derivedAddresses.set(index, hex);
+      state.keys[hex] ??= { index, used: null, label };
+      addresses.push(address);
+      if (i % 25 === 0 || i === count) { this.save(); onProgress?.(i, count); }
+      if (performance.now() - lastYield >= 32) {
+        await new Promise((r) => setTimeout(r, 0));
+        this.#checkSession(master, state);
+        lastYield = performance.now();
+      }
+    }
+    return addresses;
   }
 
   /** Re-exports the same project range after a restore, without moving the ordinary address counter. */
