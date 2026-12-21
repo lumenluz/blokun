@@ -184,7 +184,8 @@ export class Relay {
     const key = [ev.kind, network, x].join(':');
     const previous = this.sql.exec('SELECT id FROM events WHERE kind = ? AND t = ? AND x = ? LIMIT 1', ev.kind, network, x).toArray()[0];
     const verified = ev.kind !== 4747 || !this.blockIndex || (previous && this.blockIndex.has(network, x, previous.id));
-    if (previous && verified) return { accepted: true, message: 'duplicate: já guardado' };
+    // Na migração, republicar um bloco antigo não gasta prova de trabalho: a própria migração o reconfere.
+    if (previous && (verified || (!replay && this.blockIndex.migrating(network)))) return { accepted: true, message: 'duplicate: já guardado' };
     if (!this.inProgress.has(ev.kind)) this.inProgress.set(ev.kind, new Set());
     const pending = this.inProgress.get(ev.kind);
     if (pending.has(key)) return { accepted: false, message: 'rate-limited: conferência pendente' };
@@ -197,11 +198,15 @@ export class Relay {
         const result = await this.blockIndex.verify(network, x, b64(ev.content), height);
         if (result.error) return { accepted: false, message: result.error };
         header = result.header;
-        height = header.height;
+        height = header?.height ?? result.height;
       }
       if (ev.kind === KIND_POOL && this.verificarParte) {
         const reason = await this.verificarParte(b64(ev.content));
         if (reason) return { accepted: false, message: reason.startsWith('rate-limited:') ? reason : 'invalid: ' + reason };
+      }
+      // A migração terminou enquanto este bloco era conferido pela regra provisória: o aparelho reenvia e ele passa pela completa.
+      if (ev.kind === 4747 && this.blockIndex && !header && !this.blockIndex.migrating(network)) {
+        return { accepted: false, message: 'rate-limited: tente de novo' };
       }
       const persist = () => {
         if (previous?.id === ev.id) {
@@ -279,7 +284,9 @@ export class Relay {
       list('id', f.ids, (v) => (typeof v === 'string' ? v : null));
       if (Number.isSafeInteger(f.since)) { where.push('created_at >= ?'); args.push(f.since); }
       if (Number.isSafeInteger(f.until)) { where.push('created_at <= ?'); args.push(f.until); }
-      if (this.blockIndex) where.push('(kind != 4747 OR EXISTS (SELECT 1 FROM relay_block_headers b WHERE b.t = events.t AND b.x = events.x AND b.event_id = events.id))');
+      // Durante a migração o arquivo antigo continua sendo servido (os aparelhos conferem tudo); depois, só o conferido.
+      const networks = Array.isArray(f['#t']) ? f['#t'] : [...(this.blockIndex?.networks.keys() ?? [])];
+      if (this.blockIndex && !networks.some((t) => this.blockIndex.migrating(t))) where.push('(kind != 4747 OR EXISTS (SELECT 1 FROM relay_block_headers b WHERE b.t = events.t AND b.x = events.x AND b.event_id = events.id))');
       const limit = Math.max(0, Math.min(Number.isSafeInteger(f.limit) ? f.limit : 500, 1000));
       const rows = this.sql.exec(`SELECT json FROM events ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC, id DESC LIMIT ?`, ...args, limit).toArray();
       for (const r of rows) {

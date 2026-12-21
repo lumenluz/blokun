@@ -82,3 +82,16 @@ Se a instalação estiver numa pasta sincronizada, use o procedimento abaixo.
 
 Para uma migração com o processo ativo, use a API de backup do SQLite.
 Faça o teste de restauração antes de usar a cópia em produção.
+
+## Migração do arquivo existente
+
+Na primeira partida com o índice, o arquivo antigo é reconferido em lotes. Enquanto isso, o relay **continua servindo
+tudo o que já servia** e aceita bloco novo cujo pai esteja guardado (altura seguinte, prova de trabalho do cabeçalho e
+alvo até 4× o do pai); a própria migração reconfere esse bloco por completo. Ao terminar, só o que passou é servido.
+
+Ensaio de 21/12/2026 no `workerd` local (Miniflare), com o banco criado pela versão da main (`46c3f7d`) e 724 blocos
+reais: nenhum bloco deixou de ser servido em 33 consultas durante a migração, o índice terminou com 724 de 724, e a
+versão anterior aberta sobre o banco migrado serviu os 724. A primeira versão deste PR servia 0 blocos nesse intervalo.
+
+A poda apaga ramos superados fora da janela de 288 blocos e não tem volta; a cadeia principal nunca é apagada.
+Testes: `node --test relay/hardening.test.mjs relay/homologacao.test.mjs` (`SEMENTES=30` para a rodada longa).

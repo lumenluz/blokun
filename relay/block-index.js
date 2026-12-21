@@ -2,7 +2,7 @@
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NETWORKS, powLimit } from '../src/core/params.js';
 import { BLOCK_VERSION, HEADER_BYTES, compactToTarget, decodeBlock, hashMeetsTarget, headerHash, merkleRoot, workOf } from '../src/core/block.js';
-import { bytesEqual, toHex } from '../src/core/bytes.js';
+import { bytesEqual, fromBase64, toHex } from '../src/core/bytes.js';
 import { txidOf } from '../src/core/tx.js';
 
 const HISTORY_WINDOW = 288;
@@ -64,6 +64,7 @@ export class BlockIndex {
     const root = await this.root(net);
     const prev = toHex(header.prev);
     const parent = prev === root.x ? root : this.row(network, prev);
+    if (!parent && this.migrating(network)) return this.verifyDuringMigration(network, net, x, bytes, header, prev, announcedHeight);
     if (!parent) return { error: 'rate-limited: bloco anterior ainda não conferido' };
     const height = parent.height + 1;
     if (announcedHeight != null && Number(announcedHeight) !== height) return { error: 'invalid: altura do bloco' };
@@ -88,6 +89,37 @@ export class BlockIndex {
       return { error: 'invalid: transações do bloco' };
     }
     return { header: { network, x, prev, height, time: header.time, bits: header.bits, work: orderedWork(parent.work + workOf(target)) } };
+  }
+
+  /** O arquivo antigo desta rede ainda está sendo reconferido? */
+  migrating(network) {
+    if (!this.networks.has(network)) return false;
+    return this.sql.exec('SELECT v FROM meta WHERE k = ?', 'headers-v1:' + network).toArray()[0]?.v !== 'done';
+  }
+
+  /**
+   * Bloco novo cujo pai já está no arquivo, mas ainda não foi reconferido: a rede não pode parar durante a migração.
+   * Exige o pai guardado, a altura seguinte à dele e a prova de trabalho do próprio cabeçalho, com alvo no máximo
+   * 4 vezes mais fácil que o do pai. Fica sem registro no índice; a própria migração o reconfere por completo.
+   */
+  async verifyDuringMigration(network, net, x, bytes, header, prev, announcedHeight) {
+    const row = this.sql.exec('SELECT h, json FROM events WHERE kind = 4747 AND t = ? AND x = ? LIMIT 1', network, prev).toArray()[0];
+    if (!row || row.h == null) return { error: 'rate-limited: bloco anterior ainda não conferido' };
+    const height = row.h + 1;
+    if (announcedHeight != null && Number(announcedHeight) !== height) return { error: 'invalid: altura do bloco' };
+    let parentTarget;
+    try { parentTarget = compactToTarget(decodeBlock(fromBase64(JSON.parse(row.json).content)).header.bits); }
+    catch { return { error: 'rate-limited: bloco anterior ainda não conferido' }; }
+    const target = compactToTarget(header.bits), limit = powLimit(net);
+    if (header.version !== BLOCK_VERSION || header.time > this.clock() + net.maxFutureSeconds || target > limit || target > parentTarget * 4n) {
+      return { error: 'invalid: cabeçalho do bloco' };
+    }
+    const headerBytes = bytes.subarray(0, HEADER_BYTES);
+    if (toHex(await headerHash(headerBytes)) !== x) return { error: 'invalid: hash do cabeçalho' };
+    let hash;
+    try { hash = await this.hash(headerBytes, net); } catch { return { error: 'rate-limited: verificador de blocos ocupado' }; }
+    if (!hashMeetsTarget(hash, target)) return { error: 'invalid: prova de trabalho do bloco' };
+    return { header: null, height };
   }
 
   record(header, eventId) {
@@ -126,6 +158,9 @@ export class BlockIndex {
         height = row.h;
         rowid = row.cursor;
       }
+      // Um bloco pode ter chegado enquanto o último lote era conferido: só termina sem nada além do cursor.
+      more ||= this.sql.exec(`SELECT 1 FROM events WHERE kind = 4747 AND t = ? AND (h > ? OR (h = ? AND rowid > ?)) LIMIT 1`,
+        network, height, height, rowid).toArray().length > 0;
       pending ||= more;
       this.sql.exec('INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)', key, more ? height + ':' + rowid : 'done');
       if (!more) this.prune(network);
