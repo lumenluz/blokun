@@ -1,3 +1,5 @@
+import { RECOVERY_GAP, SCAN_GAP } from './keys.js';
+
 /** Atualiza os endereços da carteira com os dados já validados pelo aparelho. */
 export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChange, delay = 350 }) {
   let state = null;
@@ -31,9 +33,16 @@ export function watchWalletBalance(wallet, chain, { isActive, isCaughtUp, onChan
     running = true;
     onChange();
     try {
-      const gap = 500;
-      const minIndex = Math.max(state.rescannedUpTo || 0, state.nextKey + gap);
-      await wallet.rescan(chain, 10000, gap, { minIndex, markSynced: () => !pending && isCaughtUp() });
+      const range = () => Math.max(state.rescannedUpTo || 0, state.nextKey + SCAN_GAP);
+      const synced = () => !pending && isCaughtUp();
+      if (state.needsRescan) {
+        // Carteira restaurada: primeiro a busca comum, para o saldo aparecer logo; depois a funda, que conclui.
+        await wallet.rescan(chain, 10000, SCAN_GAP, { minIndex: range() });
+        onChange();
+        await wallet.rescan(chain, 10000, RECOVERY_GAP, { minIndex: range(), markSynced: synced });
+      } else {
+        await wallet.rescan(chain, 10000, SCAN_GAP, { minIndex: range(), markSynced: synced });
+      }
       failures = 0;
     } catch (error) {
       pending = true;

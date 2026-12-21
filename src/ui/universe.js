@@ -17,7 +17,7 @@ import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '../pool/enderecos.js';
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
-import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
+import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_BATCH_COUNT, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
 import { derivarListaDaPool, exportarEnderecosDeMineracao, lerEnderecosExportados, LIMITE_RESTAURACAO } from './mining-addresses.js';
 
 const TAU=Math.PI*2;
@@ -520,7 +520,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
-      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { quantidade: SERVER_BATCH_COUNT, onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
         return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
       });
