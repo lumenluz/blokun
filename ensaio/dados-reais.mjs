@@ -36,6 +36,11 @@ const soltos = [...blocos.keys()].filter((x) => raiz(x) !== GENESE).length;
 const semH = [...blocos.values()].filter(({ e }) => tag(e, 'h') === undefined).length;
 console.log(`blocos: ${blocos.size} · cadeia principal: ${principal.length} · fora dela: ${blocos.size - principal.length} · sem ligação até o gênese: ${soltos} · sem etiqueta de altura: ${semH}`);
 const errados = principal.filter((e, i) => tag(e, 'h') !== undefined && Number(tag(e, 'h')) !== i + 1).length; console.log('blocos da principal com altura anunciada errada:', errados);
+{ // Kostab sem dono: saídas de recompensa para o endereço zero
+  let poeira = [0, 0], esgotada = [0, 0], blocosPool = 0; const linhas = []; const zero = '00'.repeat(32);
+  principal.forEach((e, i) => { const cb = decodeBlock(fromBase64(e.content)).txs[0].tx; const outs = cb.outputs; if (outs.length > 1) blocosPool++;
+    for (const o of outs) if (toHex(o.addr) === zero) { const v = Number(o.value); const alvo = v < 1e7 ? poeira : esgotada; alvo[0]++; alvo[1] += v; linhas.push([i + 1, v / 1e8, outs.length, new Date(e.created_at * 1000).toISOString().slice(0, 16)]); } });
+  console.log('KOSTAB blocos com mais de uma saída:', blocosPool, '· menos de 0,1 BLUN:', JSON.stringify(poeira), '· 0,1 ou mais:', JSON.stringify(esgotada)); for (const l of linhas) console.log('KOSTAB', JSON.stringify(l)); }
 { const ids = new Set(principal.map((e) => e.id)); const fora = [...blocos.entries()].filter(([, b]) => !ids.has(b.e.id)); const faixas = {};
   const { compactToTarget, hashMeetsTarget } = await import(NOVA + '/src/core/block.js'); let alvoErrado = 0, semPai = 0; const autores = new Map();
   for (const [x, b] of fora) { const h = Number(tag(b.e, 'h')); const f = Math.floor(h / 100) * 100; faixas[f] = (faixas[f] ?? 0) + 1; autores.set(b.e.pubkey, (autores.get(b.e.pubkey) ?? 0) + 1);
