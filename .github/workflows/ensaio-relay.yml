@@ -1,0 +1,20 @@
+name: Ensaio do relay com dados reais
+on:
+  push:
+    branches: ['ensaio/**']
+permissions:
+  contents: read
+jobs:
+  ensaio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: nova }
+      - uses: actions/checkout@v4
+        with: { path: antiga, ref: main }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --prefix nova/relay --no-audit --no-fund && npm ci --prefix antiga/relay --no-audit --no-fund
+      - run: npm install --prefix nova/ensaio --no-audit --no-fund --ignore-scripts=false miniflare@4 esbuild@0.28.2
+      - run: node --no-warnings nova/ensaio/dados-reais.mjs "$PWD/antiga" "$PWD/nova"
