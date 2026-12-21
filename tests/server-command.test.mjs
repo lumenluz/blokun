@@ -68,6 +68,18 @@ try {
   assert.equal(readFileSync(join(home1, 'blokun-official-miner/miner/dados/estado.json'), 'utf8'), '{"ok":1}');
   console.log('  ✓ colar de novo (reinício do servidor) mantém o estado do minerador');
 
+  // enderecos.txt com os 2.000 do arquivo baixado: colar o comando de novo não troca pelos 100 do comando
+  const grande = ['# Blokun', ...lines.slice(1)].join('\n') + '\n';
+  writeFileSync(join(home1, 'blokun-official-miner/miner/enderecos.txt'), grande);
+  r = await rodar(home1);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(home1, 'blokun-official-miner/miner/enderecos.txt'), 'utf8'), grande);
+  console.log('  ✓ colar de novo preserva um enderecos.txt maior (2.000 endereços)');
+  // o que sobrou sem pagamento do lote (entre 100 e 2.000) é aceito; menos de 100 ou repetido, não
+  assert.ok(serverMinerCommand(lines.slice(0, 1 + 150), hash, origin).length < 9000);
+  assert.throws(() => serverMinerCommand(lines.slice(0, SERVER_MINING_ADDRESS_COUNT), hash, origin));
+  assert.throws(() => serverMinerCommand([...lines, lines[1]], hash, origin));
+
   servir = ruim;
   const home2 = join(dir, 'home2'); mkdirSync(home2);
   r = await rodar(home2);
@@ -82,5 +94,5 @@ try {
   assert.throws(() => serverMinerCommand([...lines.slice(0, 100), 'blk1abc; rm -rf ~'], hash, origin));
   assert.throws(() => serverMinerCommand(lines, hash, 'https://x.org/$(id)'));
   console.log('  ✓ hash, quantidade, endereço e site inválidos são barrados');
-  console.log('5 testes do comando para servidor passaram');
+  console.log('7 testes do comando para servidor passaram');
 } finally { srv.close(); }

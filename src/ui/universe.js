@@ -459,7 +459,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     try {
       const base = withProgram ? await downloadPoolBase(poolDownloadHash) : null;
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      const lines = await exportarEnderecosDeMineracao(wallet, chain, owner);
+      const lines = await exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; else if (!withProgram) button.textContent = msg; } });
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       const file = ['# Blokun · endereços públicos de mineração', ...lines];
       if (base) {
@@ -468,11 +468,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         if (note) note.textContent = nextStep;
         else toast(nextStep, 'ok');
       } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
-      owner.pcMiningExportSize = MINING_ADDRESS_COUNT;
+      owner.pcMiningExportSize = lines.length;
       wallet.save();
       paintAddressStatus();
     } catch (error) {
-      if (note) note.textContent = t('Windows · ZIP com 300 endereços');
+      if (note) note.textContent = t('Windows · ZIP com 2.000 endereços');
       toast(t(error.message), 'err');
     } finally {
       pcMinerBusy = false;
@@ -520,7 +520,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
-      const command = exportarEnderecosDeMineracao(wallet, chain, owner).then(lines => {
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
         return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
       });
@@ -545,7 +545,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         return;
       }
       if (!copied) { showServerCommand(text); return; }
-      const dica = t('Cole no terminal do servidor. O comando inclui 100 endereços públicos.');
+      const dica = t('Cole no terminal do servidor. O comando inclui 100 endereços públicos; para usar os 2.000, envie o enderecos.txt baixado ao servidor e inicie com --enderecos.');
       if (note) note.textContent = dica;
       else toast(dica, 'ok', 6000);
     } catch (error) {
@@ -593,7 +593,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
 
   function pcMinerPanel() {
-    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 300 endereços'));
+    const note = h('p', { class: 'wallet-miner-note', role: 'status' }, t('Windows · ZIP com 2.000 endereços'));
     const addresses = h('button', { type: 'button', class: 'wallet-menu-action' }, svgIcon('download', 18), t('Baixar endereços (enderecos.txt)'));
     addresses.addEventListener('click', () => downloadPcMiner(addresses, false));
     return h('div', { class: 'wallet-menu-stack wallet-miner' }, walletAddressStatus,

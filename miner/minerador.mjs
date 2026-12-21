@@ -1,6 +1,6 @@
 import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync,
-  unlinkSync, writeFileSync,
+  statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { availableParallelism } from 'node:os';
@@ -52,12 +52,14 @@ function log(text) {
   console.log(new Date().toLocaleTimeString('pt-BR') + '  ' + text);
 }
 
-async function readAddresses() {
-  if (!existsSync(addrFile)) {
-    throw new Error('Baixe os endereços em Carteira › Minerador do computador e coloque enderecos.txt nesta pasta.');
-  }
-  const lines = readFileSync(addrFile, 'utf8').split(/\r?\n/)
-    .map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+// --enderecos <arquivo>: usa outro arquivo de endereços (ex.: os 2.000 baixados na carteira e enviados ao servidor).
+// O arquivo é conferido inteiro e copiado de forma atômica para enderecos.txt; o estado do minerador continua o mesmo.
+const enderecosOrigem = args.includes('--enderecos') ? valorDe('--enderecos', '') : '';
+if (args.includes('--enderecos') && (!enderecosOrigem || enderecosOrigem.startsWith('--'))) throw new Error('--enderecos precisa do caminho do arquivo de endereços.');
+const MAX_ADDRESS_FILE_BYTES = 2 * 1024 * 1024;
+
+async function parseAddresses(text) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   const addresses = new Map();
   for (const line of lines) {
     const address = await addressFromText(line);
@@ -68,6 +70,23 @@ async function readAddresses() {
   }
   if (addresses.size < 20) throw new Error('A lista precisa ter pelo menos 20 endereços únicos.');
   return addresses;
+}
+
+async function readAddresses() {
+  if (enderecosOrigem) {
+    if (!existsSync(enderecosOrigem)) throw new Error('Arquivo de endereços não encontrado: ' + enderecosOrigem);
+    if (statSync(enderecosOrigem).size > MAX_ADDRESS_FILE_BYTES) throw new Error('Arquivo de endereços grande demais (máximo 2 MB).');
+    const text = readFileSync(enderecosOrigem, 'utf8');
+    const addresses = await parseAddresses(text);
+    const tmp = addrFile + '.tmp-' + process.pid;
+    writeFileSync(tmp, text);
+    renameSync(tmp, addrFile);
+    return addresses;
+  }
+  if (!existsSync(addrFile)) {
+    throw new Error('Baixe os endereços em Carteira › Minerador do computador e coloque enderecos.txt nesta pasta.');
+  }
+  return parseAddresses(readFileSync(addrFile, 'utf8'));
 }
 
 function nativeHash(header) {
