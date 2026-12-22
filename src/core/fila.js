@@ -52,7 +52,7 @@ function ordenada(chain) {
   return [...chain.mempool.values()].map((m, ordem) => ({ ...nota(chain, m), ordem })).sort(melhor);
 }
 
-/** Pagamentos para um bloco com `espaco` bytes livres, sempre com o de que cada um depende antes dele. */
+/** Pagamentos para um bloco com `espaco` bytes livres, em ordem de chegada (o de que cada um depende vem antes). */
 export function escolherPagamentos(chain, espaco) {
   const escolhidos = new Set();
   // a fila guarda sempre o pai antes do filho, então a ordem de chegada serve para o pacote
@@ -68,7 +68,9 @@ export function escolherPagamentos(chain, espaco) {
     espaco -= bytes;
     for (const h of pacote) escolhidos.add(h);
   }
-  return [...escolhidos].map((h) => chain.mempool.get(h));
+  // A taxa escolhe quem entra; dentro do bloco vale a ordem de chegada. Quando dois pagamentos vão para o mesmo endereço,
+  // carteiras e corretoras usam o primeiro, e ele não pode mudar por causa da taxa nem depois de uma troca de ramo.
+  return [...chain.mempool.values()].filter((m) => escolhidos.has(m.txidHex));
 }
 
 /**
