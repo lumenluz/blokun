@@ -38,6 +38,7 @@ function cenario(nome, r) {
     case 'pequenos':    add(190, 150, 800); add(2, 40_000, 60_000); return { mineiros: m, redeForaDaPool: 400_000, latencia: [0.2, 2] };
     case 'entra-e-sai': add(20, 300, 20_000); add(30, 300, 20_000, { meioPeriodo: true }); return { mineiros: m, redeForaDaPool: 250_000, latencia: [0.2, 2] };
     case 'latencia':    add(40, 150, 50_000); return { mineiros: m, redeForaDaPool: 300_000, latencia: [3, 15] };
+    case 'celulares':   add(3, 4_000, 60_000); add(3, 4, 25); return { mineiros: m, redeForaDaPool: 60_000, latencia: [0.2, 2] };
     case 'dominante':   return {
       mineiros: [{ hs: 950_000 }, { hs: 50_000 }], redeForaDaPool: 0,
       latencia: [0.2, 2], tempoBloco: 360, tamanhoLista: TAMANHO_LISTA,
@@ -51,7 +52,7 @@ const ativo = (mi, t) => !mi.meioPeriodo || ((t / 3600 + mi.fase) % 24) < 8;
 
 // ---------------------------------------------------------------- simulação
 
-export async function simular({ nome, dias = 10, semente = 1, silencioso = false }) {
+export async function simular({ nome, dias = 10, semente = 1, silencioso = false, semDescarte = false }) {
   const r = rng(semente * 7919 + nome.length);
   const { mineiros, redeForaDaPool, latencia, tempoBloco = 600, tamanhoLista = 255 } = cenario(nome, r);
   mineiros.forEach((mi, i) => { mi.id = i; mi.n = 0; mi.trabalho = 0; mi.recebido = 0n; mi.partes = 0; mi.fase = r() * 24; });
@@ -80,6 +81,7 @@ export async function simular({ nome, dias = 10, semente = 1, silencioso = false
       ehEnderecoTaxa: (k) => chavesTaxa.has(k),
       enderecoTaxa,
       agora: () => relogio,
+      semDescarte: () => semDescarte,
     },
   });
 

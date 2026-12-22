@@ -7,6 +7,7 @@
 //   jaPago(chaveHex, header)  → true se o endereço já recebeu saída na cadeia principal até header.prev (regra 7)
 //   ehEnderecoTaxa(chaveHex)  → true se o endereço está na lista da taxa (ninguém minera para ele)
 //   enderecoTaxa(header)      → { tipo, addr } da taxa da vez (lista publicada)
+//   semDescarte(header)       → true quando o bloco já está na regra 2 da pool (regra.js)
 //   agora()                   → relógio em segundos
 
 import { bytesEqual, concatBytes, toHex, textEncoder } from '../core/bytes.js';
@@ -148,6 +149,7 @@ export class CadeiaDePartes {
       semDono,
       taxa: this.ctx.enderecoTaxa(header),
       semente: await sementeSorteio(header.prev, meta.anterior),
+      semDescarte: this.ctx.semDescarte?.(header) ?? false,
     });
   }
 

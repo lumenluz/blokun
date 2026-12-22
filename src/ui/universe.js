@@ -18,6 +18,7 @@ import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
 import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_BATCH_COUNT, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
+import { ALTURA_REGRA_2, REGRA_POOL } from '../pool/regra.js';
 import { derivarListaDaPool, exportarEnderecosDeMineracao, lerEnderecosExportados, LIMITE_RESTAURACAO } from './mining-addresses.js';
 
 const TAU=Math.PI*2;
@@ -206,11 +207,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     linuxMinerDownloadHash ? createCloudShortcut() : '') : null;
   const mainAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
   const walletAddressStatus = h('div', { class: 'mining-address-status', hidden: true, role: 'status' });
-  const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, mainAddressStatus, poolDownloadShortcut);
+  const minerUpdate = createMinerUpdate();
+  const miningActions = h('div', { class: 'universe-mining-actions' }, mineState, rewardState, mainAddressStatus, minerUpdate.element, poolDownloadShortcut);
   let ultimoArquivo, problemaEnderecos = '';
 
   function paintAddressStatus() {
     const owner = wallet.state;
+    minerUpdate.paint();
     const lines = owner.pcMiningAddresses;
     const tamanho = owner.pcMiningExportSize ?? MINING_ADDRESS_COUNT;
     if (Array.isArray(lines) && !wallet.locked && (ultimoArquivo?.lines !== lines || ultimoArquivo.tamanho !== tamanho || ultimoArquivo.tip !== chain.tip)) {
@@ -464,6 +467,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const file = ['# Blokun · endereços públicos de mineração', ...lines];
       if (base) {
         downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
+        owner.pcMinerRegra = REGRA_POOL;
         const nextStep = t('Extraia o ZIP e abra minerar-pool.cmd.');
         if (note) note.textContent = nextStep;
         else toast(nextStep, 'ok');
@@ -480,6 +484,32 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       button.removeAttribute('aria-busy');
       if (!withProgram) button.textContent = t('Baixar endereços (enderecos.txt)');
     }
+  }
+
+  // Quem já baixou o minerador ou copiou o comando antes da regra atual da pool: o programa antigo não avisa sozinho.
+  function createMinerUpdate() {
+    const text = h('p', {});
+    const action = (icon, label, run) => {
+      const button = h('button', { type: 'button' }, icon, label);
+      button.addEventListener('click', () => run(button));
+      return button;
+    };
+    const element = h('section', { class: 'miner-update', hidden: true, 'aria-label': t('Atualize seu minerador') },
+      h('b', {}, t('Atualize seu minerador')), text,
+      h('div', { class: 'miner-update-actions' },
+        poolDownloadHash ? action(svgIcon('download', 14), t('Baixar de novo'), button => downloadPcMiner(button, true)) : '',
+        linuxMinerDownloadHash ? action(svgIcon('copy', 14), t('Copiar comando da nuvem'), button => prepareServerCommand(button, null)) : '',
+        action('', t('Já atualizei'), () => { if (wallet.locked) return; wallet.state.pcMinerRegra = REGRA_POOL; wallet.save(); paint(); })));
+    function paint() {
+      const owner = wallet.state;
+      element.hidden = wallet.locked || !owner.pcMiningAddresses?.length || (owner.pcMinerRegra ?? 1) >= REGRA_POOL;
+      if (element.hidden) return;
+      const message = chain.height + 1 < ALTURA_REGRA_2
+        ? t('Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.', { height: number(ALTURA_REGRA_2) })
+        : t('Seu programa do PC ou da nuvem é antigo e já não divide com a pool. Baixe de novo ou copie o comando novo.');
+      if (text.textContent !== message) text.textContent = message;
+    }
+    return { element, paint };
   }
 
   function createCloudShortcut() {
@@ -537,6 +567,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const copied = !download && (await clipboard || await copyText(text, { notify: false }));
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
+      owner.pcMinerRegra = REGRA_POOL;
       wallet.save();
       paintAddressStatus();
       if (download) {

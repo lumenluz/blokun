@@ -25,8 +25,8 @@ export class PoolSessao {
    * @param {(max:number, min:number) => Promise<{tipo:number, addr:Uint8Array}[]>} o.novosEnderecos
    * @param {{get(k), set(k,v)}} o.guarda  onde guardar a lista atual (localStorage / arquivo)
    */
-  constructor({ chain, sk, novosEnderecos, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null }) {
-    Object.assign(this, { chain, sk, novosEnderecos, guarda, relays, aoMudar, taxaTexto, taxaImpressao });
+  constructor({ chain, sk, novosEnderecos, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null, alturaRegra2 }) {
+    Object.assign(this, { chain, sk, novosEnderecos, guarda, relays, aoMudar, taxaTexto, taxaImpressao, alturaRegra2 });
     this.minhas = 0;          // partes minhas aceitas nesta sessão
     this.blocosAchados = 0;   // blocos da pool achados por este aparelho
     this.raizes = new Set(guarda.get('pool.raizes') ?? []);
@@ -35,7 +35,7 @@ export class PoolSessao {
   async iniciar() {
     if (!this.taxaTexto && !POOL_LIGADA()) throw new Error('A pool ainda não está disponível nesta versão');
     const { lista } = this.taxaTexto ? await carregarListaTaxa(this.taxaTexto, this.taxaImpressao) : await carregarListasTaxa(TAXA_PARTES());
-    this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista });
+    this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista, alturaRegra2: this.alturaRegra2 });
     this.cadeia = new CadeiaDePartes({ limite: (1n << 256n) - 1n, contexto: this.ctx });
     this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, aoMudar: () => this.aoMudar() });
     this.relay.start();

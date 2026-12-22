@@ -857,4 +857,10 @@ export const translations = [
   ["Faça uma busca adicional se faltar um pagamento depois da sincronização.", "Run an extra scan if a payment is missing after syncing.", "Haz una búsqueda adicional si falta un pago tras sincronizar."],
   ["Segurança e backup", "Security and backup", "Seguridad y respaldo"],
   ["Gera 150 endereços públicos desta carteira. Use em ordem: cada endereço recebe uma vez.", "Generates 150 public addresses for this wallet. Use them in order, one payment per address.", "Genera 150 direcciones públicas de esta cartera. Úsalas en orden, un pago por dirección."],
+  ["Atualize seu minerador", "Update your miner", "Actualiza tu minero"],
+  ["Baixar de novo", "Download again", "Descargar de nuevo"],
+  ["Copiar comando da nuvem", "Copy cloud command", "Copiar comando de la nube"],
+  ["Já atualizei", "I already updated", "Ya actualicé"],
+  ["Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.", "Replace the program on your PC or in the cloud before block #{height} to keep sharing with the pool.", "Cambia el programa de tu PC o de la nube antes del bloque #{height} para seguir compartiendo con la pool."],
+  ["Seu programa do PC ou da nuvem é antigo e já não divide com a pool. Baixe de novo ou copie o comando novo.", "The program on your PC or in the cloud is an old version and no longer shares with the pool. Download it again or copy the new command.", "El programa de tu PC o de la nube es de una versión antigua y ya no comparte con la pool. Descárgalo de nuevo o copia el nuevo comando."],
 ];

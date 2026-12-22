@@ -1144,4 +1144,10 @@ export const zhHansTranslations = [
   ["Faça uma busca adicional se faltar um pagamento depois da sincronização.", "若同步后仍缺少付款，请再次扫描。"],
   ["Segurança e backup", "安全与备份"],
   ["Gera 150 endereços públicos desta carteira. Use em ordem: cada endereço recebe uma vez.", "生成此钱包的 150 个公开地址。请按顺序使用，每个地址收款一次。"],
+  ["Atualize seu minerador", "请更新矿工程序"],
+  ["Baixar de novo", "重新下载"],
+  ["Copiar comando da nuvem", "复制云端命令"],
+  ["Já atualizei", "我已更新"],
+  ["Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.", "请在区块 #{height} 之前更换您电脑或云端的程序，以继续与矿池共享收益。"],
+  ["Seu programa do PC ou da nuvem é antigo e já não divide com a pool. Baixe de novo ou copie o comando novo.", "您电脑或云端的程序是旧版本，已不再与矿池共享收益。请重新下载或复制新命令。"],
 ];

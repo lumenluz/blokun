@@ -18,6 +18,7 @@ import { NET } from '../src/core/params.js';
 import { enderecosInsuficientes, notificarEnderecos, PAUSA_ENDERECOS } from '../src/pool/enderecos.js';
 import { decodeLista } from '../src/pool/parte.js';
 import { PoolSessao } from '../src/pool/sessao.js';
+import { REGRA_POOL } from '../src/pool/regra.js';
 import { NostrSync } from '../src/transport/nostr.js';
 import { blockRecord, readBlockRecords, verifyBootstrap } from './chain-bootstrap.mjs';
 import { applyRelayHistory, readRelayHistory } from './relay-history.mjs';
@@ -47,6 +48,19 @@ const stateFile = join(stateDir, 'estado.json');
 const chainFile = join(stateDir, 'cadeia.bin');
 const bootstrapFile = join(dir, 'cadeia-inicial.bin');
 const lockFile = join(stateDir, 'minerador.lock');
+
+// Aviso de versão: o site publica o número da regra atual da pool. Sem internet ou sem resposta, segue minerando.
+const SITE = 'https://blokun.org';
+async function conferirVersao() {
+  try {
+    const resposta = await fetch(SITE + '/version.json?t=' + Math.floor(Date.now() / 60_000), { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const { regraPool } = await resposta.json();
+    if (Number.isSafeInteger(regraPool) && regraPool > REGRA_POOL) {
+      log('ATENÇÃO: há uma versão nova do minerador e a regra da pool mudou.');
+      log('PC: abra ' + SITE + ' e baixe o minerador de novo. Nuvem: copie o comando novo em ' + SITE + ' e cole no servidor.');
+    }
+  } catch { /* o aviso nunca interrompe a mineração */ }
+}
 
 function log(text) {
   console.log(new Date().toLocaleTimeString('pt-BR') + '  ' + text);
@@ -390,6 +404,8 @@ async function mine(addresses) {
   }
 
   setInterval(() => { void refresh(); }, 750);
+  void conferirVersao();
+  setInterval(() => { void conferirVersao(); }, 30 * 60_000).unref();
   let sample = { at: Date.now(), hashes: 0 };
   setInterval(() => {
     const now = Date.now();
