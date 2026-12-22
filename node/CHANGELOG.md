@@ -8,6 +8,11 @@ Reorganisation cost. The protocol and consensus rules are unchanged.
   the old branch and applies the new one instead of rebuilding the UTXO set from genesis (20,000 blocks: 697 ms →
   5.8 ms for 3 blocks). Deeper ones fall back to the full rebuild. Opt-in hook `Chain.incrementalReorg` (the app does
   not use it). Differential test against the full rebuild over random histories (`node/test/reorg.test.mjs`).
+* **One-time keys re-checked at the last moment.** If another copy of the wallet (same phrase) spends a key while a
+  payment is being built, the payment is refused; before, both could be signed with the same one-time key. The periodic
+  scan of used keys now runs behind the wallet lock (`node/test/wallet-lock.test.mjs`).
+* **The offline signer proves the change output** (derives its key), lists the rest as `PAYMENT` with the total leaving
+  the wallet, and has `-dryrun`.
 * **`relay2.blokun.org` removed from the default relays.** That server was retired in December 2026.
 
 ## 0.7.0 — 19 Dec 2026

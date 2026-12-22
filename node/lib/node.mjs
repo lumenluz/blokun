@@ -144,8 +144,9 @@ export class BlokunNode {
       let fullScan = false;
       this.#every(30_000, () => {
         if (!this.synced) return;
-        this.wallet.syncUsedFromChain(fullScan ? this.chain.height - 500 : 0);
+        const from = fullScan ? this.chain.height - 500 : 0;
         fullScan = true;
+        return this.wallet.syncUsed(from);
       });
     }
   }

@@ -394,9 +394,23 @@ try {
     const retarget = async (b, edit) => { const { tx: x } = decodeTx(fromHex(b.unsigned)); edit(x); b.unsigned = toHex(encodeTx(x)); b.txid = toHex(await txidOf(x)); };
     await refuse('high-fee', (b) => retarget(b, (x) => { x.outputs[0].value -= 50_000_000; b.fee = Number(b.fee) + 50_000_000; }), /above -maxfee/);
     await refuse('pays-input-address', (b) => retarget(b, (x) => { x.outputs[0].addr = decodeAddress(net, b.inputs[0].address).addr; }), /input address/);
+    // A package whose "change" was redirected shows no verified change: the person sees the whole amount leaving.
+    const { tx: stolen } = decodeTx(fromHex(pkg.unsigned));
+    for (const o of stolen.outputs) if (toHex(o.addr) !== decodeAddress(net, to).hex) o.addr = new Uint8Array(32).fill(3);
+    const fake = { ...pkg, unsigned: toHex(encodeTx(stolen)), txid: toHex(await txidOf(stolen)) };
+    writeFileSync(join(dir, 'fake.json'), JSON.stringify(fake));
+    const f = signer('sign', `-in=${join(dir, 'fake.json')}`, `-out=${join(dir, 'fake-out.json')}`, '-dryrun');
+    check(f.status === 0 && !/change, verified/.test(f.stdout) && /total leaving this wallet: 20(\.0+)? BLUN/.test(f.stdout), f.stdout + f.stderr);
+    check(!existsSync(join(dir, 'fake-out.json')), 'dry run signs nothing');
     writeFileSync(join(dir, 'u.json'), JSON.stringify(pkg));
     const s = signer('sign', `-in=${join(dir, 'u.json')}`, `-out=${join(dir, 's.json')}`, '-yes');
     check(s.status === 0 && /values proven from prevtxs/.test(s.stdout), s.stderr + s.stdout);
+    // The signer proves which output is change (its own key) instead of trusting the package.
+    const lines = s.stdout.split('\n').filter((l) => l.includes('BLUN →'));
+    const back = lines.filter((l) => !l.includes(to));
+    check(lines.length === 2 && back.length === 1, `one payment and one change: ${s.stdout}`);
+    check(/change, verified: signer key \d+/.test(back[0]) && /PAYMENT/.test(lines.find((l) => l.includes(to))), s.stdout);
+    check(/total leaving this wallet: 5(\.0+)? BLUN \+ fee/.test(s.stdout), s.stdout);
     const signed = JSON.parse(readFileSync(join(dir, 's.json'), 'utf8'));
     const sub = await cold.rpc('blokun_submitsigned', signed.txid, signed.hex);
     check(sub.state === 'mempool', JSON.stringify(sub));
