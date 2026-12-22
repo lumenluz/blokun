@@ -53,7 +53,7 @@ process.on('exit', (code) => {
 function timed(method, ms) { const l = latency.get(method) ?? []; l.push(ms); latency.set(method, l); }
 
 // ------------------------------------------------------------------ network
-const relay = await startRelay({ ratePerMinute: RELAY_MODE === 'production' ? null : 100_000 });
+const relay = await startRelay({ ratePerMinute: process.env.LIMITE ? Number(process.env.LIMITE) : RELAY_MODE === 'production' ? null : 100_000 });
 const nodes = [];
 const spawnNode = async (o) => { const n = await startNode(o); nodes.push(n); return n; };
 const miner = await spawnNode({ relays: [relay.url], name: 'miner', args: ['-spendminconf=1', '-keypool=200'] });
