@@ -1,4 +1,4 @@
-# Blokun · relay (Cloudflare Workers + Durable Objects SQLite, plano gratuito)
+# Blokun · relay (Cloudflare Workers + Durable Objects SQLite)
 name = "blokun-relay"
 main = "dist/worker.js"
 compatibility_date = "2026-12-01"
@@ -7,15 +7,23 @@ compatibility_date = "2026-12-01"
 name = "RELAY"
 class_name = "Relay"
 
+[[durable_objects.bindings]]
+name = "VERIFY_POW"
+class_name = "RelayPow"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Relay"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RelayPow"]
 
 [[routes]]
 pattern = "relay.blokun.org"
 custom_domain = true
 
-# Plano pago (Workers Paid, desde 17/12/2026): a pool também roda aqui, conferindo o Argon2id de cada parte.
+# Workers Paid: a conferência Argon2id usa objetos separados para blocos e pool.
 [vars]
 POOL = "1"
 NET_TAG = "blokun-1"

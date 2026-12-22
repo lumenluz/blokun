@@ -18,25 +18,64 @@ import { unlinkSync } from 'node:fs';
 
 const MAX_BATCH = 1000;
 
-function parseCidr(spec) {
-  const [ip, bits] = spec.split('/');
-  if (ip.includes(':')) return { v6: true, ip: ip.toLowerCase(), bits: bits === undefined ? 128 : Number(bits) };
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) throw new Error(`bad rpcallowip ${spec}`);
-  const n = ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
-  const b = bits === undefined ? 32 : Number(bits);
-  if (!Number.isInteger(b) || b < 0 || b > 32) throw new Error(`bad rpcallowip ${spec}`);
-  return { v6: false, n, mask: b === 0 ? 0 : (0xffffffff << (32 - b)) >>> 0 };
+// IPv6 text → 128-bit BigInt (null when invalid). Accepts "::" compression and a trailing dotted IPv4.
+function v6ToBig(text) {
+  let ip = String(text).toLowerCase();
+  const zone = ip.indexOf('%'); if (zone >= 0) ip = ip.slice(0, zone);
+  if (!/^[0-9a-f:.]+$/.test(ip) || (ip.match(/::/g) || []).length > 1) return null;
+  const lastColon = ip.lastIndexOf(':');
+  if (ip.slice(lastColon + 1).includes('.')) {
+    const v4 = v4ToInt(ip.slice(lastColon + 1));
+    if (v4 === null) return null;
+    ip = ip.slice(0, lastColon + 1) + (v4 >>> 16).toString(16) + ':' + (v4 & 0xffff).toString(16);
+  }
+  const [head, rest] = ip.includes('::') ? ip.split('::') : [ip, null];
+  const a = head ? head.split(':') : [];
+  const b = rest === null ? [] : (rest ? rest.split(':') : []);
+  if (rest !== null && a.length + b.length > 7) return null;
+  const groups = rest === null ? a : [...a, ...Array(8 - a.length - b.length).fill('0'), ...b];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n);
 }
 
-function allowed(rules, remote) {
-  let ip = String(remote || '');
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
-  if (ip === '::1') return rules.some((r) => (r.v6 && r.ip === '::1') || (!r.v6 && r.n === 0x7f000001));
-  if (ip.includes(':')) return rules.some((r) => r.v6 && r.ip === ip);
-  const p = ip.split('.').map(Number);
-  const n = ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
-  return rules.some((r) => !r.v6 && ((n & r.mask) >>> 0) === ((r.n & r.mask) >>> 0));
+function v4ToInt(ip) {
+  const parts = String(ip).split('.');
+  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return null;
+  return parts.reduce((acc, p) => ((acc << 8) | Number(p)) >>> 0, 0);
+}
+
+const V6_MASK_ALL = (1n << 128n) - 1n;
+
+export function parseCidr(spec) {
+  const [ip, bits, extra] = String(spec).split('/');
+  if (extra !== undefined || (bits !== undefined && !/^\d{1,3}$/.test(bits))) throw new Error(`bad rpcallowip ${spec}`);
+  if (ip.includes(':')) {
+    const n = v6ToBig(ip);
+    const b = bits === undefined ? 128 : Number(bits);
+    if (n === null || b > 128) throw new Error(`bad rpcallowip ${spec}`);
+    const mask = b === 0 ? 0n : (V6_MASK_ALL << BigInt(128 - b)) & V6_MASK_ALL;
+    return { v6: true, n: n & mask, mask };
+  }
+  const n = v4ToInt(ip);
+  const b = bits === undefined ? 32 : Number(bits);
+  if (n === null || b > 32) throw new Error(`bad rpcallowip ${spec}`);
+  const mask = b === 0 ? 0 : (0xffffffff << (32 - b)) >>> 0;
+  return { v6: false, n: (n & mask) >>> 0, mask };
+}
+
+/** True when `remote` (socket address) falls inside one of the rules. IPv4-mapped IPv6 is matched as IPv4. */
+export function allowed(rules, remote) {
+  const ip = String(remote || '');
+  if (ip.includes(':')) {
+    const n = v6ToBig(ip);
+    if (n === null) return false;
+    if ((n >> 32n) === 0xffffn) return allowed(rules, [24n, 16n, 8n, 0n].map((s) => Number((n >> s) & 0xffn)).join('.'));
+    if (n === 1n && rules.some((r) => !r.v6 && r.n === 0x7f000001)) return true; // ::1 with only 127.0.0.1 allowed
+    return rules.some((r) => r.v6 && (n & r.mask) === r.n);
+  }
+  const n = v4ToInt(ip);
+  if (n === null) return false;
+  return rules.some((r) => !r.v6 && ((n & r.mask) >>> 0) === r.n);
 }
 
 const digest = (s) => createHash('sha256').update(s).digest();
@@ -51,7 +90,7 @@ export const READ_METHODS = new Set([
   'getrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'validateaddress', 'getconnectioncount', 'getpeerinfo',
   'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'getaddressinfo', 'getbalance',
   'getunconfirmedbalance', 'getbalances', 'listunspent', 'listtransactions', 'listsinceblock', 'gettransaction',
-  'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth',
+  'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth', 'blokun_walletrestore', 'blokun_signerreservations',
 ]);
 export const SEND_METHODS = new Set([
   'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_createunsigned', 'blokun_submitsigned',
@@ -78,7 +117,8 @@ export class RpcServer {
    * @param {object} o
    * @param {Record<string, {fn: Function, params: string[]}>} o.methods
    */
-  constructor({ methods, bind, port, user, password, cookieFile, allowIps, maxBody, workQueue, log, health, auth = [] }) {
+  constructor({ methods, bind, port, user, password, cookieFile, allowIps, maxBody, workQueue, batchBudgetMs = 30_000, log, health, auth = [] }) {
+    this.batchBudgetMs = batchBudgetMs;
     this.auth = auth;
     this.methods = methods;
     this.bind = bind;
@@ -165,8 +205,14 @@ export class RpcServer {
       }
       if (Array.isArray(parsed)) {
         if (!parsed.length || parsed.length > MAX_BATCH) return this.#reply(res, 200, { result: null, error: { code: RPC.INVALID_REQUEST, message: `Batch must have 1 to ${MAX_BATCH} calls` }, id: null });
+        // One HTTP request holds one work-queue slot, so a batch gets a time budget: calls that would start after
+        // -rpcbatchbudget ms are refused (each with its own error, ids kept) instead of holding the node for minutes.
         const out = [];
-        for (const call of parsed) out.push((await this.#call(call, role)).body);
+        const deadline = Date.now() + this.batchBudgetMs;
+        for (const call of parsed) {
+          if (Date.now() > deadline) { out.push(this.#budgetError(call)); continue; }
+          out.push((await this.#call(call, role)).body);
+        }
         return this.#reply(res, 200, out);
       }
       const { status, body: reply } = await this.#call(parsed, role);
@@ -175,6 +221,12 @@ export class RpcServer {
       this.log('error', `RPC internal error: ${e.stack || e.message}`);
       return this.#reply(res, 500, { result: null, error: { code: RPC.INTERNAL_ERROR, message: 'Internal error' }, id: null });
     } finally { this.active--; }
+  }
+
+  #budgetError(call) {
+    const id = call?.id instanceof RawNumber ? JSON.rawJSON(call.id.source) : (call?.id ?? null);
+    const error = { code: RPC.MISC_ERROR ?? -1, message: `Batch time budget exceeded (${this.batchBudgetMs} ms): call not run, send it again` };
+    return call?.jsonrpc === '2.0' ? { jsonrpc: '2.0', error, id } : { result: null, error, id };
   }
 
   #readBody(req) {

@@ -483,6 +483,9 @@ body.universe-open #app>.top{visibility:hidden;pointer-events:none;height:0;padd
 .balance-sync[hidden]{display:none}
 .balance-sync i{width:12px;height:12px;border:1.5px solid #c6b79a4d;border-top-color:currentColor;border-radius:50%;animation:spin .8s linear infinite}
 .balance-sync-label{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.server-command-dialog{width:min(36rem,calc(100% - 2rem));box-sizing:border-box;padding:1.25rem;background:#15181c;color:#e1dbce;border:1px solid #49443a;border-radius:14px}
+.server-command-dialog::backdrop{background:#0009}
+.server-command-dialog textarea{width:100%;box-sizing:border-box;font:inherit;font-family:var(--mono);resize:vertical}
 @media(prefers-reduced-motion:reduce){.balance-sync i{animation:none;border-color:currentColor}}
 .universe-network{font-size:10px;line-height:1.5;max-width:150px}
 .universe-dock{position:absolute;bottom:max(10px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(530px,calc(100% - 36px));display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;z-index:3}
@@ -728,12 +731,34 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 
 
 /* Persistent universe: the wallet unfolds without leaving the scene. */
-.universe-live .universe-wallet{position:absolute;z-index:9;top:var(--universe-top);right:var(--universe-panel-edge);max-height:var(--universe-panel-height);width:min(360px,var(--universe-panel-width));overflow:auto;overscroll-behavior:contain;background:linear-gradient(145deg,#2c2e30,#14171a 62%);border-radius:28px;padding:clamp(12px,4vw,20px);box-shadow:0 18px 70px #0009,inset 0 1px 0 #d9cdb52b;animation:enter .25s ease;pointer-events:auto}
+.universe-live .universe-wallet{position:absolute;z-index:9;top:var(--universe-top);right:var(--universe-panel-edge);max-height:var(--universe-panel-height);width:min(360px,var(--universe-panel-width));display:flex;flex-direction:column;overflow:hidden;background:linear-gradient(145deg,#2c2e30,#14171a 62%);border-radius:28px;padding:clamp(12px,4vw,20px);box-shadow:0 18px 70px #0009,inset 0 1px 0 #d9cdb52b;animation:enter .25s ease;pointer-events:auto}
 .universe-wallet[hidden],.wallet-security [hidden]{display:none!important}
-.universe-wallet>header{display:flex;align-items:center;gap:10px;color:#d9cdb5}
+.universe-wallet>header{display:flex;align-items:center;gap:10px;color:#d9cdb5;flex:none}
 .universe-wallet>header b{font:400 17px var(--sans);flex:1}
 .universe-wallet .wallet-close{width:44px;height:44px;border-radius:15px;font-size:25px}
-.universe-wallet-content{display:grid;gap:16px}
+.universe-wallet-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.wallet-overview{display:grid;gap:16px;padding:0 1px 4px}
+.wallet-overview[hidden],.wallet-tools[hidden],.wallet-project-link[hidden],.release-notice[hidden]{display:none}
+.wallet-tools{min-width:0;display:grid;gap:12px;padding:12px 1px 4px}
+.wallet-tools h3{font:500 16px/1.25 var(--sans);color:#e8dfce;margin:0}
+.wallet-menu-grid{display:grid;gap:6px}
+.wallet-menu-stack{display:grid;gap:8px;min-width:0}
+.wallet-menu-action,.wallet-menu-toggle,.wallet-menu-back{display:flex;align-items:center;gap:10px;min-height:44px;min-width:0;text-align:left;font:500 13px/1.3 var(--sans);color:#e1d9ca;cursor:pointer}
+.wallet-menu-action{width:100%;background:#121518a8;border:1px solid #b6a98a24;border-radius:12px;padding:8px 11px;overflow-wrap:anywhere}
+.wallet-menu-item{min-height:46px}
+.wallet-menu-action>.ico,.wallet-menu-action>.material-glyph{flex:none;color:#bfb395}
+.wallet-menu-action:hover,.wallet-menu-toggle:hover,.wallet-menu-toggle[aria-expanded="true"]{background:#36322a;border-color:#d0b87d5c}
+.wallet-menu-action:focus-visible,.wallet-menu-toggle:focus-visible,.wallet-menu-back:focus-visible{outline:2px solid #e7c27f;outline-offset:-2px}
+.wallet-menu-action:disabled{opacity:.6;cursor:default}
+.wallet-menu-action.danger{margin-top:6px;color:#e4a09b}
+.wallet-menu-back{justify-self:start;background:none;border:0;color:#bdaf91;padding:0 4px}
+.wallet-project-link{border-top:1px solid #c9baa628;padding-top:6px}
+.wallet-project-link .wallet-menu-action{font-size:12px;color:#c4baaa;background:transparent;border-color:transparent}
+.wallet-menu-footer{flex:none;border-top:1px solid #c9baa628;margin-top:10px;padding-top:8px}
+.wallet-menu-toggle{justify-content:center;width:100%;background:#232628;border:1px solid #c9baa631;border-radius:13px;letter-spacing:.02em}
+.release-notice{z-index:20;position:fixed;top:calc(env(safe-area-inset-top) + 55px);left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;width:max-content;max-width:calc(100% - 24px);padding:8px 12px;background:#191c20;color:#e0d2b5;border:1px solid #a994655c;border-radius:12px;box-shadow:0 8px 22px #0008;pointer-events:none}
+.release-notice b,.release-notice small{display:block;font:500 12px/1.4 var(--sans)}
+.release-notice small{color:#c0b7a7;font-size:11px}
 .wallet-summary{display:grid;gap:6px;padding:12px 0}
 .wallet-balance-line{display:flex;align-items:center;gap:6px;min-width:0}
 .wallet-balance{font:350 clamp(23px,7vw,36px) var(--sans);color:#eae6de;overflow-wrap:anywhere}
@@ -744,9 +769,6 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 .wallet-secret-warning{font-size:10px;text-align:center;margin:0}
 .wallet-security .phrase{width:100%;max-width:100%;grid-template-columns:repeat(3,minmax(0,1fr));padding:7px;gap:6px}
 .wallet-security .phrase span{min-width:0;overflow-wrap:anywhere;font-size:11px}
-.wallet-security .wallet-advanced summary,.wallet-history summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:center;min-height:44px;color:#bcb5a8}
-.wallet-security .wallet-advanced summary::-webkit-details-marker,.wallet-history summary::-webkit-details-marker{display:none}
-.wallet-history summary{font-size:12px}
 .wallet-activity{display:grid;gap:6px}
 .wallet-entry{display:flex;align-items:center;gap:10px;min-height:44px;width:100%;text-align:left;background:#10131670;border:0;border-radius:12px;padding:8px;color:#e1d9ca;cursor:pointer}
 .wallet-entry span:not(.material-glyph){flex:1;font-size:11px}
@@ -1389,13 +1411,8 @@ body.single-return .top .net{font-size:10px}
 .genesis .device-link{font-size:12px;color:#8d8576;margin-top:6px}
 .tp-more{display:block;width:100%;margin-top:10px;padding:13px 14px;border:1px solid #e6b25f33;border-radius:14px;background:#e6b25f0d;color:#e6b25f;font:500 13px var(--sans);letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s}
 .tp-more:hover{background:#e6b25f1a;border-color:#e6b25f66}
-.wallet-miner-download-row{display:flex;align-items:center;gap:12px;margin:10px 0}
 .wallet-miner-note{margin:0;font:400 12.5px/1.5 var(--sans);color:#bcb8b0}
-.wallet-miner-download.material-command{
-  position:relative;width:52px;height:52px;min-width:52px;min-height:52px;flex:none;
-  padding:0;display:grid;place-items:center;border-radius:16px;
-}
-.wallet-miner-download[aria-busy=true]{opacity:.65;cursor:wait}
+.wallet-menu-action[aria-busy=true]{opacity:.65;cursor:wait}
 .wallet-miner-arrow{
   position:absolute;right:3px;bottom:3px;display:grid;place-items:center;
   width:18px;height:18px;border-radius:6px;color:#ede1c5;background:#272723;border:1px solid #c2ad7d52;
@@ -1548,6 +1565,21 @@ body.single-return .top .net{font-size:10px}
 }
 .universe-mining-actions>.universe-mine-state:empty{display:none}
 .universe-mining-actions:empty{display:none}
+.mining-address-status{font:500 11px/1.4 var(--sans);color:#c9c2b3}
+.mining-address-status.warning{color:#f0cd8d}
+.universe-mining-actions>.mining-address-status{max-width:34ch;text-align:center}
+.miner-update{display:grid;gap:7px;box-sizing:border-box;width:min(340px,calc(100vw - 32px));margin-top:14px;padding:11px 12px 5px;border-radius:14px;background:#14161af2;box-shadow:inset 0 0 0 1px #f0cd8d52,0 12px 34px #0008;text-align:center;pointer-events:auto}
+.miner-update[hidden],.universe-live.wallet-open .miner-update{display:none}
+.miner-update b{font:600 13px/1.3 var(--sans);color:#f0cd8d}
+.miner-update p{margin:0;font:400 12px/1.45 var(--sans);color:#d3cabb}
+.miner-update-actions{display:grid;grid-template-columns:auto auto;gap:0 6px}
+/* os botões do aviso são os mesmos dos atalhos: um de cada vez na tela */
+.universe-live .miner-update:not([hidden])+.universe-miner-shortcuts{display:none}
+.miner-update-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:0 6px;white-space:nowrap;border:0;border-radius:10px;background:#f0cd8d1f;color:#f3dfba;font:500 11.5px/1.2 var(--sans);cursor:pointer}
+.miner-update-actions button:last-child{grid-column:1/-1;min-height:34px;background:none;color:#a79f91}
+.miner-update-actions button:hover{background:#f0cd8d33}
+.miner-update-actions button:focus-visible{outline:2px solid #d5c7ac;outline-offset:2px}
+.miner-update-actions button[aria-busy=true]{opacity:.65;cursor:wait}
 .universe-live .universe-pool-download-shortcut{
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
   min-width:44px;min-height:44px;margin:32px 0 0;padding:0 6px;
@@ -1677,5 +1709,3 @@ body.single-return .top .net{font-size:10px}
 .nw-bar>i{display:block;height:100%;border-radius:4px;background:#e7c27f}
 @media(max-width:600px){.nw-rich-row{grid-template-columns:24px minmax(0,1fr) auto;gap:8px}.nw-rich-row .nw-bar,.nw-rich-row small{display:none}}
 .tp-note{margin:0;color:#8f918e;font:400 12px/1.5 var(--sans)}
-.wallet-miner-text{display:grid;gap:2px;min-width:0}
-.wallet-miner-title{font:600 13px/1.3 var(--sans);color:#e6dcc6;letter-spacing:.01em}

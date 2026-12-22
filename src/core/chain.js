@@ -55,6 +55,9 @@ export class Chain {
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
+    this.assumeValid = null; // (hex, bytes) → bool: blokund only, see _addBlock
+    this.incrementalReorg = false; // blokund: reorganiza desfazendo/aplicando só os blocos do desvio (_rebuild)
+    this.undoDepth = 1000;         // blocos do topo que guardam dados de desfazer; desvio mais fundo → reconstrução completa
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -239,7 +242,9 @@ export class Chain {
     const merkle = await merkleRoot(txs.map((t) => t.txid));
     if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
     if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
-    {
+    // Assinaturas: sempre conferidas, exceto ao recarregar (trusted) um bloco que o próprio nó já validou por
+    // completo e cujos bytes conferem com o registro dele (assumeValid, só no blokund; o app não usa).
+    if (!(trusted && this.assumeValid && await this.assumeValid(hex, bytes))) {
       const sigErr = await this._checkSigs(txs);
       if (sigErr) return { status: 'inválido', hex, reason: sigErr };
     }
@@ -358,14 +363,21 @@ export class Chain {
     return {
       fees,
       minted: Math.max(0, cbOut - fees),
-      commit: () => { for (const k of removed) utxo.delete(k); for (const [k, v] of added) utxo.set(k, v); },
+      commit: () => {
+        // undo: o estado anterior de cada chave tocada, para desfazer o bloco numa reorganização (incrementalReorg)
+        const undo = [];
+        for (const k of removed) { if (utxo.has(k)) undo.push([k, utxo.get(k)]); utxo.delete(k); }
+        for (const [k, v] of added) { undo.push([k, utxo.has(k) ? utxo.get(k) : undefined]); utxo.set(k, v); }
+        return undo;
+      },
     };
   }
 
   _connect(entry) {
     const r = this._apply(entry, this.utxo);
     if (r.err) { entry.invalidReason = r.err; return r.err; }
-    r.commit();
+    const undo = r.commit();
+    if (this.incrementalReorg) { entry.undo = { undo, minted: r.minted }; this._dropOldUndo(entry.height); }
     this.mined += r.minted;
     this.tipHex = entry.hex;
     this.best.push(entry.hex);
@@ -373,8 +385,64 @@ export class Chain {
     return null;
   }
 
-  /** Escolhe a cadeia válida mais pesada e reconstrói o UTXO do zero (usado em reorganizações). */
+  /**
+   * Reorganização incremental (só com incrementalReorg, no blokund): desfaz os blocos da cadeia principal acima do
+   * ponto de desvio com os dados de desfazer de cada um e aplica os do novo ramo, em vez de refazer o UTXO desde a
+   * gênese. Mesmas escolhas e mesmo resultado que _rebuildFull (testes diferenciais: node/test/reorg.test.mjs);
+   * se faltar dado de desfazer em algum bloco, cai na reconstrução completa.
+   */
   _rebuild() {
+    if (!this.incrementalReorg || !this.best?.length || !this.utxo) return this._rebuildFull();
+    const oldBest = new Set(this.best);
+    for (;;) {
+      let cand = null;
+      for (const e of this.entries.values()) {
+        if (e.status !== 'valid') continue;
+        if (!cand || e.work > cand.work || (e.work === cand.work && e.seq < cand.seq)) cand = e;
+      }
+      // novo ramo: do candidato até o primeiro ancestral que já está na cadeia principal
+      const branch = [];
+      let f = cand;
+      while (f && this.best[f.height] !== f.hex) { branch.push(f); f = this.entries.get(f.prevHex); }
+      if (!f) return this._rebuildFull();
+      for (let h = this.best.length - 1; h > f.height; h--) if (!this.entries.get(this.best[h])?.undo) return this._rebuildFull();
+      // desfaz do topo até o ponto de desvio
+      for (let h = this.best.length - 1; h > f.height; h--) {
+        const e = this.entries.get(this.best[h]);
+        const { undo, minted } = e.undo;
+        for (let i = undo.length - 1; i >= 0; i--) { const [k, v] = undo[i]; if (v === undefined) this.utxo.delete(k); else this.utxo.set(k, v); }
+        this.mined -= minted;
+        for (const t of e.txs) this.txLoc.delete(t.txidHex);
+        e.undo = null;
+      }
+      this.best = this.best.slice(0, f.height + 1);
+      this.tipHex = f.hex;
+      // aplica o novo ramo; um bloco inválido é marcado e a escolha recomeça a partir do estado atual
+      let bad = null;
+      for (let i = branch.length - 1; i >= 0; i--) {
+        const e = branch[i];
+        const r = this._apply(e, this.utxo);
+        if (r.err) { bad = e; e.invalidReason = r.err; break; }
+        e.undo = { undo: r.commit(), minted: r.minted };
+        this._dropOldUndo(e.height);
+        this.mined += r.minted;
+        this.best.push(e.hex);
+        this.tipHex = e.hex;
+        for (const t of e.txs) this.txLoc.set(t.txidHex, e.height);
+      }
+      if (bad) { this._invalidate(bad); continue; }
+      this._disconnected = [];
+      const now = new Set(this.best);
+      for (const hex of oldBest) if (!now.has(hex)) {
+        const e = this.entries.get(hex);
+        if (e) for (const t of e.txs.slice(1)) this._disconnected.push(t.bytes);
+      }
+      return;
+    }
+  }
+
+  /** Escolhe a cadeia válida mais pesada e reconstrói o UTXO do zero (usado em reorganizações). */
+  _rebuildFull() {
     const oldBest = this.best ? new Set(this.best) : new Set();
     for (;;) {
       let cand = null;
@@ -390,7 +458,8 @@ export class Chain {
         if (e.height === 0) { e.txs[0].tx.outputs.forEach((o, i) => utxo.set(outKey(e.txs[0].txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: 0, coinbase: true })); continue; }
         const r = this._apply(e, utxo);
         if (r.err) { bad = e; e.invalidReason = r.err; break; }
-        r.commit();
+        const undo = r.commit();
+        if (this.incrementalReorg) e.undo = cand.height - e.height < this.undoDepth ? { undo, minted: r.minted } : null;
         mined += r.minted;
       }
       if (bad) { this._invalidate(bad); continue; }
@@ -404,10 +473,16 @@ export class Chain {
       this._disconnected = [];
       for (const hex of oldBest) if (!this.best.includes(hex)) {
         const e = this.entries.get(hex);
-        if (e) for (const t of e.txs.slice(1)) this._disconnected.push(t.bytes);
+        if (e) { e.undo = null; for (const t of e.txs.slice(1)) this._disconnected.push(t.bytes); }
       }
       return;
     }
+  }
+
+  /** Os dados de desfazer só valem perto do topo: o bloco a undoDepth da nova altura deixa de guardá-los. */
+  _dropOldUndo(height) {
+    const old = this.best[height - this.undoDepth];
+    if (old) { const e = this.entries.get(old); if (e) e.undo = null; }
   }
 
   _invalidate(entry) {

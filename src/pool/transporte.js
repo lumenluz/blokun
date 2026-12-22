@@ -8,8 +8,8 @@ import { makeEvent } from '../transport/nostr.js';
 
 export const KIND_PARTE = 4749;
 export const KIND_LISTA = 4750;
-// Cloudflare (plano pago, sempre no ar) primeiro; o servidor próprio fica de reserva. As partes vão para os dois.
-export const POOL_RELAYS = ['wss://relay.blokun.org', 'wss://relay2.blokun.org'];
+// Cloudflare (plano pago, sempre no ar). O servidor próprio relay2 foi desligado em 12/2026.
+export const POOL_RELAYS = ['wss://relay.blokun.org'];
 const PAGINA = 1000;
 // Começa com aproximadamente duas zonas de âncora; busca mais apenas se faltar encadeamento.
 const HISTORICO_PARTES = 1600;
@@ -371,8 +371,9 @@ export class PoolRelay {
   }
 
   /** Publica uma parte já aceita pela cadeia local. */
-  async publicarParte(bytes, hex, altura) {
+  async publicarParte(bytes, hex, altura, podeEnviar) {
     const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
+    if (podeEnviar && (!podeEnviar() || !this.conectado)) return false;
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
     this.minhasRecentes.set(ev.id, ev);
     if (this.minhasRecentes.size > 200) this.minhasRecentes.delete(this.minhasRecentes.keys().next().value);

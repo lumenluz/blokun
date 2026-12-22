@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       origem:
-        default: wss://relay2.blokun.org
+        description: Relay de onde copiar (wss://…)
+        required: true
       destino:
         default: wss://relay.blokun.org
       minutos:

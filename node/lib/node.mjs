@@ -1,5 +1,6 @@
 // blokund · the node: consensus chain + relay sync + wallet + history.
 
+import { VerifiedBlocks } from './verified.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -44,6 +45,12 @@ export class BlokunNode {
       this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
       await this.wallet.journal.acquireWriter();
     }
+    // Blocks this node validated before (signatures included) are not re-verified at load (see verified.mjs).
+    this.verified = new VerifiedBlocks(join(cfg.datadir, 'blocks', 'verified.json'), net.id, { ignore: cfg.reverify, log: this.log });
+    this.chain.assumeValid = (hex, bytes) => this.verified.check(hex, bytes);
+    // Reorganisations undo/redo only the blocks of the fork (last 1000 blocks keep undo data), not from genesis.
+    this.chain.incrementalReorg = true;
+    const t0 = Date.now();
     let lastLog = 0;
     await this.chain.init({
       onProgress: (done, total, phase) => {
@@ -53,6 +60,9 @@ export class BlokunNode {
     const pinned = GENESIS[net.name];
     if (pinned && this.chain.genesisHex !== pinned) throw new Error(`Genesis mismatch: computed ${this.chain.genesisHex}, expected ${pinned}. Consensus code differs from the network.`);
     this.log('info', `${net.label} · genesis ${this.chain.genesisHex.slice(0, 16)}… · height ${this.chain.height}`);
+    this.chain.assumeValid = null; // only for blocks loaded from disk; everything received from now on is verified
+    { const v = this.verified.stats; if (v.trusted || v.mismatch) this.log('info', `Loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s · ${v.trusted} blocks validated earlier by this node (signatures not re-checked), ${v.unknown + v.mismatch} verified in full${v.mismatch ? ` (${v.mismatch} changed on disk since they were validated)` : ''}`); }
+    try { this.verified.save(this.chain); } catch (e) { this.log('warn', `verified.json: ${e.message}`); }
 
     if (cfg.bootstrap && existsSync(cfg.bootstrap)) {
       try {
@@ -74,12 +84,13 @@ export class BlokunNode {
         if (this.wallet.journal.read().length) { passphrase = null; this.log('info', '-walletpassphrasefile ignored: the wallet already exists (it is only used to create a new one)'); }
       }
       await this.wallet.open({ create: true, restoreSeed, watchOnly: cfg.watchonly, passphrase, requireEncryption: cfg.requireEncryptedWallet });
-      if (this.wallet.exists) this.wallet.notePicks();
+      if (this.wallet.exists) await this.wallet.exclusive(() => this.wallet.notePicks());
       const wi = this.wallet.info();
       this.log('info', `Wallet: ${this.wallet.watchOnly ? 'watch-only' : this.wallet.encrypted ? 'encrypted (locked)' : 'hot (unencrypted)'} · ${wi.keys} keys · ${wi.intents} own transactions`);
     }
 
     this.chain.onChange((ev) => this.#onChain(ev));
+    this.#every(60_000, () => this.verified.save(this.chain));
     const kv = new KV(join(cfg.datadir, 'relays.json'));
     if (cfg.relays.length) {
       // A server verifies third-party payments on worker threads: a larger budget than the phone app.
@@ -93,6 +104,7 @@ export class BlokunNode {
         gapMs: cfg.publishGapMs,
       });
       this.sync.trackRelayBlocks = true; // per-relay view for networkHealth()
+      this.sync.claimWindow = cfg.relayClaimWindow ?? 3600;
       this.sync.start();
       this.log('info', `Relays: ${cfg.relays.join(', ')} · quorum ${cfg.minRelays}`);
     }
@@ -111,6 +123,22 @@ export class BlokunNode {
       afterSync.unref();
       this.timers.push(afterSync);
       this.#every(60_000, () => this.rebroadcast());
+      // Restored from the phrase: once synced and after -restorewait seconds of watching the relays' mempool,
+      // re-scan keys and used keys, then allow signing and addresses again (wallet.#needReconciled).
+      if (this.wallet.restorePending) {
+        this.log('warn', `Wallet restored from its phrase: payments and new addresses wait until the node is synced and has watched the network for ${cfg.restoreWait} s`);
+        this.restore = { since: null, reason: 'waiting for sync' };
+        this.#every(2_000, async () => {
+          if (!this.wallet.restorePending) return;
+          if (!this.synced) { this.restore = { since: null, reason: 'waiting for sync' }; return; }
+          const t = Math.floor(Date.now() / 1000);
+          this.restore.since ??= t;
+          if (t - this.restore.since < cfg.restoreWait) { this.restore.reason = `synced; watching the mempool (${cfg.restoreWait - (t - this.restore.since)} s left)`; return; }
+          const r = await this.wallet.reconcileRestore();
+          if (r.done) { this.restore.reason = null; this.log('info', `Restore reconciled at height ${this.chain.height}: signing and addresses enabled`); }
+          else if (this.restore.reason !== r.reason) { this.restore.reason = r.reason; this.log('warn', `Restore: ${r.reason}`); }
+        });
+      }
       // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
       // full scan once caught up, then the recent window every 30 s.
       let fullScan = false;
@@ -132,7 +160,8 @@ export class BlokunNode {
     if (ev.type === 'tx' && ev.txidHex) this.history?.noteSeen(ev.txidHex);
     if (ev.type === 'block' && ev.tipChanged) this.#noteTip();
     if (ev.type === 'block' && ev.tipChanged && this.wallet?.exists) {
-      try { this.wallet.notePicks(); } catch (e) { this.log('warn', `wallet picks: ${e.message}`); }
+      // Inside the wallet lock: a payment being signed must not see the picks change half-way.
+      this.wallet.exclusive(() => this.wallet.notePicks()).catch((e) => this.log('warn', `wallet picks: ${e.message}`));
     }
     if (ev.type === 'block' && ev.tipChanged && this.chain.tip.height % 100 === 0) this.log('info', `Height ${this.chain.height}`);
   }
@@ -159,7 +188,8 @@ export class BlokunNode {
    *   not_synced                   still downloading, or fewer connected relays than -minrelays
    *   relays_below_quorum          fewer connected relays than -minrelays
    *   tip_not_confirmed_by_quorum  fewer than -minrelays relays delivered our tip block (published by someone else)
-   *   behind_relays                a connected relay announced a higher block than our tip
+   *   behind_relays                a connected relay delivered a higher block than our tip, proven by its proof of work
+   *                                (the event's height tag alone never counts; see NostrSync._noteRelayClaim)
    *   stale_tip                    the tip is older than -maxtipage seconds
    *   clock                        the tip is more than 10 minutes ahead of this machine's clock
    *   recent_reorg                 a reorganisation of -reorgalertdepth blocks or more in the last -reorgalertwindow seconds
@@ -181,8 +211,9 @@ export class BlokunNode {
         const hasTip = up && !!seen && seen.digest === this.tipDigest.digest;
         if (up) connected++;
         if (hasTip) agreeing++;
-        if (up) maxSeen = Math.max(maxSeen, c.maxHeight ?? 0);
-        relays.push({ url: c.url, connected: up, has_tip: hasTip, max_height: c.maxHeight ?? null, last_message_age_s: c.lastMsg ? Math.round((Date.now() - c.lastMsg) / 1000) : null });
+        const claim = c.claim && !this.sync._claimExpired(c.claim) ? c.claim : null;
+        if (up && claim) maxSeen = Math.max(maxSeen, claim.height);
+        relays.push({ url: c.url, connected: up, has_tip: hasTip, max_height: claim ? claim.height : null, last_message_age_s: c.lastMsg ? Math.round((Date.now() - c.lastMsg) / 1000) : null });
       }
       const quorum = Math.max(1, cfg.minRelays);
       if (!this.synced) reasons.push('not_synced');
@@ -209,10 +240,10 @@ export class BlokunNode {
   /** True when the node has caught up with the best height reported by its relays. */
   get synced() {
     if (!this.sync) return true;
-    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.reportedHeight;
+    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.provenHeight();
   }
 
-  get headers() { return Math.max(this.chain.height, this.sync?.reportedHeight ?? 0); }
+  get headers() { return this.sync ? this.sync.provenHeight() : this.chain.height; }
 
   relayInfo() {
     if (!this.sync) return [];
@@ -286,6 +317,7 @@ export class BlokunNode {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.sync?.destroy();
+    try { if (this.chain && this.verified) this.verified.save(this.chain); } catch (e) { this.log('warn', `verified.json: ${e.message}`); }
     this.wallet?.close();
     await this.derivePool?.close().catch(() => {});
     this.blocks?.close();

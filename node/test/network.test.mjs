@@ -110,6 +110,62 @@ try {
     await pub.stop();
   });
 
+  // A relay (or anyone who can publish to it) controls the event's "h" tag. Before Etapa C a single forged event
+  // with h=999999999 made the exchange node "not synced" and "behind" forever (credits stopped by anyone).
+  await test('forged heights: an unproven h tag never counts; a real higher block does, then expires', async () => {
+    const { makeEvent, KIND_BLOCK } = await import('../../src/transport/nostr.js');
+    const sk = crypto.getRandomValues(new Uint8Array(32));
+    const tag = (await ex.rpc('blokun_status')).network;
+    const publish = async (url, tags, bytes) => {
+      const ev = await makeEvent(sk, KIND_BLOCK, [['t', tag], ...tags], Buffer.from(bytes).toString('base64'));
+      const ws = new WebSocket(url);
+      await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
+      const reply = await new Promise((ok) => { ws.onmessage = (m) => { const x = JSON.parse(m.data); if (x[0] === 'OK') ok(x); }; ws.send(JSON.stringify(['EVENT', ev])); setTimeout(() => ok(null), 5000); });
+      ws.close();
+      return reply;
+    };
+    const sha = async (b) => Buffer.from(await crypto.subtle.digest('SHA-256', b)).toString('hex');
+    const h0 = await height(ex);
+    const quiet = async () => { await new Promise((r) => setTimeout(r, 1500)); return health(ex); };
+    // (recent_reorg from the previous test may still be active; only the two reasons under test matter here.)
+    const base = await waitFor(async () => { const x = await health(ex); return !has(x, 'behind_relays') && !has(x, 'not_synced') ? x : false; }, { what: 'synced, not behind, before the forged events' });
+    check(base.relays_connected === 2, JSON.stringify(base));
+
+    // 1. Garbage block bytes with a huge height tag whose header does not meet the proof of work. Regtest's limit is
+    //    1 bit, so the bytes are drawn until the header hash's top bit is set (fails any target); on mainnet a
+    //    passing header costs as much as a real block at today's difficulty (that case is number 4 below).
+    let junk;
+    do junk = crypto.getRandomValues(new Uint8Array(400)); while (Buffer.from(await crypto.subtle.digest('SHA-256', junk.subarray(0, 81)))[0] < 0x80);
+    await publish(A.url, [['x', await sha(junk.subarray(0, 81))], ['h', '999999999']], junk);
+    // 2. A real block we already hold, republished by a stranger with an inflated height tag.
+    const real = Buffer.from(await ex.rpc('getblock', await ex.rpc('getblockhash', 3), 0), 'hex');
+    await publish(B.url, [['x', await ex.rpc('getblockhash', 3)], ['h', '888888888']], real);
+    // 3. Height tag whose x does not match the content.
+    await publish(A.url, [['x', 'ab'.repeat(32)], ['h', '777777777']], real);
+    let h = await quiet();
+    check(!has(h, 'behind_relays') && !has(h, 'not_synced'), `forged tags must not count: ${JSON.stringify(h.reasons)} height ${h.height} h0 ${h0} relays ${JSON.stringify(h.relays)}`);
+    check(h.relays.every((r) => r.max_height === null || r.max_height <= h0), JSON.stringify(h.relays));
+    const bi = await ex.rpc('getblockchaininfo');
+    check(bi.headers === bi.blocks && bi.initialblockdownload === false, `headers ${bi.headers} blocks ${bi.blocks}`);
+
+    // 4. A real block higher than our tip on a branch we cannot connect (its parents are not on any relay):
+    //    proven by its proof of work, so behind_relays and not_synced are raised…
+    const priv = await node({ relays: [], name: 'private-branch' });
+    await priv.rpc('blokun_generate', h0 + 3);
+    const top = await priv.rpc('getbestblockhash');
+    const topBytes = Buffer.from(await priv.rpc('getblock', top, 0), 'hex');
+    await priv.stop();
+    await publish(A.url, [['x', top], ['h', String(h0 + 3)]], topBytes);
+    h = await waitFor(async () => { const x = await health(ex); return has(x, 'behind_relays') ? x : false; }, { what: 'behind_relays from a proven block' });
+    check(!h.credit_safe && has(h, 'not_synced') && h.relays.find((r) => r.url === A.url).max_height === h0 + 3, JSON.stringify(h));
+    // …and the claim expires after -relayclaimwindow (default 3600 s), so one block cannot stop credits forever.
+    const now = Math.floor(Date.now() / 1000);
+    await ex.rpc('setmocktime', now + 3601);
+    h = await health(ex);
+    check(!has(h, 'behind_relays') && !has(h, 'not_synced'), `claim expired: ${JSON.stringify(h.reasons)}`);
+    await ex.rpc('setmocktime', 0);
+  });
+
   await test('a relay that goes down: below quorum, not synced, credit_safe false', async () => {
     await B.close();
     const h = await waitFor(async () => { const x = await health(ex); return has(x, 'relays_below_quorum') ? x : false; }, { what: 'relay down seen' });

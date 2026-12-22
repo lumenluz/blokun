@@ -7,6 +7,7 @@
 //   jaPago(chaveHex, header)  → true se o endereço já recebeu saída na cadeia principal até header.prev (regra 7)
 //   ehEnderecoTaxa(chaveHex)  → true se o endereço está na lista da taxa (ninguém minera para ele)
 //   enderecoTaxa(header)      → { tipo, addr } da taxa da vez (lista publicada)
+//   semDescarte(header)       → true quando o bloco já está na regra 2 da pool (regra.js)
 //   agora()                   → relógio em segundos
 
 import { bytesEqual, concatBytes, toHex, textEncoder } from '../core/bytes.js';
@@ -148,6 +149,7 @@ export class CadeiaDePartes {
       semDono,
       taxa: this.ctx.enderecoTaxa(header),
       semente: await sementeSorteio(header.prev, meta.anterior),
+      semDescarte: this.ctx.semDescarte?.(header) ?? false,
     });
   }
 
@@ -159,6 +161,8 @@ export class CadeiaDePartes {
   /**
    * Retorna { status: 'aceita'|'duplicada'|'órfã'|'inválida', motivo?, hex, novaPonta? }
    * opts.ancora: aceita esta parte como ponto de partida, sem a anterior (ver ancorar()).
+   * opts.publicarLocal: para trabalho do próprio aparelho, publica a parte já conferida
+   * ou cancela a inclusão local. Partes recebidas dos relays seguem a validação normal.
    */
   async adicionar(bytes, opts = {}) {
     let p, est;
@@ -185,6 +189,7 @@ export class CadeiaDePartes {
       : ((!ancorada || meta.altura - base > this.p.profTios) && meta.tios.map(toHex).find((h) => !this.partes.has(h)))
       || (this.listas.has(toHex(meta.raiz)) ? null : toHex(meta.raiz));
     if (falta) {
+      if (opts.publicarLocal) return { status: 'órfã', hex };
       const fila = this.orfas.get(falta) || [];
       // só o limite geral: um limite por fila descartava em silêncio as partes de um minerador forte (auditoria A1)
       if (this.nOrfas < this.p.maxOrfas && !fila.some((x) => x.length === bytes.length && x.every((v, i) => v === bytes[i]))) {
@@ -215,6 +220,7 @@ export class CadeiaDePartes {
       tiosHex: new Set(meta.tios.map(toHex)),
       bytes,
     };
+    if (opts.publicarLocal && !await opts.publicarLocal(hex)) return { status: 'pausada', hex };
     this.partes.set(hex, entrada);
     const naAltura = this.porAltura.get(entrada.altura) || [];
     naAltura.push(hex); this.porAltura.set(entrada.altura, naAltura);

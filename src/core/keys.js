@@ -11,6 +11,14 @@ import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.j
 import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
+import { addressFromText, addressToText } from './address.js';
+import { PROJECT_INDEX_START, projectBatchHeader, siteProjectBatch } from './project-batches.js';
+
+// Distância (chaves seguidas sem uso) coberta pela busca comum e pela recuperação das 17 palavras. A recuperação vai
+// mais fundo: o app gera lotes de 2.000 endereços de mineração, e um pagamento comum recebido depois de um lote desses
+// fica a mais de 2.000 chaves do anterior.
+export const SCAN_GAP = 500;
+export const RECOVERY_GAP = 3000;
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
@@ -64,9 +72,11 @@ export class KeyWallet {
   #receiveRequest = Promise.resolve();
   #rescanInProgress = null;
   #derivedAddresses = new Map();
+  #projectBatches;
 
-  constructor(store) {
+  constructor(store, { projectBatches = [] } = {}) {
     this.store = store;
+    this.#projectBatches = projectBatches;
     this.state = store.load() || EMPTY();
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null; // frase decifrada, só na memória e só enquanto destrancada
@@ -166,12 +176,14 @@ export class KeyWallet {
    * sem reutilizar chaves W-OTS+) e a mempool. Suporta busca progressiva (`start` e `minIndex`) para
    * atravessar grandes lacunas deixadas por lotes antigos de mineração/pool sem uso.
    */
-  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false } = {}) {
+  async rescan(chain, limit = 10000, gap = 500, { start = 0, minIndex = 0, onProgress = null, markSynced = false, projectBatches = this.#projectBatches } = {}) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     if (this.#rescanInProgress) return this.#rescanInProgress;
     const derivedAddresses = this.#derivedAddresses;
     const run = (async () => {
+      const chainHeight = chain?.height ?? 0;
+      const chainTip = chain?.tipHex;
       const owners = new Set();
       for (const u of chain?.utxo?.values?.() || []) if (u?.addrHex) owners.add(u.addrHex);
       for (const outs of chain?.allOutputs?.values?.() || []) {
@@ -209,19 +221,25 @@ export class KeyWallet {
           lastYield = performance.now();
         }
       }
+      const projectKeys = await this.#findProjectPayments(master, state, owners, projectBatches);
       this.#checkSession(master, state);
       for (const [hex, index] of matches) state.keys[hex] ??= { index, used: null, label: 'recuperada' };
+      for (const [hex, key] of projectKeys) state.keys[hex] ??= key;
       if (lastFound >= 0) state.nextKey = Math.max(state.nextKey, lastFound + 1);
       this._syncUsedFromChain(chain, { persist: false });
       if (Array.isArray(state.receive)) {
         state.receive = state.receive.filter((h) => !owners.has(h) && !state.keys[h]?.used);
       }
-      const chainHeight = chain?.height ?? 0;
-      state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight)
+      state.rescannedUpTo = (begin === 0 || state.rescannedHeight !== chainHeight || state.rescannedTip !== chainTip)
         ? checkedTo
         : Math.max(state.rescannedUpTo || 0, checkedTo);
+      // A busca funda da recuperação é feita uma vez: as próximas aberturas voltam a cobrir só a distância comum.
+      if (gap > 1000) state.rescannedUpTo = Math.min(state.rescannedUpTo, Math.max(targetMin, lastFound + 1 + SCAN_GAP));
       state.rescannedHeight = chainHeight;
-      if (typeof markSynced === 'function' ? markSynced() : markSynced) state.needsRescan = false;
+      state.rescannedTip = chainTip;
+      if (chain?.tipHex === chainTip && (typeof markSynced === 'function' ? markSynced() : markSynced)) {
+        state.needsRescan = false;
+      }
       this.save();
       return lastFound + 1;
     })();
@@ -230,11 +248,37 @@ export class KeyWallet {
     finally { if (this.#rescanInProgress === run) this.#rescanInProgress = null; }
   }
 
+  async #findProjectPayments(master, state, owners, batches) {
+    const matches = [];
+    const lookup = async (index) => {
+      this.#checkSession(master, state);
+      const cached = this.#derivedAddresses.get(index);
+      if (cached) return cached;
+      const hex = toHex(await wotsLookupAddress(master, index));
+      this.#checkSession(master, state);
+      this.#derivedAddresses.set(index, hex);
+      return hex;
+    };
+    for (const batch of batches) {
+      // Treat the published list as a lookup aid. Prove ownership of every
+      // payment address locally before adding its signing index to the wallet.
+      if (await lookup(batch.from) !== toHex(await addressFromText(batch.first))) continue;
+      const addresses = await batch.addresses();
+      for (const [offset, hex] of addresses.entries()) {
+        if (!owners.has(hex) || state.keys[hex]) continue;
+        const index = batch.from + offset;
+        if (await lookup(index) === hex) matches.push([hex, { index, used: null, label: batch.purpose }]);
+      }
+    }
+    return matches;
+  }
+
   wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; this.#derivedAddresses = new Map(); }
 
   async newAddress(label = 'receber') {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
+    if (state.nextKey >= PROJECT_INDEX_START) throw new Error('Limite de endereços da carteira atingido');
     const index = state.nextKey++;
     const k = await wotsKeygen(master, index);
     this.#checkSession(master, state);
@@ -243,6 +287,78 @@ export class KeyWallet {
     state.keys[hex] ??= { index, used: null, label };
     this.save();
     return k.address;
+  }
+
+  /**
+   * Vários endereços de uma vez (lotes de mineração). Mesmas chaves de newAddress, com a derivação de busca (muito mais
+   * rápida que wotsKeygen) e uma gravação a cada 25. Só devolve depois da última gravação: nenhum endereço sai da
+   * carteira sem estar guardado.
+   */
+  async newAddresses(count, label, { onProgress = null } = {}) {
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
+    if (state.nextKey + count > PROJECT_INDEX_START) throw new Error('Limite de endereços da carteira atingido');
+    const addresses = [];
+    let lastYield = performance.now();
+    for (let i = 1; i <= count; i++) {
+      const index = state.nextKey++;
+      const address = await wotsLookupAddress(master, index);
+      this.#checkSession(master, state);
+      const hex = toHex(address);
+      this.#derivedAddresses.set(index, hex);
+      state.keys[hex] ??= { index, used: null, label };
+      addresses.push(address);
+      if (i % 25 === 0 || i === count) { this.save(); onProgress?.(i, count); }
+      if (performance.now() - lastYield >= 32) {
+        await new Promise((r) => setTimeout(r, 0));
+        this.#checkSession(master, state);
+        lastYield = performance.now();
+      }
+    }
+    return addresses;
+  }
+
+  /** Re-exports the same project range after a restore, without moving the ordinary address counter. */
+  async exportProjectAddresses(purpose, recipient, chain, { onProgress, signal } = {}) {
+    const { master, state } = this;
+    const batch = siteProjectBatch(NET.id, purpose);
+    const check = () => { this.#checkSession(master, state); signal?.throwIfAborted(); };
+    check();
+    const owner = state.keys[recipient];
+    if (!owner || toHex(await wotsLookupAddress(master, owner.index)) !== recipient) {
+      throw new Error('Abra a carteira que já recebe para essa finalidade.');
+    }
+    const entries = [];
+    const lines = [projectBatchHeader(batch)];
+    let lastYield = performance.now();
+    for (let index = batch.from; index < batch.to; index++) {
+      check();
+      let hex = this.#derivedAddresses.get(index);
+      if (!hex) {
+        hex = toHex(await wotsLookupAddress(master, index));
+        check();
+        this.#derivedAddresses.set(index, hex);
+      }
+      lines.push(await addressToText(fromHex(hex)));
+      entries.push([hex, { index, used: null, label: purpose }]);
+      if (performance.now() - lastYield >= 60) {
+        onProgress?.(entries.length);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
+    }
+    check();
+    const previousKeys = state.keys;
+    try {
+      state.keys = { ...previousKeys };
+      for (const [hex, key] of entries) state.keys[hex] ??= key;
+      this._syncUsedFromChain(chain, { persist: false });
+      this.save();
+    } catch (error) {
+      state.keys = previousKeys;
+      throw error;
+    }
+    return lines.join('\n') + '\n';
   }
 
   isMine(addrHex) { return !!this.state.keys[addrHex]; }

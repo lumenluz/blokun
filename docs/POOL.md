@@ -27,7 +27,7 @@ A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criad
 
 - **Cálculo:** taxa = 2% do valor total do bloco (recompensa + taxas das transações), em kostab, arredondado para baixo. O restante é dividido entre os mineradores (ver "Divisão da recompensa").
 - **Faz parte da regra 6:** a coinbase de toda parte precisa trazer a saída da taxa exatamente como calculada. Uma parte sem ela, ou com valor ou endereço diferente, é **inválida**. Ninguém consegue tirar a taxa sem sair da pool.
-- **Endereços da taxa.** Cada chave de gasto do Blokun é de uso único (W-OTS+). O software da pool registra a lista pública de 100 endereços da taxa e seu SHA-256. O endereço da taxa é o primeiro da lista que ainda não recebeu uma saída de recompensa de pelo menos 0,1 BLUN até o bloco `prev`. Qualquer participante calcula o mesmo endereço.
+- **Endereços da taxa.** Cada chave de gasto do Blokun é de uso único (W-OTS+). O software da pool registra a lista pública inicial, suas continuações e a impressão digital de cada parte. O endereço da taxa é o primeiro da lista que ainda não recebeu uma saída de recompensa de pelo menos 0,1 BLUN até o bloco `prev`. Qualquer participante calcula o mesmo endereço. A preparação de novos lotes está no [procedimento de endereços do projeto](ENDERECOS-DO-PROJETO.md).
 - **Rotação da lista.** A rotação por altura e o aviso de saldo de endereços ainda estão planejados. A nova lista precisa estar pronta antes de a atual se esgotar.
 
 ## Lista de endereços do minerador (v0.3)
@@ -38,7 +38,7 @@ Cada endereço do Blokun só gasta uma vez (W-OTS+). A janela de 6 horas paga as
 - A parte não traz um endereço: traz a **raiz** da lista (dentro da meta, coberta pela prova de trabalho).
 - Em cada bloco da pool, cada lista recebe no **primeiro endereço dela que ainda não recebeu nada** na cadeia principal até o bloco anterior. Assim, quem continua na janela recebe a cada bloco num endereço novo.
 - **Regra 7 (nova):** a lista do autor precisa ter pelo menos um endereço livre. Lista com endereço da taxa é recusada.
-- Se a lista de alguém acabar com peso ainda na janela, esse peso é dividido entre os demais. O minerador oficial publica uma lista nova quando sobram menos de 10 endereços livres, então isso não acontece com quem usa o software.
+- Se a lista de alguém acabar com peso ainda na janela, esse peso fica sem dono (auditoria C1). O minerador oficial publica uma lista nova quando sobram menos de 10 endereços livres, então isso não acontece com quem usa o software.
 - Outra pessoa pode citar a lista de alguém numa parte dela: isso só **dá** dinheiro ao dono da lista, nunca tira.
 - Testado: em 8 blocos seguidos, nenhum endereço recebeu duas vezes; e no simulador, centenas de blocos sem nenhum pagamento repetido.
 
@@ -100,6 +100,8 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 2. Soma o peso **por endereço**.
 3. **Valor de cada endereço** = total × peso do endereço / peso total, em kostab, arredondado para baixo. O resto do arredondamento vai para o autor da parte que achou o bloco.
 4. **Poeira:** endereços com menos que o mínimo de pagamento (aprovado: 0,1 BLUN) não recebem saída própria. A soma desses valores vira **um sorteio**: um único endereço entre eles leva o total, com chance proporcional ao valor de cada um. Na média, cada pequeno recebe exatamente o que lhe cabe, sem encher a cadeia de moedinhas que custariam uma assinatura de 1.120 bytes cada para gastar. A semente do sorteio é `SHA-256("blokun/pool/sorteio/v1" ‖ bloco anterior da rede ‖ parte anterior)`. Ela precisa estar fixa **antes** de minerar, porque a coinbase (com o vencedor) entra no cabeçalho minerado. Nenhum minerador escolhe esses dois valores: o bloco anterior vem da rede, e a parte anterior vem da cadeia de partes. *(Correção da v0.2: a v0.1 usava o hash do bloco achado, que só existe depois de minerar e portanto não podia decidir a coinbase.)*
+   - **Regra 2, a partir do bloco 1.750 da rede.** Quando a soma dos pequenos não chega a 0,1 BLUN, ela também é sorteada, em vez de ficar sem dono. Com chance `soma ÷ 0,1`, um deles leva 0,1 BLUN e a taxa da pool completa a diferença; senão, a soma entra na taxa. Na média, cada pequeno recebe o que lhe cabe e a taxa continua em 2%. Todo pagamento segue valendo pelo menos 0,1 BLUN, então a proteção C1 não muda. Se a taxa não puder completar e continuar acima de 0,1 BLUN (recompensas bem menores, no futuro), a soma vai para a taxa.
+   - Quem não atualizar até essa altura se separa do grupo na primeira divisão diferente: continua achando blocos válidos na rede, mas sem dividir com a pool, até atualizar. A regra e a altura ficam em `src/pool/regra.js`; o site avisa quem baixou o minerador antes dela, e o minerador novo consulta `version.json` para avisar nas próximas mudanças.
 5. **Limite de 255 saídas:** uma saída é da taxa da pool. Se ainda sobrarem mais de 253 endereços acima do mínimo, os menores entram no sorteio da poeira até caber.
 6. Ordem das saídas: primeiro a taxa da pool; depois os mineradores por endereço, em ordem crescente de bytes, para que todos calculem a mesma coinbase.
 
@@ -114,8 +116,8 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 ## Transporte
 
 - Partes viajam como eventos Nostr **kind 4749**, com tags `t` (rede), `x` (hash da parte) e `h` (altura na cadeia de partes).
-- O relay da pool confere formato, assinatura do evento, limite por IP e, no relay próprio (relay2), **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
-- **Relays da pool.** Desde 17/12/2026, partes e listas vão para dois relays: **wss://relay.blokun.org** (Cloudflare, plano pago, sempre no ar) e **wss://relay2.blokun.org** (servidor próprio, reserva). Os dois conferem o Argon2id de cada parte e se mantêm iguais: o servidor próprio repassa à Cloudflare o que recebe e espelha de lá o que só chegou lá. No ritmo alvo de uma parte a cada 30 segundos, são cerca de 2.880 partes por dia, além das listas e das consultas.
+- O relay da pool confere formato, assinatura do evento, limite por IP e **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
+- **Relay da pool.** Partes e listas vão para **wss://relay.blokun.org** (Cloudflare, plano pago), que confere o Argon2id de cada parte. Entre 12/12 e 21/12/2026 houve também um servidor próprio (`relay2.blokun.org`), desligado. Hoje a pool depende de um relay só: se ele parar, as partes esperam na fila de cada minerador, e a mineração sozinho continua pelos relays públicos. No ritmo alvo de uma parte a cada 30 segundos, são cerca de 2.880 partes por dia, além das listas e das consultas.
 
 ## Ataques considerados e defesas
 

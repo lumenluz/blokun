@@ -16,8 +16,8 @@ export const GENESIS = {
 
 /** Default relays per network (the app's list). */
 export const DEFAULT_RELAYS = {
-  mainnet: ['wss://relay.blokun.org', 'wss://relay2.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'],
-  testnet: ['wss://relay.blokun.org', 'wss://relay2.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'],
+  mainnet: ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'],
+  testnet: ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'],
   regtest: [],
 };
 

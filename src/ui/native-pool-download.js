@@ -1,5 +1,7 @@
 const ZIP_NAME = 'blokun-minerador-pool-windows-x64.zip';
-export const MINING_ADDRESS_COUNT = 100;
+export const MINING_ADDRESS_COUNT = 2000; // 20 listas de 100: a pool troca de lista guardando endereços para a cauda da janela
+export const SERVER_MINING_ADDRESS_COUNT = 100;
+export const SERVER_BATCH_COUNT = 300; // chaves geradas para o comando da nuvem, que usa 100: não faz esperar pelas 2.000 do download
 
 export function poolZipChecksum() {
   const hash = document.querySelector('meta[name="blokun-pool-zip-sha256"]')?.content;
@@ -87,19 +89,26 @@ export function linuxMinerChecksum() {
 export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org') {
   if (!/^[a-f0-9]{64}$/.test(checksum ?? '')) throw new Error('Pacote do minerador indisponível.');
   const addresses = lines.filter((line) => line.startsWith('blk1') || line.startsWith('tblk1'));
-  if (addresses.length !== MINING_ADDRESS_COUNT || addresses.some((a) => !/^t?blk1[a-z0-9]+$/.test(a))) {
+  if (addresses.length < SERVER_MINING_ADDRESS_COUNT || addresses.length > MINING_ADDRESS_COUNT || new Set(addresses).size !== addresses.length
+    || addresses.some((a) => !/^t?blk1[a-z0-9]+$/.test(a))) {
     throw new Error('Endereços de mineração inválidos.');
   }
   if (!/^https?:\/\/[a-z0-9.:-]+$/i.test(origin)) throw new Error('Endereço do site inválido.');
   const url = `${origin}/${LINUX_PACKAGE}`;
-  return [
+  const install = [
     `T="$(mktemp)"`,
     `{ curl -fsSL ${url} -o "$T" || wget -qO "$T" ${url}; }`,
-    `echo "${checksum}  $T" | sha256sum -c --status`,
+    `{ echo "${checksum}  $T" | sha256sum -c --status || { rm -f "$T"; printf '%s\\n' 'Blokun: o pacote nao confere com este comando. Reabra blokun.org e copie um novo comando.' >&2; false; }; }`,
     `tar xzf "$T" -C "$HOME"`,
     `rm -f "$T"`,
     `cd "$HOME/blokun-official-miner"`,
-    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.join(' ')} > miner/enderecos.txt`,
+    `A="$(mktemp miner/.enderecos.XXXXXXXX)"`,
+    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.slice(0, SERVER_MINING_ADDRESS_COUNT).join(' ')} > "$A"`,
+    // colar de novo não troca um enderecos.txt maior (ex.: os 2.000 do arquivo baixado) pelos 100 do comando
+    `if [ -f miner/enderecos.txt ] && [ "$(grep -cE '^t?blk1' miner/enderecos.txt || true)" -gt ${SERVER_MINING_ADDRESS_COUNT} ]; then rm -f "$A"; else mv -f "$A" miner/enderecos.txt; fi`,
     `./minerar-gpu.sh`,
   ].join(' && ');
+  // Alguns terminais Jupyter entregam os delimitadores de colagem ao Bash.
+  // O primeiro fica no comando inofensivo e o último fica no comentário.
+  return `true 2>/dev/null || true; ${install} # Blokun`;
 }
