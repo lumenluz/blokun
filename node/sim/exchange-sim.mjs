@@ -385,10 +385,11 @@ for (let h = 1; h <= tip; h++) {
 const deep = stats.reorgs.find((r) => r.depth > CONF);
 // The double-spent deposit of the deep attack must end up uncredited (reversed, held, or never credited),
 // and its transaction must not be on the best chain. Whether it was credited first depends on timing.
-// If the public branch won, the deposit is good money: it must be on the best chain and credited.
+// If the public branch won, the deposit is good money: it must be on the best chain and credited
+// (or in manual review, when its address had already received).
 if (deep && !deep.adopted) {
   if (!chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 is not on the best chain`);
-  else if (!credited.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 was not credited`);
+  else if (!credited.has(`${deep.deposit}:0`) && !manualReview.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 was neither credited nor put in manual review`);
 }
 if (deep?.adopted) {
   if (credited.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 still credited`);
