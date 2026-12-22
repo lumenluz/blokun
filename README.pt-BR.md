@@ -78,7 +78,6 @@ Especificação completa em [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Carteira e mineração:** abra **https://blokun.org**, crie uma carteira e anote as 17 palavras **no papel**. A mineração roda no navegador e, por padrão, pela pool oficial, para os mineradores menores receberem com regularidade. Deixe a aba aberta e visível; no celular, o sistema pausa páginas em segundo plano.
 - **Pool oficial:** sem custódia; cada bloco da pool paga os mineradores direto na coinbase. A taxa é de **2%** de cada bloco da pool, pública e opcional: dá para minerar sozinho sem taxa. Regras: [docs/POOL.md](docs/POOL.md).
 - **Minerador para Windows:** na carteira, abra **Minerador do computador** e baixe o ZIP com os 100 endereços públicos da sua carteira; extraia e abra `minerar-pool.cmd`. As versões são montadas e conferidas no Windows pelo CI: [Releases](https://github.com/lumenluz/blokun/releases).
-- **Mercado P2P:** [blokun.org/#mercado](https://blokun.org/#mercado) é um mural gratuito de ofertas para comprar e vender BLUN direto entre pessoas. O Blokun não participa do negócio, não guarda dinheiro e não garante nada; as ofertas são assinadas e conferidas no seu aparelho.
 - **Transparência:** [blokun.org/#scan](https://blokun.org/#scan) mostra cada bloco, transação e endereço, gráficos de saúde da rede, o próximo halving, a distribuição das moedas e a concentração da mineração, tudo conferido no seu aparelho.
 
 ## Conferir que o app não foi adulterado
@@ -104,7 +103,7 @@ node node/test/run.mjs   # blokund: testes de unidade, integração e queda
 
 ## Situação e próximos passos
 
-**Feito:** rede principal; carteira e mineração no navegador; pool oficial sem custódia; minerador da pool para Windows; Transparência com links diretos, gráficos e distribuição; nó `blokund` para corretoras; dados públicos de oferta; mural P2P de ofertas; interface em português, inglês e espanhol.
+**Feito:** rede principal; carteira e mineração no navegador; pool oficial sem custódia; minerador da pool para Windows; Transparência com links diretos, gráficos e distribuição; nó `blokund` para corretoras; dados públicos de oferta; interface em português, inglês e espanhol.
 
 **Próximos:**
 

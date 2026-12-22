@@ -167,17 +167,6 @@ with sync_playwright() as pw:
         E.close()
     _()
 
-    @caso('página pública blokun.org/#mercado (build real): lê ofertas, não publica')
-    def _():
-        P = nova(ctx, f'{BASE}/dist/index.html#mercado', erros)
-        expect(P.get_by_role('heading', name='Mercado P2P')).to_be_visible(timeout=8000)
-        expect(P.locator('.mk-card')).to_have_count(2, timeout=8000)
-        expect(P.get_by_text('Para publicar uma oferta')).to_be_visible()
-        assert P.get_by_role('button', name='Publicar oferta').count() == 0
-        P.screenshot(path='/tmp/mk-desktop.png', full_page=True)
-        P.close()
-    _()
-
     @caso('celular 390 px: sem rolagem lateral, botões com 40 px+')
     def _():
         m = nav.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
@@ -205,31 +194,6 @@ with sync_playwright() as pw:
             for pt in ['Quem vende', 'Formas de pagamento', 'Entendi:', 'Preço por', 'Publicar oferta' if code == 'en' else 'Quem compra']:
                 assert pt not in txt, f'{code}: sobrou "{pt}"'
             c.close()
-    _()
-
-    @caso('dentro da carteira (build real): menu › Mercado P2P abre e publica com a chave do aparelho')
-    def _():
-        c = nav.new_context(viewport={'width': 1280, 'height': 900}); c.add_init_script(FAKE)
-        c.add_init_script("try{localStorage.setItem('blokun.language','pt-BR')}catch{}")
-        W = nova(c, f'{BASE}/dist/index.html', erros); W.wait_for_timeout(1200)
-        W.get_by_role('button', name='Criar carteira nova').click(); W.wait_for_timeout(1200)
-        for _k in range(2):
-            for d in '123456': W.keyboard.press(d)
-            W.wait_for_timeout(1500)
-        W.get_by_role('button', name='Anotei no papel').click(timeout=15000)
-        W.get_by_role('button', name='Fechar carteira').click(); W.wait_for_timeout(600)
-        W.locator('summary.product-trigger').first.click()
-        W.get_by_role('button', name='Mercado P2P · comprar e vender').click()
-        expect(W.get_by_role('heading', name='Mercado P2P')).to_be_visible(timeout=5000)
-        assert '#p2p' in W.url or W.locator('.market').count() == 1
-        W.get_by_role('button', name='Publicar oferta').click()
-        preencher(W, preco='0,50', contato='@dono_da_carteira')
-        W.get_by_role('button', name='Publicar', exact=True).click()
-        expect(W.locator('.mk-flash')).to_contain_text('publicada', timeout=8000)
-        expect(W.locator('.mk-card.mine')).to_have_count(1, timeout=5000)
-        W.reload(); W.wait_for_timeout(1500)
-        W.screenshot(path='/tmp/mk-app.png')
-        c.close()
     _()
 
     nav.close()
