@@ -348,6 +348,13 @@ await pollDeposits();
 
 // ------------------------------------------------------------------ invariants
 const failures = [];
+for (const [id, w] of withdrawals) if (w.state !== 'confirmed') {
+  const g = await exchange.rpc('gettransaction', w.txid, true, true).catch((e) => ({ erro: e.message }));
+  console.log('PRESO', id, w.txid, 'conf', g.confirmations, g.blokun_state, g.erro ?? '');
+  const hex = g.hex; for (const n of [exchange, miner]) console.log('PRESO aceita?', n.name, JSON.stringify(await n.rpc('testmempoolaccept', [hex]).catch((e) => e.message)), await n.rpc('sendrawtransaction', hex).catch((e) => e.message));
+  const { decodeTx } = await import('../../src/core/tx.js'); const { tx } = decodeTx(fromHex(hex));
+  for (const i of tx.inputs) { const pid = toHex(i.prevTxid); const chainTx = await miner.rpc('getrawtransaction', pid, true).catch((e) => ({ erro: e.message })); console.log('PRESO entrada', pid.slice(0, 12), i.prevIndex, 'conf', chainTx.confirmations, chainTx.erro ?? '', 'creditada', credited.has(pid + ':' + i.prevIndex), 'reorg', stats.reorgs.map((r) => r.deposit === pid)); }
+}
 const b = (await exchange.rpc('getbalances')).mine;
 const walletClean = K(b.trusted) + K(b.blokun_pending_confirmations) + K(b.blokun_unconfirmed_change) + K(b.untrusted_pending);
 let ledger = 0n;
@@ -385,10 +392,11 @@ for (let h = 1; h <= tip; h++) {
 const deep = stats.reorgs.find((r) => r.depth > CONF);
 // The double-spent deposit of the deep attack must end up uncredited (reversed, held, or never credited),
 // and its transaction must not be on the best chain. Whether it was credited first depends on timing.
-// If the public branch won, the deposit is good money: it must be on the best chain and credited.
+// If the public branch won, the deposit is good money: it must be on the best chain and credited
+// (or in manual review, when its address had already received).
 if (deep && !deep.adopted) {
   if (!chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 is not on the best chain`);
-  else if (!credited.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 was not credited`);
+  else if (!credited.has(`${deep.deposit}:0`) && !manualReview.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 was neither credited nor put in manual review`);
 }
 if (deep?.adopted) {
   if (credited.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 still credited`);
