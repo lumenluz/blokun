@@ -1,4 +1,5 @@
 // blokund unit tests: address codec vs the app, exact amounts, journal durability, size model.
+import { VERSION as VERSION } from '../lib/version.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, appendFileSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,6 +191,10 @@ await ta('backupwallet: consistent copy under the wallet lock, written atomicall
     assert.equal(statSync(dest).mode & 0o777, 0o600);
     assert.ok(!readdirSync(dir).some((f) => f.includes('.tmp-')), 'no temp file left behind');
   } finally { wallet.close(); }
+});
+
+t('package.json and the binary report the same version', () => {
+  assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, VERSION);
 });
 
 console.log(`${n} unit tests passed`);
