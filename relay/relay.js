@@ -201,7 +201,7 @@ export class Relay {
         height = header?.height ?? result.height;
       }
       if (ev.kind === KIND_POOL && this.verificarParte) {
-        const reason = await this.verificarParte(b64(ev.content));
+        const reason = await this.verificarParte(b64(ev.content), Number(tag(ev, 'r') ?? 0));
         if (reason) return { accepted: false, message: reason.startsWith('rate-limited:') ? reason : 'invalid: ' + reason };
       }
       // A migração terminou enquanto este bloco era conferido pela regra provisória: o aparelho reenvia e ele passa pela completa.

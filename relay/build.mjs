@@ -55,9 +55,12 @@ export class Relay extends RelayBase {
       this.verificarParte = criarVerificadorDeParte({
         sql: this.sql, netTag: env.NET_TAG || 'blokun-1',
         targetFromIndex: this.blockIndex && (() => this.blockIndex.best(env.NET_TAG)?.bits),
+        alturaRegra2: env.ALTURA_REGRA_2 === undefined ? undefined : Number(env.ALTURA_REGRA_2),
         // A execução embutida só serve para o Worker local sem bindings.
         hash: env.VERIFY_POW ? isolatedHash(env.VERIFY_POW, 'pool', 4) : limitHash(argon, 1),
       });
+      const limpar = () => limparRegraAntiga(this.sql, env.NET_TAG || 'blokun-1');
+      if (ctx.storage.transactionSync) ctx.storage.transactionSync(limpar); else limpar();
     }
   }
 

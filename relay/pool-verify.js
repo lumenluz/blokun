@@ -21,6 +21,62 @@ export function extrairMetaParte(b) {
   return meta[0] === 2 ? meta : null;
 }
 
+// Regra 2 da pool (src/pool/regra.js): desde esta altura a sobra dos pequenos nunca fica sem dono.
+export const POOL_REGRA_2 = { 'blokun-1': 1750 };
+const POOL_MINIMO = 10_000_000n; // 0,1 BLUN
+
+/** Altura do bloco e saídas da coinbase que vem dentro da parte; null se o formato não confere. */
+export function coinbaseDaParte(b) {
+  const lc = (b[82] << 8) | b[83], c = b.subarray(84, 84 + lc);
+  if (c.length !== lc || lc < 8 || c[0] !== 1 || c[1] !== 0) return null;
+  const altura = poolU32(c, 2); let o = 7 + c[6];
+  const n = c[o++]; if (!n || c.length !== o + n * 41) return null;
+  const saidas = [];
+  for (let i = 0; i < n; i++, o += 41) {
+    saidas.push({ valor: (BigInt(poolU32(c, o)) << 32n) | BigInt(poolU32(c, o + 4)), semDono: c.subarray(o + 9, o + 41).every((x) => x === 0) });
+  }
+  return { altura, saidas };
+}
+
+/**
+ * Parte feita pela regra antiga: a soma dos pequenos (menos de 0,1 BLUN) foi para o endereço sem dono e a taxa
+ * ficou nos 2% exatos. Na regra 2 essa soma sempre muda a taxa ou vira um pagamento de 0,1 BLUN.
+ */
+export function parteDaRegraAntiga(b, desde) {
+  const c = coinbaseDaParte(b);
+  if (!c || desde == null || c.altura < desde) return false;
+  const total = c.saidas.reduce((s, o) => s + o.valor, 0n), perdido = c.saidas.reduce((s, o) => s + (o.semDono ? o.valor : 0n), 0n);
+  return perdido > 0n && perdido < POOL_MINIMO && c.saidas[0].valor === (total * 2n) / 100n;
+}
+
+/** O aparelho informa no envelope a regra que segue; quem segue a 2 nunca passa pelo exame acima. */
+export const regraDoEnvelope = (ev) => Number(ev.tags?.find((t) => Array.isArray(t) && t[0] === 'r')?.[1] ?? 0);
+
+/**
+ * Limpeza única: tira do histórico o ramo da regra antiga (as partes que ela marcou e tudo que foi feito em cima),
+ * para quem chega montar a pool da regra atual. Não toca em blocos, pagamentos nem listas de endereços.
+ */
+export function limparRegraAntiga(sql, netTag, desde = POOL_REGRA_2[netTag]) {
+  if (desde == null || sql.exec("SELECT 1 FROM meta WHERE k = 'pool-regra-2'").toArray().length) return 0;
+  const ruins = new Set(), ids = [];
+  let h = -1, id = '';
+  for (;;) {
+    const linhas = sql.exec('SELECT id, x, h, json FROM events WHERE kind = 4749 AND t = ? AND (h > ? OR (h = ? AND id > ?)) ORDER BY h, id LIMIT 200', netTag, h, h, id).toArray();
+    for (const l of linhas) {
+      h = l.h; id = l.id;
+      const ev = JSON.parse(l.json), b = poolDeBase64(ev.content), meta = extrairMetaParte(b);
+      if (!meta) continue;
+      let ruim = ruins.has(poolHex(meta.subarray(1, 33))) || (regraDoEnvelope(ev) < 2 && parteDaRegraAntiga(b, desde));
+      for (let i = 0; !ruim && i < meta[73]; i++) ruim = ruins.has(poolHex(meta.subarray(74 + 32 * i, 106 + 32 * i)));
+      if (ruim) { ruins.add(l.x); ids.push(l.id); }
+    }
+    if (linhas.length < 200) break;
+  }
+  for (const i of ids) sql.exec('DELETE FROM events WHERE id = ?', i);
+  sql.exec("INSERT INTO meta (k, v) VALUES ('pool-regra-2', ?)", String(ids.length));
+  return ids.length;
+}
+
 /**
  * @param {object} o
  * @param {{ exec: Function }} o.sql   mesma interface do SQL do Durable Object
@@ -28,7 +84,7 @@ export function extrairMetaParte(b) {
  * @param {(cabecalho: Uint8Array) => Promise<Uint8Array>|Uint8Array} o.hash  Argon2id oficial do cabeçalho (81 bytes)
  * @returns {(bytes: Uint8Array) => Promise<string|null>}  motivo da recusa, ou null se a parte serve
  */
-export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null }) {
+export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null, alturaRegra2 = POOL_REGRA_2[netTag] }) {
   const trabalhoRecente = [];
   // Pré-carrega o trabalho recente do banco ao reiniciar, para o filtro anti-spam já começar ativo.
   try {
@@ -56,7 +112,7 @@ export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = n
     } catch { return null; }
   };
 
-  return async function verificarParte(b) {
+  return async function verificarParte(b, regra = 0) {
     try {
       const meta = extrairMetaParte(b);
       if (!meta) return 'meta da parte';
@@ -67,6 +123,7 @@ export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = n
       } else if (!sql.exec('SELECT 1 FROM events WHERE kind = 4749 AND x = ? LIMIT 1', antHex).toArray().length) {
         return 'parte anterior desconhecida no relay';
       }
+      if (regra < 2 && parteDaRegraAntiga(b, alturaRegra2)) return 'regra antiga da pool: atualize em blokun.org';
       const cab = b.subarray(1, 82);
       const alvo = poolAlvoDe(poolU32(meta, 69));
       let alvoRede = poolAlvoDe(poolU32(cab, 69));

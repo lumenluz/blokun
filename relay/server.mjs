@@ -7,7 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { NETWORKS } from '../src/core/params.js';
 import { BlockIndex } from './block-index.js';
 import { limitHash } from './pow-budget.js';
-import { criarVerificadorDeParte } from './pool-verify.js';
+import { criarVerificadorDeParte, limparRegraAntiga } from './pool-verify.js';
 import { defaultUpstreams, isPoolUpstream, peerIp, trustedProxyIps } from './server-policy.mjs';
 
 const PORT = Number(process.env.PORT || 7777);
@@ -57,6 +57,7 @@ const argonHash = (header) => argon2.hash(Buffer.from(header), { raw: true, salt
 const blockIndex = argon2 && new BlockIndex(sql, limitHash(argonHash, 2), {
   networks: loadTest ? [[NET_TAG, NETWORKS.principal]] : undefined,
 });
+const alturaRegra2 = testOnly && process.env.ALTURA_REGRA_2 ? Number(process.env.ALTURA_REGRA_2) : undefined;
 const sockets = new Set();
 const relay = new Relay({ storage, getWebSockets: () => [...sockets] }, {
   POOL: poolEnabled,
@@ -64,11 +65,12 @@ const relay = new Relay({ storage, getWebSockets: () => [...sockets] }, {
   connectionsPerOrigin: loadTest ? 4096 : undefined,
   verificarParte: criarVerificadorDeParte({
     sql, netTag: NET_TAG,
-    hash: argon2 ? limitHash(argonHash, 2) : null,
+    hash: argon2 ? limitHash(argonHash, 2) : null, alturaRegra2,
     targetFromIndex: blockIndex && (() => blockIndex.best(NET_TAG)?.bits),
   }),
 });
 relay.blockIndex = blockIndex;
+if (relay.pool) storage.transactionSync(() => { const n = limparRegraAntiga(sql, NET_TAG, alturaRegra2); if (n) console.log(`pool: ${n} partes da regra antiga fora do histórico`); });
 
 const healthBudget = new WindowBudget({ limit: 60 });
 const mirrors = new Map();
