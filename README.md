@@ -78,7 +78,6 @@ Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Wallet and mining:** open **https://blokun.org**, create a wallet and write the 17 words down **on paper**. Mining runs in the browser and, by default, through the official pool, so smaller miners get regular payouts. Keep the tab open and visible; on phones the system pauses pages in the background.
 - **Official pool:** non-custodial; each pool block pays the miners directly in the coinbase. The fee is **2%** of each pool block, public and optional: you can mine solo with no fee. Rules: [docs/POOL.md](docs/POOL.md).
 - **Windows miner:** in the wallet, open **Desktop miner** and download the ZIP with your wallet's 100 public addresses; extract it and run `minerar-pool.cmd`. Releases are built and checked on Windows by CI: [Releases](https://github.com/lumenluz/blokun/releases).
-- **P2P market:** [blokun.org/#mercado](https://blokun.org/#mercado) is a free offer board for buying and selling BLUN directly between people. Blokun does not take part in the trade, holds no money and guarantees nothing; offers are signed and checked on your device.
 - **Explorer:** [blokun.org/#scan](https://blokun.org/#scan) shows every block, transaction and address, network health charts, the next halving, coin distribution and mining concentration, all verified on your device.
 
 ## Verify the app was not tampered with
@@ -104,7 +103,7 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 
 ## Status and roadmap
 
-**Done:** mainnet; browser wallet and miner; official non-custodial pool; Windows pool miner; explorer with direct links, charts and distribution; exchange node `blokund`; public supply endpoints; P2P offer board; Portuguese, English and Spanish interface.
+**Done:** mainnet; browser wallet and miner; official non-custodial pool; Windows pool miner; explorer with direct links, charts and distribution; exchange node `blokund`; public supply endpoints; Portuguese, English and Spanish interface.
 
 **Next:**
 

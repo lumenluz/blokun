@@ -489,7 +489,6 @@ export function welcomeScreen(start, restoreWallet = null) {
     } }, t('voltar')));
   refresh();
   chooser.append(h('a', { class: 'link device-link', href: '#aparelho', onclick: () => setTimeout(() => location.reload(), 0) }, t('testar este aparelho')));
-  chooser.append(h('a', { class: 'link device-link', href: '#mercado', onclick: () => setTimeout(() => location.reload(), 0) }, t('Mercado P2P')));
   root.append(picker, ...brand, chooser, panel, officialFooter());
   return root;
 }
