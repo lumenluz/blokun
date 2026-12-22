@@ -283,19 +283,15 @@ async function attack(depth) {
   await att.stop();
   unlinkSync(join(att.datadir, 'regtest', 'relays.json'));
   const att2 = await spawnNode({ datadir: att.datadir, relays: [relay.url], name: `attacker-${depth}-public` });
-  const ok = await waitFor(async () => (await users.rpc('getrawtransaction', theft.txid, true).catch(() => ({}))).confirmations >= 1, { what: 'attacker branch adopted', timeout: 120_000 }).then(() => true, () => false);
+  // The miner must be on the attacker's branch too before the attacker goes away: the relay limits blocks per minute,
+  // so the users can switch while the miner is still ahead on the public branch, which then wins back fairly.
+  const onBranch = async (n) => (await n.rpc('getrawtransaction', theft.txid, true).catch(() => ({}))).confirmations >= 1;
+  const ok = await waitFor(async () => (await onBranch(users)) && (await onBranch(miner)), { what: 'attacker branch adopted', timeout: 120_000 }).then(() => true, () => false);
   if (!ok || process.env.ATTACK_DEBUG) {
     log(`attacker tip ${await att2.rpc('getblockcount')} · public tip ${await miner.rpc('getblockcount')} · users tips ${JSON.stringify((await users.rpc('getchaintips')).slice(0, 3))}`);
     log(`attacker log:\n${att2.lines.slice(-8).join('\n')}`);
   }
   stats.reorgs.push({ depth, deposit: deposit.txid, adopted: ok });
-  if (depth > CONF) (async () => { // acompanha quem está em qual ramo
-    for (let i = 0; i < 40; i++) {
-      const v = async (n) => { try { const [h, c, t] = await Promise.all([n.rpc('getblockcount'), n.rpc('getbestblockhash'), n.rpc('getchaintips')]); let x = 0; for (const [k, id] of [['d', deposit.txid], ['r', theft.txid]]) { const g = await n.rpc('getrawtransaction', id, true).catch(() => ({})); if (g.confirmations >= 1) x = k; } return `${h}/${c.slice(0, 6)}/${x}/${t.length}:${t.slice(0, 3).map((q) => q.height + q.status[0]).join(',')}`; } catch (e) { return 'fora'; } };
-      console.log('RAMO', i, 'minerador', await v(miner), '| usuarios', await v(users), '| corretora', await v(exchange)); await sleep(1500);
-      if (i === 12 || i === 30) for (const n of [miner, users]) console.log('LOG', n.name, n.lines.filter((l) => /WARN|ERROR|invalid|reorg|Reorg|inv/i.test(l)).slice(-6).join(' ## '));
-    }
-  })();
   log(`ATTACK ${ok ? 'branch adopted by the network' : 'branch NOT adopted (public chain grew faster)'} · reorg depth ${depth}`);
   await att2.stop(); await priv.close();
 }
@@ -389,6 +385,11 @@ for (let h = 1; h <= tip; h++) {
 const deep = stats.reorgs.find((r) => r.depth > CONF);
 // The double-spent deposit of the deep attack must end up uncredited (reversed, held, or never credited),
 // and its transaction must not be on the best chain. Whether it was credited first depends on timing.
+// If the public branch won, the deposit is good money: it must be on the best chain and credited.
+if (deep && !deep.adopted) {
+  if (!chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 is not on the best chain`);
+  else if (!credited.has(`${deep.deposit}:0`)) failures.push(`deep attack failed, but deposit ${deep.deposit}:0 was not credited`);
+}
 if (deep?.adopted) {
   if (credited.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 still credited`);
   if (chainDeposits.has(`${deep.deposit}:0`)) failures.push(`deep reorg: double-spent deposit ${deep.deposit}:0 is on the best chain`);

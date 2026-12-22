@@ -4,8 +4,8 @@ permissions: { contents: read }
 jobs:
   sim:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { versao: [sem47], limite: [40, 45, 50], n: [1,2,3,4,5,6] } }
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { versao: [com47], limite: [40, 50, 60], n: [1,2,3,4,5,6] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -15,4 +15,4 @@ jobs:
         run: git checkout d586e70 -- src node/lib node/blokund.mjs && rm -f src/core/fila.js
       - run: npm ci --prefix relay --no-audit --no-fund
       - env: { LIMITE: '${{ matrix.limite }}' }
-        run: node --no-warnings node/sim/exchange-sim.mjs --minutes=2 --users=40 --relay=production --seed=${{ matrix.n }}
+        run: node --no-warnings node/sim/exchange-sim.mjs --minutes=4 --users=40 --relay=production --seed=${{ matrix.n }}
