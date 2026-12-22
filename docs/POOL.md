@@ -114,8 +114,8 @@ Entrada: janela das últimas N partes (incluindo tios) e o valor a dividir = val
 ## Transporte
 
 - Partes viajam como eventos Nostr **kind 4749**, com tags `t` (rede), `x` (hash da parte) e `h` (altura na cadeia de partes).
-- O relay da pool confere formato, assinatura do evento, limite por IP e, no relay próprio (relay2), **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
-- **Relays da pool.** Desde 17/12/2026, partes e listas vão para dois relays: **wss://relay.blokun.org** (Cloudflare, plano pago, sempre no ar) e **wss://relay2.blokun.org** (servidor próprio, reserva). Os dois conferem o Argon2id de cada parte e se mantêm iguais: o servidor próprio repassa à Cloudflare o que recebe e espelha de lá o que só chegou lá. No ritmo alvo de uma parte a cada 30 segundos, são cerca de 2.880 partes por dia, além das listas e das consultas.
+- O relay da pool confere formato, assinatura do evento, limite por IP e **a prova de trabalho Argon2id da parte** e se o alvo dela é plausível, antes de guardar. *(Até 12/12 à noite isso estava escrito aqui mas não estava no código: achado C3 da auditoria do Gemini, corrigido.)*
+- **Relay da pool.** Partes e listas vão para **wss://relay.blokun.org** (Cloudflare, plano pago), que confere o Argon2id de cada parte. Entre 12/12 e 21/12/2026 houve também um servidor próprio (`relay2.blokun.org`), desligado. Hoje a pool depende de um relay só: se ele parar, as partes esperam na fila de cada minerador, e a mineração sozinho continua pelos relays públicos. No ritmo alvo de uma parte a cada 30 segundos, são cerca de 2.880 partes por dia, além das listas e das consultas.
 
 ## Ataques considerados e defesas
 

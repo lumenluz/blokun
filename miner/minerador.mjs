@@ -18,7 +18,7 @@ import { NET } from '../src/core/params.js';
 import { enderecosInsuficientes, notificarEnderecos, PAUSA_ENDERECOS } from '../src/pool/enderecos.js';
 import { decodeLista } from '../src/pool/parte.js';
 import { PoolSessao } from '../src/pool/sessao.js';
-import { NostrSync, RELAYS } from '../src/transport/nostr.js';
+import { NostrSync } from '../src/transport/nostr.js';
 import { blockRecord, readBlockRecords, verifyBootstrap } from './chain-bootstrap.mjs';
 import { applyRelayHistory, readRelayHistory } from './relay-history.mjs';
 import { caminhoDoMotor, conferirPlacas, conferirResultado, MotorGpu, rodarComando, validarGpus } from './gpu.mjs';
@@ -205,8 +205,7 @@ async function mine(addresses) {
       const before = chain.height;
       const anchor = chain.entryAt(Math.max(0, before - 144));
       const since = anchor.height > 0 ? anchor.header.time - 3600 : undefined;
-      const relays = [...new Set([RELAYS[1], ...sync.relays])];
-      for (const relay of relays) {
+      for (const relay of sync.relays) {
         try {
           const events = await readRelayHistory(relay, NET.id, since);
           const height = await applyRelayHistory(chain, events);

@@ -1,8 +1,8 @@
 // Copia o histórico da pool (listas kind 4750 e partes kind 4749) de um relay para outro, na ordem
 // certa (listas primeiro, partes por altura), respeitando o limite por IP do relay de destino.
 // Os eventos vão como estão (assinados pelos mineradores); o destino confere tudo de novo.
-// Uso: node tools/copiar-pool.mjs wss://relay2.blokun.org wss://relay.blokun.org [minutos-acompanhando]
-const [origem = 'wss://relay2.blokun.org', destino = 'wss://relay.blokun.org', minutosVivo = '20'] = process.argv.slice(2);
+// Uso: node tools/copiar-pool.mjs wss://ORIGEM wss://relay.blokun.org [minutos-acompanhando]
+const [origem, destino = 'wss://relay.blokun.org', minutosVivo = '20'] = process.argv.slice(2);
 const TAG = 'blokun-1';
 const POR_MINUTO = { 4749: 36, 4750: 9 };   // abaixo do limite do relay (40 e 10 por minuto)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
