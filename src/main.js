@@ -21,7 +21,6 @@ import { clearDiagnostic } from './transport/diagnostics.js';
 import { publicIssuance } from './ui/issuance.js';
 import { guideTab, guideView } from './ui/guide.js';
 import { transparencyView } from './ui/transparency.js';
-import { marketClosedView } from './ui/market-closed.js';
 import { lerRota } from './ui/scan-route.js';
 import { installVerifyPool } from './core/verify-pool.js';
 
@@ -251,13 +250,6 @@ async function boot() {
     document.body.classList.add('product-shell');
     heightEl.classList.add('hidden');
     main.replaceChildren(guideView({ publicMode: true }));
-    return;
-  }
-  if (fromHash === 'mercado') {
-    // O mercado saiu do ar: o link antigo explica o que houve, sem carteira, sem cadeia e sem ler ofertas.
-    document.body.classList.add('product-shell');
-    heightEl.classList.add('hidden');
-    main.replaceChildren(marketClosedView());
     return;
   }
   if (fromHash === 'aparelho') {

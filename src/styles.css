@@ -1626,7 +1626,6 @@ body.single-return .top .net{font-size:10px}
 .mk-safety summary{min-height:44px;display:flex;align-items:center;padding:8px 14px;color:#e7c27f;font:500 13px var(--sans);cursor:pointer;list-style:none}
 .mk-safety summary::-webkit-details-marker{display:none}
 .mk-safety ul{margin:0;padding:0 16px 14px 32px;display:grid;gap:6px;color:#d2cfc7;font:400 12.5px/1.5 var(--sans)}
-.mk-closed ul{padding-top:14px}
 .mk-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .mk-currencies{display:flex;flex-wrap:wrap;gap:6px}
 .mk-chip{min-height:40px;min-width:56px;padding:6px 12px;border:1px solid #ffffff13;border-radius:10px;background:#101216;color:#b8b9b7;font:500 12px var(--mono)}

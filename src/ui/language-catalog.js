@@ -863,8 +863,4 @@ export const translations = [
   ["Já atualizei", "I already updated", "Ya actualicé"],
   ["Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.", "Replace the program on your PC or in the cloud before block #{height} to keep sharing with the pool.", "Cambia el programa de tu PC o de la nube antes del bloque #{height} para seguir compartiendo con la pool."],
   ["Seu programa do PC ou da nuvem é antigo e já não divide com a pool. Baixe de novo ou copie o comando novo.", "The program on your PC or in the cloud is an old version and no longer shares with the pool. Download it again or copy the new command.", "El programa de tu PC o de la nube es de una versión antigua y ya no comparte con la pool. Descárgalo de nuevo o copia el nuevo comando."],
-  ["O Mercado P2P foi encerrado", "The P2P market is closed", "El Mercado P2P se ha cerrado"],
-  ["Era um mural de anúncios sem proteção contra golpe: quem pagava primeiro dependia da boa-fé do outro lado. Por isso ele saiu do ar.", "It was a listings board with no protection against scams: whoever paid first had to trust the other side. That is why it was taken down.", "Era un tablón de anuncios sin protección contra estafas: quien pagaba primero dependía de la buena fe de la otra parte. Por eso se retiró."],
-  ["Sua carteira e seus BLUN não mudaram.", "Your wallet and your BLUN have not changed.", "Tu cartera y tus BLUN no han cambiado."],
-  ["Se alguém disser que negocia BLUN em nome da Blokun, é golpe.", "Anyone who claims to trade BLUN on behalf of Blokun is a scammer.", "Si alguien dice que negocia BLUN en nombre de Blokun, es una estafa."],
 ];

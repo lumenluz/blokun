@@ -2,9 +2,9 @@ name: Mercado P2P
 on:
   push:
     branches: [main]
-    paths: ['src/market/**', 'src/ui/market.js', 'src/ui/market-closed.js', 'src/ui/product-shell.js', 'src/main.js', 'src/ui/transparency.js', 'src/ui/scan-route.js', 'src/ui/scan-network.js', 'src/transport/nostr.js', 'tests/market.test.mjs', 'tests/ui/**', 'tools/mercado-relays.mjs', '.github/workflows/mercado.yml']
+    paths: ['src/market/**', 'src/ui/market.js', 'src/ui/product-shell.js', 'src/main.js', 'src/ui/transparency.js', 'src/ui/scan-route.js', 'src/ui/scan-network.js', 'src/transport/nostr.js', 'tests/market.test.mjs', 'tests/ui/**', 'tools/mercado-relays.mjs', '.github/workflows/mercado.yml']
   pull_request:
-    paths: ['src/market/**', 'src/ui/market.js', 'src/ui/market-closed.js', 'src/ui/product-shell.js', 'src/main.js', 'tests/ui/**']
+    paths: ['src/market/**', 'src/ui/market.js', 'src/ui/product-shell.js', 'src/main.js', 'tests/ui/**']
   schedule:
     - cron: '17 11 * * 1'   # toda segunda: confere se os relays públicos continuam aceitando ofertas
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
       - run: npm run build
       - run: pip install playwright==1.63.0
       - run: python3 tests/ui/market_ui_test.py
-      - run: python3 tests/ui/mercado_fechado_test.py
+      - run: python3 tests/ui/mercado_fora_test.py
       - run: python3 tests/ui/scan_ui_test.py
       - run: python3 tests/ui/network_ui_test.py
   relays-reais:

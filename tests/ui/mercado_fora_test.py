@@ -1,5 +1,5 @@
-"""O Mercado P2P está fora do ar: nada no site leva a ele, e o link antigo explica o que houve (build real, Chrome headless).
-Uso: python3 tests/ui/mercado_fechado_test.py   (na raiz; precisa de dist/ gerado por npm run build)"""
+"""O Mercado P2P está fora do ar: nada no site leva a ele, e os links antigos abrem a tela inicial normal (build real, Chrome headless).
+Uso: python3 tests/ui/mercado_fora_test.py   (na raiz; precisa de dist/ gerado por npm run build)"""
 import http.server, os, socketserver, sys, threading
 from playwright.sync_api import sync_playwright, expect
 
@@ -18,7 +18,6 @@ srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), H); srv.daemon_threads =
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f'http://127.0.0.1:{srv.server_address[1]}/index.html'
 erros = []
-AVISO = {'pt-BR': 'O Mercado P2P foi encerrado', 'en': 'The P2P market is closed', 'es': 'El Mercado P2P se ha cerrado', 'zh-Hans': 'P2P 市场已关闭'}
 
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path=os.environ.get('CHROME', '/usr/bin/google-chrome'), args=['--no-sandbox'])
@@ -28,16 +27,14 @@ with sync_playwright() as pw:
         ctx.add_init_script("window.__pedidos=[];const S=WebSocket.prototype.send;WebSocket.prototype.send=function(m){window.__pedidos.push(String(m));return S?.call(this,m)}")
         p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + hash); return p
 
-    for lingua, texto in AVISO.items():
+    for hash in ('#mercado', '#p2p'):
         for largura in (1280, 390):
-            @caso(f'link antigo #mercado mostra o aviso · {lingua} · {largura}px')
+            @caso(f'link antigo {hash} abre a tela inicial, sem nada do mercado · {largura}px')
             def _():
-                p = pagina(lingua, '#mercado', largura)
-                expect(p.get_by_role('heading', name=texto)).to_be_visible(timeout=8000)
-                assert p.locator('.mk-form, .mk-col, .mk-contact').count() == 0, 'ainda mostra ofertas ou contato'
+                p = pagina('pt-BR', hash, largura)
+                expect(p.get_by_role('button', name='Criar carteira nova')).to_be_visible(timeout=15000)
+                assert 'mercado' not in p.locator('body').inner_text().lower() and p.locator('.market').count() == 0, 'sobrou algo do mercado'
                 assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'estoura a largura'
-                expect(p.locator('a[href="./"]')).to_be_visible()
-                if os.environ.get('FOTOS'): p.screenshot(path=f"{os.environ['FOTOS']}/mercado-{lingua}-{largura}.png")
                 p.context.close()
 
     @caso('a tela inicial não oferece mais o mercado')
