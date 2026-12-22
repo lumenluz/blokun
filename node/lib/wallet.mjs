@@ -258,7 +258,7 @@ export class ExchangeWallet {
       let lastSeen = -1, maxIndex = -1;
       for (const [a, k] of this.keys) { maxIndex = Math.max(maxIndex, k.index); if (this.seen.has(a)) lastSeen = Math.max(lastSeen, k.index); }
       if (lastSeen + RESCAN_GAP > maxIndex) return { done: false, reason: `key ${lastSeen} was used; unlock the wallet (walletpassphrase) so the rescan can derive past index ${maxIndex}` };
-      this.syncUsedFromChain();
+      await this.syncUsed();
     }
     await this.exclusive(() => {
       this.syncUsedFromChain();
@@ -389,13 +389,18 @@ export class ExchangeWallet {
       }
       await new Promise((r) => setImmediate(r));
     }
-    if (found.length) await this.exclusive(() => this.#commitSync(...found));
-    this.nextIndex = Math.max(this.nextIndex, last + 1);
-    this.syncUsedFromChain();
+    await this.exclusive(() => {
+      if (found.length) this.#commitSync(...found);
+      this.nextIndex = Math.max(this.nextIndex, last + 1);
+      this.syncUsedFromChain();
+    });
     return { found: found.length, nextIndex: this.nextIndex };
   }
 
-  /** Marks keys whose outputs were spent by transactions this wallet did not sign (shared seed). */
+  /** syncUsedFromChain behind the wallet lock: never runs in the middle of a payment being built. */
+  syncUsed(fromHeight = 0) { return this.exclusive(() => this.syncUsedFromChain(fromHeight)); }
+
+  /** Marks keys whose outputs were spent by transactions this wallet did not sign (shared seed). Call with the lock held. */
   syncUsedFromChain(fromHeight = 0) {
     const marks = [];
     const check = (t) => {
@@ -638,6 +643,16 @@ export class ExchangeWallet {
     }
   }
 
+  /**
+   * Last look before the durable intent, with nothing awaited in between: another copy of this wallet (same phrase)
+   * may have spent one of these one-time keys while the transaction was being built.
+   */
+  #recheckKeys(picked) {
+    this.syncUsedFromChain(this.chain.height - 1);
+    this.#liveCheck(picked);
+    for (const c of picked) if (this.used.has(c.addrHex)) throw werr(RPC.WALLET_ERROR, 'Wallet state changed while building the transaction: key already used; retry');
+  }
+
   async #commitAndSign({ picked, outs, fee, change }, { requestId, requestDigest, kind }, broadcast) {
     // Re-check every input against the live chain state (not the coins cache) and every key,
     // right before committing: a wrong input here would burn one-time keys for nothing.
@@ -672,6 +687,7 @@ export class ExchangeWallet {
     const unsigned = encodeTx(tx);
     if (unsigned.length > MAX_TX_BYTES) throw werr(RPC.WALLET_ERROR, `Transaction too large (${unsigned.length} bytes)`);
     const txid = toHex(await txidOf(tx));
+    this.#recheckKeys(picked);
     // 1) durable intent — after this line the input keys belong to this txid forever
     this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind, fee: Number(fee), c: now(), tx: toHex(unsigned), inputs: picked.map((c) => [c.key, c.addrHex, this.keys.get(c.addrHex).index]) });
     // Fault injection for the crash tests (regtest only): die right after the durable intent.
@@ -745,9 +761,14 @@ export class ExchangeWallet {
       const tx = { coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) })) };
       const unsigned = encodeTx(tx);
       const txid = toHex(await txidOf(tx));
+      this.#recheckKeys(plan.picked);
       this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind: 'offline', fee: Number(plan.fee), c: now(), tx: toHex(unsigned), inputs: plan.picked.map((c) => [c.key, c.addrHex, this.imported.get(c.addrHex).index]) });
       return this.#unsignedPackage(txid);
     });
+  }
+
+  #changeIndexes(unsignedHex) {
+    return decodeTx(fromHex(unsignedHex)).tx.outputs.map((o) => this.imported.get(toHex(o.addr))).filter((v) => v?.reserved === 'change' && v.index != null).map((v) => v.index);
   }
 
   #unsignedPackage(txid) {
@@ -767,6 +788,9 @@ export class ExchangeWallet {
         return { outpoint: key, address: encodeAddress(this.net, fromHex(addrHex)), index, value: out?.value ?? null };
       }),
       prevtxs,
+      // Key index of the change output. The signer derives that key and compares: a wrong or missing index just means
+      // the output is shown as a payment.
+      change: this.#changeIndexes(i.unsignedHex),
     };
   }
 
