@@ -29,9 +29,10 @@ function conferirEndereco(e, nome) {
  * @param {{tipo:number, addr:Uint8Array}} p.autor        autor da parte que achou o bloco
  * @param {{tipo:number, addr:Uint8Array}} p.taxa         endereço da taxa da vez (lista publicada)
  * @param {Uint8Array} p.semente  hash do bloco achado (32 bytes) — semente do sorteio da poeira
- * @returns {{saidas:{value:bigint, type:number, addr:Uint8Array}[], taxa:bigint, sorteio:null|{valor:bigint, vencedor:string, participantes:number}}}
+ * @param {boolean} [p.semDescarte] regra 2 (ver regra.js): poeira abaixo de 0,1 BLUN também é sorteada
+ * @returns {{saidas:{value:bigint, type:number, addr:Uint8Array}[], taxa:bigint, sorteio:null|{valor:bigint, vencedor:string|null, participantes:number}}}
  */
-export function dividir({ total, partes, autor, taxa, semente, semDono = 0n }) {
+export function dividir({ total, partes, autor, taxa, semente, semDono = 0n, semDescarte = false }) {
   if (typeof total !== 'bigint' || total <= 0n) throw new Error('Valor total inválido');
   if (!Array.isArray(partes) || partes.length === 0) throw new Error('Janela sem partes');
   if (!(semente instanceof Uint8Array) || semente.length !== 32) throw new Error('Semente precisa ter 32 bytes');
@@ -39,7 +40,7 @@ export function dividir({ total, partes, autor, taxa, semente, semDono = 0n }) {
   conferirEndereco(taxa, 'taxa');
 
   // 1. Taxa da pool
-  const valorTaxa = (total * TAXA_POOL_PCT) / 100n;
+  let valorTaxa = (total * TAXA_POOL_PCT) / 100n;
   const resto = total - valorTaxa;
   // semDono: peso de listas sem endereço livre (fica sem dono, não vai para os outros: auditoria C1)
   if (typeof semDono !== 'bigint' || semDono < 0n) throw new Error('Peso sem dono inválido');
@@ -89,16 +90,33 @@ export function dividir({ total, partes, autor, taxa, semente, semDono = 0n }) {
   let sorteio = null;
   const saidasMin = grandes.map((e) => ({ k: e.k, value: e.valor, type: e.tipo, addr: e.addr }));
   const somaPoeira = poeira.reduce((s, e) => s + e.valor, 0n);
-  if (poeira.length && somaPoeira < PAGAMENTO_MINIMO) {
+  const sortear = (x) => {
+    let acum = 0n;
+    for (const e of poeira) { acum += e.valor; if (x < acum) return e; }
+    return poeira[poeira.length - 1];
+  };
+  let numero = 0n;
+  for (let i = 0; i < 16; i++) numero = (numero << 8n) | BigInt(semente[i]); // 128 bits: viés desprezível
+  if (poeira.length && somaPoeira < PAGAMENTO_MINIMO && semDescarte) {
+    // Regra 2: com chance somaPoeira ÷ 0,1 um dos pequenos leva 0,1 BLUN e a taxa completa a diferença; senão a soma
+    // entra na taxa. Na média cada um recebe o que lhe cabe, a taxa fica nos 2% e todo pagamento vale ≥ 0,1 BLUN.
+    const x = numero % PAGAMENTO_MINIMO, falta = PAGAMENTO_MINIMO - somaPoeira;
+    // a taxa também precisa continuar ≥ 0,1 BLUN, senão o endereço dela não conta como pago e seria repetido
+    if (x < somaPoeira && valorTaxa - falta >= PAGAMENTO_MINIMO) {
+      const venc = sortear(x);
+      valorTaxa -= falta;
+      saidasMin.push({ k: venc.k, value: PAGAMENTO_MINIMO, type: venc.tipo, addr: venc.addr });
+      sorteio = { valor: PAGAMENTO_MINIMO, vencedor: venc.k, participantes: poeira.length };
+    } else {
+      valorTaxa += somaPoeira;
+      sorteio = { valor: somaPoeira, vencedor: null, participantes: poeira.length };
+    }
+  } else if (poeira.length && somaPoeira < PAGAMENTO_MINIMO) {
     // poeira total abaixo de 0,1 BLUN: não há sorteio, fica sem dono (todo pagamento da pool vale ≥ 0,1 BLUN)
     queimado += somaPoeira;
   } else if (poeira.length) {
     const soma = somaPoeira;
-    let x = 0n;
-    for (let i = 0; i < 16; i++) x = (x << 8n) | BigInt(semente[i]); // 128 bits: viés desprezível
-    x %= soma;
-    let acum = 0n, venc = poeira[poeira.length - 1];
-    for (const e of poeira) { acum += e.valor; if (x < acum) { venc = e; break; } }
+    const venc = sortear(numero % soma);
     saidasMin.push({ k: venc.k, value: soma, type: venc.tipo, addr: venc.addr });
     sorteio = { valor: soma, vencedor: venc.k, participantes: poeira.length };
   }

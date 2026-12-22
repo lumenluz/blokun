@@ -21,7 +21,6 @@ import { clearDiagnostic } from './transport/diagnostics.js';
 import { publicIssuance } from './ui/issuance.js';
 import { guideTab, guideView } from './ui/guide.js';
 import { transparencyView } from './ui/transparency.js';
-import { marketView } from './ui/market.js';
 import { lerRota } from './ui/scan-route.js';
 import { installVerifyPool } from './core/verify-pool.js';
 
@@ -32,13 +31,12 @@ applyDocumentLanguage();
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
 const fromHash=location.hash.slice(1);
-let current=['enviar','receber','cadeia','confirmacoes','guia','p2p'].includes(fromHash)?fromHash:'universo';
+let current=['enviar','receber','cadeia','confirmacoes','guia'].includes(fromHash)?fromHash:'universo';
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?{overview:h('p',{class:'whisper'},t('Encerre a transferência antes de alterar as chaves da carteira.'))}:vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
-  {id:'p2p',view:(ctx,refresh,cleanup)=>marketView(ctx,cleanup)},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const hex=ctx.scanBlock;ctx.scanBlock=null;
     return transparencyView(ctx,cleanup,{start:hex?{kind:'block',hex}:null});
@@ -252,13 +250,6 @@ async function boot() {
     document.body.classList.add('product-shell');
     heightEl.classList.add('hidden');
     main.replaceChildren(guideView({ publicMode: true }));
-    return;
-  }
-  if (fromHash === 'mercado') {
-    // Livro de ofertas público: só leitura, sem carteira e sem cadeia.
-    document.body.classList.add('product-shell');
-    heightEl.classList.add('hidden');
-    main.replaceChildren(marketView(null, cleanup, { publico: true }));
     return;
   }
   if (fromHash === 'aparelho') {
