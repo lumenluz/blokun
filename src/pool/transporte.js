@@ -5,6 +5,7 @@
 import { toHex, toBase64, fromBase64 } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { makeEvent } from '../transport/nostr.js';
+import { REGRA_POOL } from './regra.js';
 
 export const KIND_PARTE = 4749;
 export const KIND_LISTA = 4750;
@@ -37,8 +38,8 @@ export class PoolRelay {
    * @param {Uint8Array} o.sk         chave Nostr (só assina o envelope; não tem relação com as moedas)
    * @param {string} o.tag            rede (ex.: 'blokun-1')
    */
-  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {} }) {
-    Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar });
+  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {}, regra = REGRA_POOL }) {
+    Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar, regra });
     this.conns = new Map();
     this.fila = [];                 // eventos esperando conexão
     this.recebidas = 0;
@@ -377,7 +378,7 @@ export class PoolRelay {
    * a parte espera na fila e vai quando o relay voltar. O relay e os outros aparelhos conferem de novo.
    */
   async publicarParte(bytes, hex, altura, podeEnviar) {
-    const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
+    const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)], ...(this.regra ? [['r', String(this.regra)]] : [])], toBase64(bytes));
     if (podeEnviar && !podeEnviar()) return false;
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
     this.minhasRecentes.set(ev.id, ev);
