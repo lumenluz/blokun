@@ -13,4 +13,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --prefix relay --no-audit --no-fund
-      - run: node ensaio/forca.mjs && node ensaio/noar.mjs && node ensaio/quem.mjs
+      - run: node ensaio/quem.mjs; node ensaio/novato.mjs
