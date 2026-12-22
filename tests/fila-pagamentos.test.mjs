@@ -30,13 +30,13 @@ await t('fila cheia de lixo sem taxa: um pagamento com taxa entra e vai no próx
   const p = await pagamento([moeda(c, 5e8, 150)], 2000);
   assert.equal((await c._addTx(p.bytes)).status, 'aceita');
   assert.ok(c.mempool.size <= MAX_MEMPOOL_TXS);
-  assert.equal((await noBloco(c)).lista[0], p.hex);
+  const { lista } = await noBloco(c); assert.ok(lista.length < 300); assert.ok(lista.includes(p.hex));
 });
 await t('fila cheia de lixo sem taxa: um pagamento comum, também sem taxa, passa na frente do lixo recém-criado', async () => {
   const c = await cadeia(); await inundar(c, MAX_MEMPOOL_TXS);
   const p = await pagamento([moeda(c, 5e8, 150)], 0);              // 5 BLUN parados há 50 blocos
   assert.equal((await c._addTx(p.bytes)).status, 'aceita');
-  assert.equal((await noBloco(c)).lista[0], p.hex);
+  const { lista } = await noBloco(c); assert.ok(lista.length < 300); assert.ok(lista.includes(p.hex));
 });
 await t('lixo não expulsa pagamento comum', async () => {
   const c = await cadeia(); const bons = [];
@@ -44,15 +44,15 @@ await t('lixo não expulsa pagamento comum', async () => {
   await inundar(c, MAX_MEMPOOL_TXS - 50);
   for (let i = 0; i < 300; i++) await c._addTx((await pagamento([moeda(c, 1000, 199)], 0)).bytes, { quiet: true, noRetry: true });
   assert.ok(bons.every((h) => c.mempool.has(h)));
-  const { lista } = await noBloco(c); assert.deepEqual(new Set(lista.slice(0, 50)), new Set(bons));
+  const { lista } = await noBloco(c); assert.ok(lista.length < 300); assert.ok(bons.every((h) => lista.includes(h)));
 });
 await t('o pagamento de que outro depende vai antes, e a taxa do filho puxa o pai', async () => {
   const c = await cadeia();
   const pai = await pagamento([moeda(c, 5000, 199)], 0); await c._addTx(pai.bytes);
   await inundar(c, 300, 100);
   const filho = await pagamento([pai.saida()], 4000); await c._addTx(filho.bytes);
-  const { lista } = await noBloco(c);
-  assert.deepEqual(lista.slice(0, 2), [pai.hex, filho.hex]);
+  const { lista } = await noBloco(c); assert.ok(lista.length < 300);
+  assert.ok(lista.includes(pai.hex) && lista.indexOf(filho.hex) > lista.indexOf(pai.hex));
 });
 await t('pagamento deste aparelho nunca é expulso', async () => {
   const c = await cadeia(); const meu = await pagamento([moeda(c, 1000, 200)], 0);
@@ -83,6 +83,13 @@ await t('o bloco nunca passa do tamanho, não repete e traz sempre o pai antes (
     const vistos = new Set(); for (const h of lista) { for (const e of c.mempool.get(h).tx.inputs) { const p = toHex(e.prevTxid); if (c.mempool.has(p)) assert.ok(vistos.has(p), 'pai antes do filho'); } vistos.add(h); }
     assert.equal(tpl.fees, lista.reduce((a, h) => a + c.mempool.get(h).fee, 0));
   }
+});
+await t('dentro do bloco vale a ordem de chegada: a taxa escolhe quem entra, não quem vem antes', async () => {
+  // Dois pagamentos para o mesmo endereço: carteiras e corretoras usam o primeiro. A ordem não pode mudar por causa da
+  // taxa nem quando os mesmos pagamentos voltam para a fila numa troca de ramo.
+  const c = await cadeia(); const chegada = [];
+  for (const [valor, altura, taxa] of [[1000, 199, 0], [5e8, 10, 9000], [2e6, 150, 100], [1e6, 199, 0], [9e8, 1, 50]]) { const p = await pagamento([moeda(c, valor, altura)], taxa); chegada.push(p.hex); await c._addTx(p.bytes, { quiet: true, noRetry: true }); }
+  assert.deepEqual((await noBloco(c)).lista, chegada);
 });
 await t('rápido com a fila cheia e com uma corrente de 2.000 pagamentos encadeados', async () => {
   const c = await cadeia(); let e = moeda(c, 1e9, 100);
