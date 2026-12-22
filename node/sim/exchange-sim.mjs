@@ -289,6 +289,13 @@ async function attack(depth) {
     log(`attacker log:\n${att2.lines.slice(-8).join('\n')}`);
   }
   stats.reorgs.push({ depth, deposit: deposit.txid, adopted: ok });
+  if (depth > CONF) (async () => { // acompanha quem está em qual ramo
+    for (let i = 0; i < 40; i++) {
+      const v = async (n) => { try { const [h, c, t] = await Promise.all([n.rpc('getblockcount'), n.rpc('getbestblockhash'), n.rpc('getchaintips')]); let x = 0; for (const [k, id] of [['d', deposit.txid], ['r', theft.txid]]) { const g = await n.rpc('getrawtransaction', id, true).catch(() => ({})); if (g.confirmations >= 1) x = k; } return `${h}/${c.slice(0, 6)}/${x}/${t.length}:${t.slice(0, 3).map((q) => q.height + q.status[0]).join(',')}`; } catch (e) { return 'fora'; } };
+      console.log('RAMO', i, 'minerador', await v(miner), '| usuarios', await v(users), '| corretora', await v(exchange)); await sleep(1500);
+      if (i === 12 || i === 30) for (const n of [miner, users]) console.log('LOG', n.name, n.lines.filter((l) => /WARN|ERROR|invalid|reorg|Reorg|inv/i.test(l)).slice(-6).join(' ## '));
+    }
+  })();
   log(`ATTACK ${ok ? 'branch adopted by the network' : 'branch NOT adopted (public chain grew faster)'} · reorg depth ${depth}`);
   await att2.stop(); await priv.close();
 }
