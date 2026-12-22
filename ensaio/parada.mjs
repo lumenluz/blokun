@@ -1,0 +1,11 @@
+const R = process.cwd(); const { decodeBlock, compactToTarget, workOf } = await import(R + '/src/core/block.js'); const { fromBase64 } = await import(R + '/src/core/bytes.js'); const { decodeParte } = await import(R + '/src/pool/parte.js'); const { decodeTx } = await import(R + '/src/core/tx.js');
+const tag = (e, n) => e.tags.find((t) => t[0] === n)?.[1];
+async function le(f, url = 'wss://relay.blokun.org') { const ws = new WebSocket(url); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; }); const l = await new Promise((ok) => { const x = []; ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d[0] === 'EVENT') x.push(d[2]); else ok(x); }; ws.send(JSON.stringify(['REQ', 'z', f])); setTimeout(() => ok(x), 25000); }); ws.close(); return l; }
+const blocos = (await le({ kinds: [4747], '#t': ['blokun-1'], limit: 100 })).map((e) => ({ h: +tag(e, 'h'), t: e.created_at, hd: decodeBlock(fromBase64(e.content)).header })).sort((a, b) => a.h - b.h);
+const agora = Date.now() / 1000; const ult = blocos.at(-1);
+console.log('P agora', new Date().toISOString(), 'ultimo', ult.h, 'ha min', ((agora - ult.hd.time) / 60).toFixed(1));
+for (const b of blocos.slice(-14)) console.log('P bloco', b.h, new Date(b.hd.time * 1000).toISOString().slice(11, 19), 'forca p/ 10 min (kH/s)', (Number(workOf(compactToTarget(b.hd.bits))) / 600 / 1000).toFixed(0));
+const partes = await le({ kinds: [4749], '#t': ['blokun-1'], since: Math.floor(agora - 3 * 3600), limit: 1000 }); console.log('P partes em 3 h', partes.length);
+const faixas = new Map(); for (const e of partes) { const p = decodeParte(fromBase64(e.content)); const k = Math.floor((agora - e.created_at) / 900); const f = faixas.get(k) ?? { n: 0, w: 0, alt: new Set(), aut: new Set() }; f.n++; f.w += Number(workOf(compactToTarget(p.meta.bits))); f.alt.add(decodeTx(p.coinbase).tx.coinbase.height); f.aut.add(e.pubkey.slice(0, 6)); faixas.set(k, f); }
+for (const [k, f] of [...faixas].sort((a, b) => b[0] - a[0])) console.log('P ha', k * 15, 'min: partes', f.n, 'forca kH/s', (f.w / 900 / 1000).toFixed(0), 'altura', [...f.alt].join(','), 'aparelhos', f.aut.size);
+console.log('P listas', (await le({ kinds: [4750], '#t': ['blokun-1'], limit: 10 })).map((e) => new Date(e.created_at * 1000).toISOString().slice(5, 16)).join(' '));
