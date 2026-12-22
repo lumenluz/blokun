@@ -30,7 +30,7 @@ jobs:
     name: Validar versão web
     needs: windows
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,6 +39,8 @@ jobs:
       - run: find src -name '*.js' -not -path 'src/vendor/*' -print0 | xargs -0 -n1 node --check
       - run: npm ci --prefix relay --no-audit --no-fund
       - run: npm test
+      - name: Relays · admissão de blocos, migração do arquivo, equivalência com o nó e volta de versão
+        run: node --test relay/hardening.test.mjs relay/homologacao.test.mjs
       - name: Conferir 1.000 clientes e recuperação do relay local
         run: |
           node sim/relay-carga.mjs 1000 > "$RUNNER_TEMP/blokun-relay-carga.jsonl"

@@ -28,7 +28,7 @@ export function extrairMetaParte(b) {
  * @param {(cabecalho: Uint8Array) => Promise<Uint8Array>|Uint8Array} o.hash  Argon2id oficial do cabeçalho (81 bytes)
  * @returns {(bytes: Uint8Array) => Promise<string|null>}  motivo da recusa, ou null se a parte serve
  */
-export function criarVerificadorDeParte({ sql, netTag, hash }) {
+export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null }) {
   const trabalhoRecente = [];
   // Pré-carrega o trabalho recente do banco ao reiniciar, para o filtro anti-spam já começar ativo.
   try {
@@ -43,6 +43,10 @@ export function criarVerificadorDeParte({ sql, netTag, hash }) {
 
   const alvoRedeBanco = () => {
     try {
+      if (targetFromIndex) {
+        const bits = targetFromIndex();
+        return bits == null ? null : poolAlvoDe(bits);
+      }
       const row = sql.exec('SELECT json FROM events WHERE kind = 4747 AND t = ? ORDER BY h DESC, created_at DESC LIMIT 1', netTag).toArray()[0];
       if (!row) return null;
       const bytes = poolDeBase64(JSON.parse(row.json).content);
@@ -76,7 +80,9 @@ export function criarVerificadorDeParte({ sql, netTag, hash }) {
         if (trabalho * 50n < ord[ord.length >> 1]) return 'parte fácil demais para a pool';
       }
       if (hash) {
-        const h = await hash(new Uint8Array(cab));
+        let h;
+        try { h = await hash(new Uint8Array(cab)); }
+        catch { return 'rate-limited: verificador de partes ocupado'; }
         if (BigInt('0x' + poolHex(h)) > alvo) return 'prova de trabalho insuficiente';
       }
       trabalhoRecente.push(trabalho); if (trabalhoRecente.length > 200) trabalhoRecente.shift();
