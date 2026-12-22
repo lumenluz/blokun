@@ -194,7 +194,7 @@ await ta('backupwallet: consistent copy under the wallet lock, written atomicall
 });
 
 t('package.json and the binary report the same version', () => {
-  assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, VERSION);
+  assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, VERSION.text);
 });
 
 console.log(`${n} unit tests passed`);
