@@ -10,6 +10,7 @@
 // CSS e bibliotecas vendorizadas são embutidos inline. A política de segurança (CSP) só permite
 // os scripts deste build (por impressão digital SHA-256) e só os relays do Blokun.
 
+import { REGRA_POOL } from '../src/pool/regra.js';
 import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -106,7 +107,7 @@ const sha = createHash('sha256').update(html).digest('hex');
 writeFileSync(OUT + '.sha256', `${sha}  blokun.html\n`);
 // Versão PWA para hospedar (GitHub Pages): index.html + service worker + manifest.
 writeFileSync(join(DIST, 'index.html'), html);
-writeFileSync(join(DIST, 'version.json'), JSON.stringify({ build: buildId }) + '\n');
+writeFileSync(join(DIST, 'version.json'), JSON.stringify({ build: buildId, regraPool: REGRA_POOL }) + '\n');
 writeFileSync(join(DIST, 'sw.js'), `// Blokun service worker — guarda o app para abrir rápido e consultar sem internet.
 const CACHE = 'blokun-${sha.slice(0, 12)}';
 const BUILD = '${buildId}';

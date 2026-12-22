@@ -198,6 +198,21 @@ async function verify(engine, viewport, initial, upgrading = false) {
       await button('Minerador do computador').click();
       await expectScript(button('Baixar script Linux'));
       await button('Fechar carteira').click();
+      // carteira que copiou o comando antes da regra atual da pool: vê o aviso; copiar de novo resolve
+      const aviso = page.locator('.miner-update');
+      assert.equal(await aviso.isVisible(), false, 'quem acabou de copiar não vê o aviso');
+      await page.evaluate(() => { const chave = 'blokun.keys.blokun-1', estado = JSON.parse(localStorage.getItem(chave)); delete estado.pcMinerRegra; localStorage.setItem(chave, JSON.stringify(estado)); });
+      await page.reload();
+      await openExisting();
+      await aviso.waitFor();
+      const caixa = await aviso.boundingBox();
+      assert.ok(caixa.x >= 0 && caixa.x + caixa.width <= viewport.width && caixa.y >= 0 && caixa.y + caixa.height <= viewport.height, 'o aviso cabe na tela');
+      if (process.env.FOTO_AVISO) await page.screenshot({ path: `${process.env.FOTO_AVISO}-${engine.name()}-${viewport.width}.png` });
+      await aviso.getByRole('button', { name: 'Copiar comando da nuvem' }).click();
+      await aviso.waitFor({ state: 'hidden' });
+      const copia = page.locator('.server-command-dialog');
+      if (await copia.isVisible()) await copia.getByRole('button', { name: 'Fechar', exact: true }).click();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('blokun.keys.blokun-1')).pcMinerRegra), 2);
       console.log(`✓ ${engine.name()} ${viewport.width}px · cópia e download do script Linux com os mesmos 100 endereços da carteira`);
     }
     await button('Ocultar saldo').click();

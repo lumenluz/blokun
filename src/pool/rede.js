@@ -9,6 +9,7 @@ import { blockReward } from '../core/params.js';
 import { addressFromText } from '../core/address.js';
 import { extraDaParte, ramoDaCoinbase, encodeParte } from './parte.js';
 import { PAGAMENTO_MINIMO } from './divisao.js';
+import { ALTURA_REGRA_2 } from './regra.js';
 
 export const MAX_ATRASO_S = 2 * 3600; // regra 4: a parte é feita no máximo 2 h depois do bloco que ela aponta
 
@@ -108,7 +109,7 @@ export class IndicePagos {
 
 // ---------- contexto para a CadeiaDePartes ----------
 
-export function criarContexto({ chain, listaTaxa, net = chain.net }) {
+export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 = ALTURA_REGRA_2 }) {
   const indice = new IndicePagos(chain);
   const taxaIndexada = listaTaxa.map((end) => [chaveEnd(end.tipo, end.addr), end]);
   const chavesTaxa = new Set(taxaIndexada.map(([chave]) => chave));
@@ -149,6 +150,12 @@ export function criarContexto({ chain, listaTaxa, net = chain.net }) {
     jaPago(chave, header) {
       const e = blocoAnterior(header);
       return e ? indice.pagoAte(chave, e.height) : true;
+    },
+
+    /** Depende só da altura do bloco: quem confere ao vivo e quem baixa o histórico decidem igual. */
+    semDescarte(header) {
+      const e = blocoAnterior(header);
+      return !!e && e.height + 1 >= alturaRegra2;
     },
 
     /** Primeiro endereço da lista que ainda não recebeu nada até o bloco anterior da parte. */
