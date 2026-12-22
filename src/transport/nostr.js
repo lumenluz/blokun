@@ -20,7 +20,9 @@ import { powLimit } from '../core/params.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
-export const RELAYS = ['wss://relay.blokun.org', 'wss://relay2.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+// Desligados: saem também das listas já guardadas nos aparelhos.
+const RETIRED_RELAYS = ['wss://relay2.blokun.org'];
+export const RELAYS = ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 // Janela pedida ao reconectar quando o aparelho já tem cadeia (6 horas antes da ponta local).
 export const RECONNECT_WINDOW = 6 * 3600;
 export const KIND_BLOCK = 4747;
@@ -61,7 +63,7 @@ export class NostrSync {
       try {
         const savedRelays = JSON.parse(store.get('blokun.nostr.relays') ?? 'null');
         if (Array.isArray(savedRelays)) {
-          const valid = savedRelays.filter(u => typeof u === 'string' && /^wss:\/\/[^\s]+$/i.test(u));
+          const valid = savedRelays.filter(u => typeof u === 'string' && /^wss:\/\/[^\s]+$/i.test(u) && !RETIRED_RELAYS.includes(u.replace(/\/+$/, '').toLowerCase()));
           if (valid.length) this.relays = [...new Set([RELAYS[0], ...valid])]; // o arquivo da rede Blokun fica sempre na lista
         }
       } catch { /* usa relays padrão */ }
