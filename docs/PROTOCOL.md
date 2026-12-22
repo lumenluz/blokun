@@ -40,6 +40,8 @@ Implementação em [block.js](../src/core/block.js) e [chain.js](../src/core/cha
 
 - A cadeia usa UTXOs. Cada entrada referencia uma saída anterior por txid e
   índice. O valor de entrada cobre as saídas e a diferença é a taxa.
+- A ordem dos pagamentos no bloco é escolha local de quem minera (`src/core/fila.js`): maior taxa por byte; no
+  empate, moedas maiores e paradas há mais tempo. Não faz parte da validade do bloco.
 - O txid é SHA-256 da transação codificada sem as assinaturas. O número de
   assinaturas de cada entrada integra essa codificação. Cada entrada assina o
   hash com domínio blokun/sighash/v1, o txid e o índice da entrada.

@@ -11,6 +11,7 @@
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
 import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
+import { abrirEspaco, escolherPagamentos } from './fila.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
 
 // Tetos de memória contra inundação: fila de pagamentos e blocos sem pai conhecido.
@@ -654,15 +655,18 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
-    if (this.mempool.size >= MAX_MEMPOOL_TXS || this._mempoolBytes() + bytes.length > MAX_MEMPOOL_BYTES) {
-      return { status: 'inválida', txidHex, reason: 'Fila de pagamentos cheia · tente de novo depois do próximo bloco' };
-    }
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
     const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
+    const entry = { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() };
+    // Só depois da assinatura conferida: um pagamento falso nunca tira ninguém da fila.
+    if ((this.mempool.size >= MAX_MEMPOOL_TXS || this._mempoolBytes() + bytes.length > MAX_MEMPOOL_BYTES)
+      && !abrirEspaco(this, entry, MAX_MEMPOOL_TXS, MAX_MEMPOOL_BYTES)) {
+      return { status: 'inválida', txidHex, reason: 'Fila de pagamentos cheia · tente de novo depois do próximo bloco' };
+    }
     if (mayWait) await this._savePayment(txidHex, bytes, true);
     this.pendingTx.delete(txidHex);
-    this.mempool.set(txidHex, { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
+    this.mempool.set(txidHex, entry);
     this.allOutputs.set(txidHex, tx.outputs);
     if (!noRetry) await this._retryPending();
     if (!quiet) this._emit({ type: 'tx', txidHex });
@@ -675,12 +679,8 @@ export class Chain {
   async template(minerAddr, extraText = 'Blokun') {
     const tip = this.tip;
     const height = tip.height + 1;
-    const picked = [];
-    let size = HEADER_BYTES + 200, fees = 0;
-    for (const m of this.mempool.values()) {
-      if (size + m.bytes.length + 2 > this.net.maxBlockBytes) break;
-      picked.push(m); size += m.bytes.length + 2; fees += m.fee;
-    }
+    const picked = escolherPagamentos(this, this.net.maxBlockBytes - HEADER_BYTES - 200);
+    const fees = picked.reduce((s, m) => s + m.fee, 0);
     const cb = { coinbase: { height, extra: textEncoder.encode(extraText).slice(0, 64) }, inputs: [], outputs: [{ value: blockReward(height, this.net) + fees, addr: minerAddr }] };
     const cbBytes = encodeTx(cb);
     const txids = [await txidOf(cb), ...picked.map((m) => m.txid)];

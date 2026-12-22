@@ -10,6 +10,7 @@ import { addressFromText } from '../core/address.js';
 import { extraDaParte, ramoDaCoinbase, encodeParte } from './parte.js';
 import { PAGAMENTO_MINIMO } from './divisao.js';
 import { ALTURA_REGRA_2 } from './regra.js';
+import { escolherPagamentos } from '../core/fila.js';
 
 export const MAX_ATRASO_S = 2 * 3600; // regra 4: a parte é feita no máximo 2 h depois do bloco que ela aponta
 
@@ -186,12 +187,8 @@ export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 
 export async function montarCandidato({ chain, cadeia, raiz, tempo }) {
   const tip = chain.tip;
   const altura = tip.height + 1;
-  const picked = [];
-  let tamanho = 81 + 200 + 255 * 41, taxas = 0;
-  for (const m of chain.mempool.values()) {
-    if (tamanho + m.bytes.length + 2 > chain.net.maxBlockBytes) break;
-    picked.push(m); tamanho += m.bytes.length + 2; taxas += m.fee;
-  }
+  const picked = escolherPagamentos(chain, chain.net.maxBlockBytes - 81 - 200 - 255 * 41);
+  const taxas = picked.reduce((s, m) => s + m.fee, 0);
   const total = BigInt(blockReward(altura, chain.net) + taxas);
   const bitsRede = chain.nextBits(tip);
   const time = Math.max(tempo ?? chain.clock(), chain.medianTimePast(tip) + 1,
