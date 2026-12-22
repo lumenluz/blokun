@@ -12,5 +12,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci --prefix relay --no-audit --no-fund
-      - run: node ensaio/troca.mjs
+      - run: node ensaio/pulso.mjs
