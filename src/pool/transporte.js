@@ -135,6 +135,8 @@ export class PoolRelay {
     this.timerReenvio = setInterval(() => {
       const agora = Date.now();
       for (const [id, p] of this.pendentes) {
+        // sem conexão não há o que reenviar: a parte fica guardada, sem gastar tentativa nem empilhar cópias na fila
+        if (!this.conectado) { p.em = agora; continue; }
         if (agora - p.em < 15_000) continue;
         if (p.tentativas >= 8) { this.pendentes.delete(id); continue; }
         p.tentativas++; p.em = agora; this._enviar(p.ev);
@@ -370,10 +372,13 @@ export class PoolRelay {
     return raiz;
   }
 
-  /** Publica uma parte já aceita pela cadeia local. */
+  /**
+   * Publica uma parte já conferida pela cadeia local. Só podeEnviar (endereços seguros) impede: sem conexão,
+   * a parte espera na fila e vai quando o relay voltar. O relay e os outros aparelhos conferem de novo.
+   */
   async publicarParte(bytes, hex, altura, podeEnviar) {
     const ev = await makeEvent(this.sk, KIND_PARTE, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
-    if (podeEnviar && (!podeEnviar() || !this.conectado)) return false;
+    if (podeEnviar && !podeEnviar()) return false;
     this.pendentes.set(ev.id, { ev, tentativas: 0, em: Date.now() });
     this.minhasRecentes.set(ev.id, ev);
     if (this.minhasRecentes.size > 200) this.minhasRecentes.delete(this.minhasRecentes.keys().next().value);
