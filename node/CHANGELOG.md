@@ -11,6 +11,11 @@ Reorganisation cost. The protocol and consensus rules are unchanged.
 * **Payment queue ordered by fee.** Blocks are filled by fee per byte (a child's fee also counts for its unconfirmed
   parent); ties, including no fee, go to larger and older coins. When the queue is full the worst payment leaves instead
   of the newest being refused; the node's saved payments never leave. Local policy only: block validity is unchanged.
+* **One-time keys re-checked at the last moment.** If another copy of the wallet (same phrase) spends a key while a
+  payment is being built, the payment is refused; before, both could be signed with the same one-time key. The periodic
+  scan of used keys now runs behind the wallet lock (`node/test/wallet-lock.test.mjs`).
+* **The offline signer proves the change output** (derives its key), lists the rest as `PAYMENT` with the total leaving
+  the wallet, and has `-dryrun`.
 * **`relay2.blokun.org` removed from the default relays.** That server was retired in December 2026.
 
 ## 0.7.0 — 19 Dec 2026

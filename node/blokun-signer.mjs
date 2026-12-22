@@ -11,11 +11,12 @@
 //   blokun-signer export   -dir=D -network=mainnet -count=1000 [-out=keys.json]
 //   blokun-signer export-project -dir=D -purpose=pool-fee -batch=pool-001 -out=pool-001.txt
 //   blokun-signer recover-project -dir=D -in=pool-001.txt
-//   blokun-signer sign     -dir=D -network=mainnet -in=unsigned.json -out=signed.json [-maxfee=0.1] [-yes]
+//   blokun-signer sign     -dir=D -network=mainnet -in=unsigned.json -out=signed.json [-maxfee=0.1] [-yes] [-dryrun]
 //   blokun-signer reconcile -dir=D -network=mainnet -in=reservations.json   (after init -restorephrasefile)
 //
 // The fee shown and checked is computed here from the previous transactions in the package (prevtxs), each hashed
-// against its outpoint: a compromised online node cannot hide a fee. A signer restored from its phrase signs nothing
+// against its outpoint: a compromised online node cannot hide a fee. The change output is proven by deriving its key;
+// everything else is listed as PAYMENT and summed. A signer restored from its phrase signs nothing
 // until reconcile loads the node's key reservations (blokun_signerreservations), so no one-time key signs twice.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -193,7 +194,18 @@ if (cmd === 'init') {
   const ours = new Set(pkg.inputs.map((x) => decodeAddress(n, x.address).hex));
   for (const o of tx.outputs) if (ours.has(toHex(o.addr))) die(`an output pays ${encodeAddress(n, o.addr, o.type)}, an input address: its one-time key is being spent now, so that output would be stuck (refusing)`);
   console.log(`Transaction ${pkg.txid}\n  inputs  ${amountText(totalIn)} BLUN (${tx.inputs.length}, values proven from prevtxs)\n  fee     ${amountText(fee)} BLUN\n  outputs:`);
-  for (const o of tx.outputs) console.log(`    ${amountText(o.value).padStart(20)} BLUN → ${encodeAddress(n, o.addr, o.type)}`);
+  // Change is recognised by deriving the key here; the package only suggests which index to try.
+  const own = new Map();
+  for (const index of Array.isArray(pkg.change) ? pkg.change.slice(0, 16) : []) if (Number.isSafeInteger(index) && index >= 0) own.set(toHex(deriveAddress(master, index)), index);
+  let leaving = 0n;
+  for (const o of tx.outputs) {
+    const index = o.type === 1 ? own.get(toHex(o.addr)) : undefined;
+    if (index === undefined) leaving += BigInt(o.value);
+    else if (state.used.has(index)) die(`the change goes to key ${index}, which already signed: that output would be stuck (refusing)`);
+    console.log(`    ${amountText(o.value).padStart(20)} BLUN → ${encodeAddress(n, o.addr, o.type)}  ${index === undefined ? 'PAYMENT' : `change, verified: signer key ${index}`}`);
+  }
+  console.log(`  total leaving this wallet: ${amountText(leaving)} BLUN + fee ${amountText(fee)} BLUN`);
+  if (opt.dryrun) { console.log('dry run: nothing signed'); journal.close(); process.exit(0); }
   if (!opt.yes) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Sign? Type "sign" to confirm: ');

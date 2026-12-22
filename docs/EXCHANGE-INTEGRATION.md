@@ -242,6 +242,10 @@ value and address from it. It refuses a package whose `fee` field disagrees, a f
 0.1 BLUN), and any output that pays an input address (its one-time key is being spent). Packages from blokund
 before 0.6.0 have no `prevtxs` and are refused: update the online node first.
 
+The **change** output is proven by the signer, which derives its key and compares the address. Every other output is
+listed as `PAYMENT`, and `total leaving this wallet` is their sum: if the online node redirected the change, that total
+shows it. `-dryrun` prints all of this without signing.
+
 **Restoring the signer from its phrase.** `blokun-signer init -restorephrasefile=F` creates a signer that signs
 nothing until it has loaded the online node's key reservations:
 
