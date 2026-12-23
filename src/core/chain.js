@@ -365,6 +365,30 @@ export class Chain {
   }
 
   /** Aplica um bloco sobre um UTXO (com sobreposição: só altera se tudo for válido). */
+  /**
+   * O pagamento de versão 2 com este corpo nunca mais entra nesta cadeia? Morre se outra entrada dele deixou de existir
+   * ou ganhou outra chave, ou se uma raiz de destino não tem mais lugar (a fila só cresce). saida(ref) devolve a moeda
+   * disponível; filas(nome), os contadores. `moeda` é a que está sendo destravada.
+   */
+  _pagamentoMorreu({ inputs, outputs }, moeda, saida, filas) {
+    for (const e of inputs) {
+      const k = outKey(toHex(e.prevTxid), e.prevIndex);
+      if (k === moeda) continue;
+      const u = saida(k);
+      if (!u || u.chave !== e.chave) return true;
+    }
+    const pedidos = new Map();
+    for (const o of outputs) if (TIPOS_RAIZ.has(o.type)) { const k = `${o.type}:${toHex(o.addr)}`; pedidos.set(k, (pedidos.get(k) ?? 0) + 1); }
+    for (const [k, n] of pedidos) if ((filas(k) ?? SEM_FILAS).comum + n > inicioFilaCoinbase(+k.split(':')[0])) return true;
+    return false;
+  }
+
+  /** O mesmo, para a fila e a carteira: uma moeda que ainda pode nascer de um pagamento em espera conta como viva. */
+  pagamentoMorreu(corpo, moeda) {
+    if (corpo.inputs.some((e) => { const h = toHex(e.prevTxid); return this.mempool.has(h) || this.pendingTx.has(h); })) return false;
+    return this._pagamentoMorreu(corpo, moeda, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
+  }
+
   _apply(entry, utxo, raizes) {
     const added = new Map(), removed = new Set();
     const filas = new Map(); // filas de raiz mexidas neste bloco
@@ -399,6 +423,7 @@ export class Chain {
               const [o] = t.tx.outputs;
               if (o.type !== u.type || !bytesEqual(o.addr, u.addr)) return { err: 'destino do destravamento diferente da raiz da moeda' };
               if (o.value !== u.value - taxaDestravar(u.value)) return { err: 'valor do destravamento diferente do exigido' };
+              if (inp.prova.corpo && !this._pagamentoMorreu(inp.prova.corpo, k, get, (r) => filas.get(r) ?? raizes.get(r))) return { err: 'o pagamento que esta moeda assinou ainda pode valer' };
               daCoinbase = u.chave >= inicioFilaCoinbase(u.type); // a moeda nova fica na mesma fila
             }
           }
@@ -728,6 +753,7 @@ export class Chain {
         else if (inp.prova) {
           const [o] = tx.outputs;
           if (o.type !== u.type || !bytesEqual(o.addr, u.addr) || o.value !== u.value - taxaDestravar(u.value)) return { status: 'inválida', txidHex, reason: 'destino ou valor do destravamento diferente do exigido' };
+          if (inp.prova.corpo && !this.pagamentoMorreu(inp.prova.corpo, k)) return { status: 'inválida', txidHex, reason: 'o pagamento que esta moeda assinou ainda pode valer' };
         }
         addrs.push(u.addr);
         tipos.push(u.type);
@@ -788,12 +814,15 @@ export class Chain {
     return true;
   }
 
-  /** Tira do bloco a transação que estouraria alguma raiz, e as que dependem dela: ficam para o próximo. */
+  /**
+   * Tira do bloco a transação que estouraria alguma raiz, e as que dependem dela: ficam para o próximo. Também o
+   * destravamento cujo pagamento antigo poderia voltar a valer com outro pagamento da fila: invalidaria o bloco inteiro.
+   */
   _semEstourarRaizes(picked) {
     if (!this.net.raiz) return picked;
     const usadas = new Map(), fora = new Set();
     return picked.filter((m) => {
-      if (!m.tx.inputs.some((i) => fora.has(toHex(i.prevTxid))) && this._cabeNasFilas(m.tx, usadas)) return true;
+      if (!m.tx.inputs.some((i) => fora.has(toHex(i.prevTxid))) && !(m.tx.inputs[0]?.prova?.corpo && !this.pagamentoMorreu(m.tx.inputs[0].prova.corpo, outKey(toHex(m.tx.inputs[0].prevTxid), m.tx.inputs[0].prevIndex))) && this._cabeNasFilas(m.tx, usadas)) return true;
       fora.add(m.txidHex);
       return false;
     });

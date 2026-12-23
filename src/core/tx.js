@@ -71,12 +71,15 @@ function encodeTxRaiz(tx, withSigs) {
   return concatBytes(...parts);
 }
 
-/** Versão 3: uma moeda de raiz, a prova de que a chave dela já assinou outro gasto, e a moeda nova. */
+/**
+ * Versão 3: uma moeda de raiz, a prova de que a chave dela já assinou outro gasto, e a moeda nova. Se o gasto antigo era
+ * desta mesma moeda, vai junto o corpo dele (`morta`, a forma do txid), para a cadeia conferir que não vale mais.
+ */
 function encodeTxDestravar(tx, withSigs) {
   if (tx.inputs.length !== 1 || tx.outputs.length !== 1) throw new Error('Destravamento tem uma entrada e uma saída');
   const [i] = tx.inputs, p = i.prova;
   return concatBytes(Uint8Array.of(TX_VERSION_DESTRAVAR), i.prevTxid, Uint8Array.of(i.prevIndex), u32be(i.chave),
-    ...(withSigs ? [p.txid, Uint8Array.of(p.indice), p.gastoTxid, Uint8Array.of(p.gastoIndice), p.sig, Uint8Array.of(p.nos.length), ...p.nos.map(no32)] : []),
+    ...(withSigs ? [p.txid, Uint8Array.of(p.indice), p.gastoTxid, Uint8Array.of(p.gastoIndice), p.sig, Uint8Array.of(p.nos.length), ...p.nos.map(no32), u16be(p.morta?.length ?? 0), p.morta ?? new Uint8Array(0)] : []),
     encodeOutputsV1(tx.outputs));
 }
 
@@ -147,6 +150,22 @@ export function decodeTx(u8, off = 0, { raiz = !!NET.raiz } = {}) {
   return { tx, off, bytes: u8.slice(start, off) };
 }
 
+/** Lê a forma do txid de uma transação de versão 2: sem assinaturas, nós nem grupos. */
+export function decodeCorpoRaiz(u8) {
+  let off = 0;
+  const ler = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); const b = u8.slice(off, off + n); off += n; return b; };
+  const byte = () => ler(1)[0];
+  if (byte() !== TX_VERSION_RAIZ) throw new Error('O pagamento antigo não é de versão 2');
+  const inputs = Array.from({ length: byte() }, () => {
+    const tipo = byte(), e = { prevTxid: ler(32), prevIndex: byte() };
+    if (tipo < ENTRADA_SIMPLES || tipo > ENTRADA_RAIZ) throw new Error('Tipo de entrada desconhecido');
+    return tipo === ENTRADA_RAIZ ? { ...e, chave: readU32be(ler(4), 0) } : e;
+  });
+  const outputs = Array.from({ length: byte() }, () => ({ value: readU64be(ler(8), 0), type: byte(), addr: ler(32) }));
+  if (!inputs.length || !outputs.length || off !== u8.length) throw new Error('Pagamento antigo malformado');
+  return { inputs, outputs };
+}
+
 function decodeTxNova(u8, start, ver) {
   let off = start + 1;
   const need = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); };
@@ -159,6 +178,10 @@ function decodeTxNova(u8, start, ver) {
   if (ver === TX_VERSION_DESTRAVAR) {
     const e = { prevTxid: ler(32), prevIndex: byte(), chave: lerU32() };
     e.prova = { txid: ler(32), indice: byte(), gastoTxid: ler(32), gastoIndice: byte(), sig: ler(SIG_BYTES), nos: caminho() };
+    need(2);
+    const n = readU16be(u8, off); off += 2;
+    e.prova.morta = n ? ler(n) : null;
+    if (n) e.prova.corpo = decodeCorpoRaiz(e.prova.morta);
     e.sigs = []; // a prova não é uma assinatura desta transação
     tx.inputs.push(e);
   } else {
@@ -255,7 +278,13 @@ async function verifyTxRaiz(tx, txid, prevAddrs, prevTypes) {
   if (tx.version === TX_VERSION_DESTRAVAR) {
     const [e] = tx.inputs, tipo = prevTypes[0], p = e.prova;
     if (!TIPOS_RAIZ.has(tipo)) return 'tipo de entrada errado: só moeda de raiz pode ser destravada';
-    if (bytesEqual(p.gastoTxid, e.prevTxid) && p.gastoIndice === e.prevIndex) return 'a prova é um gasto desta moeda, não de outra';
+    const mesma = bytesEqual(p.gastoTxid, e.prevTxid) && p.gastoIndice === e.prevIndex;
+    if (mesma && !p.morta) return 'a prova é um gasto desta mesma moeda, que ainda pode valer';
+    if (!mesma && p.morta) return 'o corpo do pagamento antigo só vai quando ele gastava esta moeda';
+    if (mesma) {
+      const i = p.corpo.inputs[p.indice];
+      if (!bytesEqual(await sha256(p.morta), p.txid) || !i || i.chave !== e.chave || i.prevIndex !== e.prevIndex || !bytesEqual(i.prevTxid, e.prevTxid)) return 'o pagamento antigo não é o que a chave assinou';
+    }
     const wots = await wotsAddressFromSig(p.sig, await sighashRaiz(p.txid, p.indice, p.gastoTxid, p.gastoIndice, tipo, prevAddrs[0], e.chave));
     const r = await raizDoCaminho(await folhaRaiz(e.chave, wots), e.chave, p.nos, tipo);
     return r && bytesEqual(r, prevAddrs[0]) ? null : 'prova do destravamento inválida';

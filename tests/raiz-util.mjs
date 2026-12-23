@@ -76,9 +76,11 @@ export async function gastarRaiz(gastos, outputs, { multi = false, mexer, codifi
 /** Transação v3: destrava `moeda` com a assinatura que a chave dela já fez em `orfa` (transação v2 que saiu da cadeia). */
 export async function destravar(moeda, orfa, n = 0, mexer) {
   const e = orfa.tx.inputs[n], r = moeda.raiz;
+  // o gasto antigo era desta mesma moeda: vai junto o corpo dele, para a cadeia ver que não vale mais
+  const morta = toHex(e.prevTxid) === moeda.txid && e.prevIndex === moeda.idx ? encodeTx(orfa.tx, false) : null;
   const tx = {
     version: 3, coinbase: null,
-    inputs: [{ ...mapaDeEntrada(moeda), chave: moeda.chave, prova: { txid: fromHex(orfa.id), indice: n, gastoTxid: e.prevTxid, gastoIndice: e.prevIndex, sig: e.sigs[0], nos: r.caminho(moeda.chave) } }],
+    inputs: [{ ...mapaDeEntrada(moeda), chave: moeda.chave, prova: { txid: fromHex(orfa.id), indice: n, gastoTxid: e.prevTxid, gastoIndice: e.prevIndex, sig: e.sigs[0], nos: r.caminho(moeda.chave), morta } }],
     outputs: [{ value: moeda.value - taxaDestravar(moeda.value), type: r.tipo, addr: r.endereco }],
   };
   mexer?.(tx);

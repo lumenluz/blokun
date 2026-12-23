@@ -114,10 +114,10 @@ await test('raiz pela metade: cria a próxima, a antiga continua gastável, e a 
   await receber(d, alvo(r1), [7 * COIN]); await vazios(d, 12);
   const y = new KeyWallet(memoryKeyStore()); await y.restore(x.phrase, d); await y.recuperarRaizes(d);
   assert.equal(total(y, d), 256 * 1000 + 7 * COIN); assert.equal((await y.garantirRaiz(d)).conta, 1);
+  // quando bastam, junta as pequenas
+  const q = await y.pay(d, (await chave(909)).addr, 30_000, 0); assert.equal(ler(q.bytes).inputs.length, 30); await incluir(d, q.bytes);
   // 40 moedas pequenas não bastam: usa as maiores, em vez de dizer que falta saldo
   const p = await y.pay(d, (await chave(908)).addr, 6 * COIN, 0); assert.equal(ler(p.bytes).inputs.length, 1); await incluir(d, p.bytes);
-  // e quando bastam, junta as pequenas
-  const q = await y.pay(d, (await chave(909)).addr, 30_000, 0); assert.equal(ler(q.bytes).inputs.length, 30); await incluir(d, q.bytes);
   assert.equal(total(y, d), 256 * 1000 + 1 * COIN - 30_000);
 });
 
@@ -143,6 +143,35 @@ await test('reorganização funda: a carteira não reassina, destrava sozinha e 
   await vazios(d, 11);
   assert.equal(x.balance(d).spendable, 51 * COIN - 50 * COIN / 10_000);
   const q = await x.pay(d, (await chave(954)).addr, 40 * COIN); await incluir(d, q.bytes);
+});
+
+await test('moeda parada: continua à vista, é recuperada sozinha, também no aparelho que só tem as 17 palavras', async () => {
+  const d = await nova(), x = await carteira(); await vazios(d, ATIVA_EM - 1);
+  const r = alvo(await x.garantirRaiz(d)), ms = []; for (let i = 0; i < 3; i++) ms.push(await moedaSimples(d, 970 + i)); await vazios(d, 3);
+  const dep = async (i, v) => (await pagar([ms[i]], [saidaRaiz(r, v * COIN), { value: (50 - v) * COIN, addr: (await chave(975 + i)).addr }])).bytes, A = await dep(0, 5), B = await dep(1, 10), E = await dep(2, 1);
+  aceito(await minerar(d, { txs: [A] })); const desvio = d.tip; aceito(await minerar(d, { txs: [B] })); aceito(await minerar(d, { txs: [E] })); await vazios(d, 12);
+  const p = await x.pay(d, (await chave(980)).addr, 15 * COIN, 1000); assert.equal(ler(p.bytes).inputs.length, 3); aceito(await minerar(d, { txs: [p.bytes], taxas: 1000 }));
+  let pai = desvio; for (const txs of [[E], [B], ...Array(18).fill([])]) pai = aceito(await minerar(d, { pai, txs })).entry;
+  const so17 = new KeyWallet(memoryKeyStore()); await so17.restore(x.phrase, d); await so17.recuperarRaizes(d);
+  const reaberta = new KeyWallet({ load: () => JSON.parse(JSON.stringify(x.state)), save() {}, clear() {} });
+  for (const k of [x, so17, reaberta]) { await k.sincronizarRaizes(d); const s = k.balance(d); assert.equal(s.spendable, 0); assert.equal(s.travado, 16 * COIN, 'os 16 BLUN aparecem'); }
+  const v = await x.destravarPresas(d); assert.equal(v.length, 3); assert.deepEqual(await so17.destravarPresas(d), v, 'os dois aparelhos fazem igual'); assert.deepEqual(await reaberta.destravarPresas(d), v);
+  for (const b of v) assert.equal((await d.addTx(b)).status, 'aceita'); assert.equal(total(x, d), 16 * COIN - 160_000, 'na fila, aparece como a receber');
+  const t = d.template((await chave(981)).addr); aceito(await minerar(d, { txs: (await t).txs.slice(1), taxas: (await t).fees })); await vazios(d, 12);
+  assert.equal(x.balance(d).spendable, 16 * COIN - 160_000); await incluir(d, (await x.pay(d, (await chave(982)).addr, 15 * COIN, 1000)).bytes);
+});
+
+await test('pagamento que ainda vale: a moeda aparece como aguardando, e a carteira não tenta destravar', async () => {
+  const d = await nova(), x = await carteira(); await vazios(d, ATIVA_EM - 1); await receber(d, alvo(await x.garantirRaiz(d)), [30 * COIN]); await vazios(d, 12);
+  await x.pay(d, (await chave(985)).addr, 10 * COIN, 1000); // assinado, nunca enviado
+  const s = x.balance(d); assert.deepEqual([s.spendable, s.travado, s.aguardando], [0, 0, 30 * COIN]); assert.equal((await x.destravarPresas(d)).length, 0);
+});
+
+await test('escolha das moedas: um tipo só sempre que basta; mistura só quando precisa, e nunca falta saldo por isso', async () => {
+  const d = await nova(), x = await carteira(); await vazios(d, ATIVA_EM - 1); await receber(d, alvo(await x.garantirRaiz(d)), [20 * COIN, 10 * COIN]);
+  const m = await moedaSimples(d, 990); await vazios(d, 3); aceito(await minerar(d, { txs: [(await pagar([m], [{ value: 15 * COIN, addr: (await x.receiveAddresses(d, 1))[0] }, { value: 35 * COIN, addr: (await chave(991)).addr }])).bytes] })); await vazios(d, 12);
+  const tipos = async (v) => { const y = new KeyWallet(memoryKeyStore()); y.state = JSON.parse(JSON.stringify(x.state)); y.master = x.master; return ler((await y.pay(d, (await chave(992)).addr, v * COIN, 1000)).bytes).inputs.map((i) => (i.chave === undefined ? 'comum' : 'raiz')).sort().join(); };
+  assert.equal(await tipos(5), 'comum'); assert.equal(await tipos(14), 'comum'); assert.equal(await tipos(25), 'raiz,raiz'); assert.equal(await tipos(40), 'comum,raiz,raiz');
 });
 
 await test('queda no meio: pagamento guardado antes de assinar é retomado com os mesmos bytes', async () => {

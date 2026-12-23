@@ -6,7 +6,7 @@ import { criarRaiz, multiprova, estadoAtivacao, MATURIDADE_RAIZ } from '../src/c
 import { NETWORKS, blockReward } from '../src/core/params.js';
 import { decodeTx, encodeTx, txidOf } from '../src/core/tx.js';
 import { decodeBlock, encodeBlock } from '../src/core/block.js';
-import { toHex } from '../src/core/bytes.js';
+import { toHex, fromHex } from '../src/core/bytes.js';
 import { COIN, NET, ATIVA_EM, nova, chave, bloco, minerar, vazios, moedaSimples, pagar, gastarRaiz, destravar, saidaRaiz, moedasDaRaiz, resumo, soma } from './raiz-util.mjs';
 
 let passed = 0;
@@ -158,13 +158,13 @@ await test('destravamento: move a moeda para a próxima chave, menos 0,01%; a ta
     await tenta(/prova/, (t) => { t.inputs[0].prova.sig = t.inputs[0].prova.sig.slice(); t.inputs[0].prova.sig[50] ^= 1; });
     await tenta(/prova/, (t) => { t.inputs[0].prova.nos[0] = new Uint8Array(32); });
     await tenta(/prova/, (t) => { t.inputs[0].prova.gastoIndice ^= 1; });
-    await tenta(/prova/, null, { ...pequena }); // a assinatura é da chave 0, não da 1
+    await tenta(/não é o que a chave assinou/, null, { ...pequena }); // a assinatura é da chave 0, não da 1
     // a assinatura de um gasto comum desta mesma moeda não serve de prova
     const gasto = await gastarRaiz([grande], [await simples(150, 50 * COIN)]);
-    recusado(await minerar(c, { txs: [(await destravar(grande, gasto)).bytes] }), /prova é um gasto desta moeda/);
+    recusado(await minerar(c, { txs: [(await destravar(grande, gasto)).bytes] }), /ainda pode valer/);
 
     const d = await destravar(grande, orfa), antes = soma(c);
-    assert.equal(d.bytes.length, 1587);
+    assert.equal(d.bytes.length, 1589);
     recusado(await minerar(c, { txs: [d.bytes, d.bytes] }), /repetida/);
     const taxa = 50 * COIN / 10_000;
     aceito(await minerar(c, { txs: [d.bytes], taxas: taxa }));
@@ -178,6 +178,62 @@ await test('destravamento: move a moeda para a próxima chave, menos 0,01%; a ta
     await vazios(c, 1);
     aceito(await minerar(c, { txs: [fim.bytes] }));
   }
+});
+
+/** Pagamento que junta duas moedas de R e sai da cadeia. No ramo que vence, `mudar` decide o que acontece com a segunda. */
+async function pagamentoPerdido(c, base, mudar) {
+  const m = []; for (let i = 0; i < 4; i++) m.push(await moedaSimples(c, base + i)); await vazios(c, 3);
+  const dep = (i, v, n = 10 + i) => pagar([m[i]], [saidaRaiz(R, v * COIN), { value: (50 - v) * COIN, addr: new Uint8Array(32).fill(n) }]);
+  const A = await dep(0, 5), B = await dep(1, 10), E = await dep(2, 1), S = await pagar([m[3]], [await simples(base + 9, 50 * COIN)]), S2 = await pagar([m[3]], [await simples(base + 8, 50 * COIN)]), B2 = await pagar([m[1]], [await simples(base + 6, 50 * COIN)]);
+  aceito(await minerar(c, { txs: [A.bytes] })); const desvio = c.tip; aceito(await minerar(c, { txs: [B.bytes, E.bytes, S.bytes] })); await vazios(c, 12);
+  const [a, b] = moedasDaRaiz(c, R), junto = mudar === 'comum' ? { txid: S.id, idx: 0, value: 50 * COIN, k: await chave(base + 9) } : b;
+  const T = await gastarRaiz([junto, a], [await simples(base + 7, junto.value + a.value)], { multi: mudar === 'chave' }); aceito(await minerar(c, { txs: [T.bytes] }));
+  const ramo = { chave: [E.bytes, B.bytes, S.bytes], sumiu: [E.bytes, B2.bytes, S.bytes], atrasou: [E.bytes, S.bytes], comum: [B.bytes, E.bytes, S2.bytes], nada: [B.bytes, E.bytes, S.bytes] }[mudar];
+  let pai = desvio; for (const txs of [ramo, ...Array(18).fill([])]) pai = aceito(await minerar(c, { pai, txs })).entry;
+  return { a: moedasDaRaiz(c, R).find((x) => x.chave === 0), T, B, S };
+}
+
+await test('moeda parada: o pagamento que ela assinou nunca mais vale, e o dono a recupera; enquanto ele vale, ninguém mexe', async () => {
+  for (const mudar of ['chave', 'sumiu', 'comum']) {
+    const c = await ativa(), { a, T } = await pagamentoPerdido(c, 500, mudar); assert.equal(a.value, 5 * COIN);
+    recusado(await minerar(c, { txs: [T.bytes] }), /chave|inexistente/);
+    const tenta = async (motivo, mexer) => recusado(await minerar(c, { txs: [(await destravar(a, T, 1, mexer)).bytes] }), motivo), p = (t) => t.inputs[0].prova;
+    await tenta(/ainda pode valer/, (t) => { p(t).morta = null; });
+    await tenta(/não é o que a chave assinou/, (t) => { p(t).morta = p(t).morta.slice(); p(t).morta[p(t).morta.length - 1] ^= 1; });
+    await tenta(/não é o que a chave assinou/, (t) => { p(t).morta = encodeTx({ version: 2, coinbase: null, grupos: [], inputs: [{ prevTxid: fromHex(a.txid), prevIndex: a.idx, chave: 0, nos: [], sigs: [new Uint8Array(1120)] }], outputs: [{ value: 1, addr: new Uint8Array(32) }] }, false); });
+    await tenta(/prova|não é o que/, (t) => { p(t).indice = 0; });
+    await tenta(/valor do destravamento/, (t) => { t.outputs[0].value += 1; });
+    const d = await destravar(a, T, 1), antes = soma(c), r = await c.addTx(d.bytes); assert.equal(r.status, 'aceita', r.reason);
+    const tpl = await c.template((await chave(599)).addr); assert.equal(tpl.txs.length, 2); aceito(await minerar(c, { txs: tpl.txs.slice(1), taxas: tpl.fees }));
+    assert.equal(soma(c), antes + 50 * COIN); const nova = moedasDaRaiz(c, R).find((x) => x.txid === d.id); assert.equal(nova.value, 5 * COIN - 50_000);
+    await vazios(c, 12); aceito(await minerar(c, { txs: [(await gastarRaiz([nova], [await simples(598, nova.value)])).bytes] }));
+  }
+  // o pagamento ainda vale: nem na fila, nem em bloco
+  const c = await ativa(), { a, T } = await pagamentoPerdido(c, 520, 'nada'), d = await destravar(a, T, 1);
+  recusado(await minerar(c, { txs: [d.bytes] }), /ainda pode valer/); assert.equal((await c.addTx(T.bytes)).status, 'duplicada', 'e ele está na fila, esperando o próximo bloco');
+  assert.equal((await c.addTx(d.bytes)).status, 'conflito'); c.mempool.delete(T.id); assert.match((await c.addTx(d.bytes)).reason, /ainda pode valer/);
+});
+
+await test('moeda parada sem reorganização: o destino é uma raiz que encheu enquanto o pagamento esperava', async () => {
+  const c = await ativa(), m = await moedaSimples(c, 540); await vazios(c, 3); aceito(await minerar(c, { txs: [(await pagar([m], [saidaRaiz(R, 50 * COIN)])).bytes] })); await vazios(c, 12);
+  const [a] = moedasDaRaiz(c, R), T = await gastarRaiz([a], [saidaRaiz(OUTRA, 20 * COIN), saidaRaiz(OUTRA, 30 * COIN)]), d = await destravar(a, T), k = `3:${toHex(OUTRA.endereco)}`;
+  c.raizes.set(k, { comum: 510, coinbase: 0 }); recusado(await minerar(c, { txs: [d.bytes] }), /ainda pode valer/); // cabem as duas
+  c.raizes.set(k, { comum: 511, coinbase: 0 }); recusado(await minerar(c, { txs: [T.bytes] }), /raiz cheia/); aceito(await minerar(c, { txs: [d.bytes] }));
+});
+
+await test('destravamento e o pagamento que ressuscita no mesmo bloco: quem monta o bloco nunca perde a recompensa', async () => {
+  const c = await ativa(), { a, T, B } = await pagamentoPerdido(c, 560, 'atrasou'), d = await destravar(a, T, 1);
+  assert.ok(c.mempool.has(B.id)); assert.match((await c.addTx(d.bytes)).reason, /ainda pode valer/, 'o depósito que falta está na fila: espera');
+  // no bloco, ele cria a outra moeda numa chave diferente da assinada, então T morreu de vez
+  aceito(await minerar(c, { txs: [B.bytes, d.bytes], taxas: 0 }));
+  const e = await ativa(), z = await pagamentoPerdido(e, 580, 'comum'), dz = await destravar(z.a, z.T, 1); assert.equal((await e.addTx(dz.bytes)).status, 'aceita');
+  // de volta ao ramo em que a moeda comum pode renascer: ela chega à fila DEPOIS do destravamento
+  const s = await moedaSimples(e, 595); await vazios(e, 3); const pai = await pagar([s], [await simples(596, 50 * COIN)]), a2 = moedasDaRaiz(e, R).find((x) => x.chave !== 0 && e.height + 1 - x.height >= 12);
+  const T2 = await gastarRaiz([{ txid: pai.id, idx: 0, value: 50 * COIN, k: await chave(596) }, a2], [await simples(597, 1000)]), d2 = await destravar(a2, T2, 1);
+  assert.equal((await e.addTx(d2.bytes)).status, 'aceita'); assert.equal((await e.addTx(pai.bytes)).status, 'aceita');
+  recusado(await minerar(e, { txs: [pai.bytes, d2.bytes] }), /ainda pode valer/);
+  const tpl = await e.template((await chave(599)).addr); aceito(await minerar(e, { txs: tpl.txs.slice(1), taxas: tpl.fees }));
+  assert.match((await e.addTx(d2.bytes)).reason, /ainda pode valer/, 'depois do pai no bloco, o destravamento não vale mais');
 });
 
 await test('destravamento: recompensa imatura espera os 100 blocos dela, e a moeda nova fica na fila da coinbase', async () => {
@@ -227,10 +283,13 @@ await test('codificação: ida e volta de v2 e v3, sobras e números fora do lug
   const d = await destravar({ ...g[0], value: 7 }, await gastarRaiz([g[1]], [await simples(6, 1)]));
   const lida = decodeTx(d.bytes, 0, { raiz: true });
   assert.deepEqual(encodeTx(lida.tx), d.bytes); assert.equal(lida.off, d.bytes.length);
+  const mesmo = await gastarRaiz(g, [await simples(6, 1), saidaRaiz(OUTRA, 5)]), dm = await destravar({ ...g[1], value: 7 }, mesmo, 1), lm = decodeTx(dm.bytes, 0, { raiz: true });
+  assert.deepEqual(encodeTx(lm.tx), dm.bytes); assert.equal(toHex(await txidOf(lm.tx)), dm.id, 'a prova não entra no txid'); assert.equal(lm.tx.inputs[0].prova.corpo.inputs.length, 3);
+  for (let i = 0; i < dm.bytes.length; i += 53) assert.throws(() => decodeTx(dm.bytes.slice(0, i), 0, { raiz: true }));
 });
 
 await test('reorganização: reconstrução completa e incremental dão o mesmo estado, com raízes, gastos e destravamentos', async () => {
-  let reorgs = 0, gastos = 0, invalidos = 0, destravados = 0;
+  let reorgs = 0, gastos = 0, invalidos = 0, destravados = 0, paradas = 0;
   const SEMENTES = Number(process.env.RAIZ_SEMENTES ?? 3); // rodada grande: RAIZ_SEMENTES=40
   for (let s = 1; s <= SEMENTES; s++) {
     let x = s * 2654435761 >>> 0; const rnd = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
@@ -274,13 +333,19 @@ await test('reorganização: reconstrução completa e incremental dão o mesmo 
         }
         const maduras = moedasDaRaiz(A, R).filter((m) => A.height + 1 - m.height >= (rnd() < 0.05 ? 8 : 12));
         const daOutra = (m) => orfas.find((o) => o.moeda.chave === m.chave && `${o.moeda.txid}:${o.moeda.idx}` !== `${m.txid}:${m.idx}`);
-        const m = maduras.find(daOutra) ?? maduras[Math.floor(rnd() * maduras.length)];
+        const mesma = (m) => orfas.find((o) => o.moeda.chave === m.chave && `${o.moeda.txid}:${o.moeda.idx}` === `${m.txid}:${m.idx}`);
+        // moeda parada: a de pagamento morto, sempre; a de pagamento que ainda vale, às vezes, para não gastar as rodadas nela
+        const morreu = (y) => { const o = mesma(y); return !!o && A._pagamentoMorreu(o.t.tx, `${y.txid}:${y.idx}`, (q) => A.utxo.get(q), (q) => A.raizes.get(q)); };
+        const outras = maduras.filter((y) => !mesma(y)), m = maduras.find(daOutra) ?? maduras.find(morreu) ?? (rnd() < 0.3 ? maduras.find(mesma) : null) ?? outras[Math.floor(rnd() * outras.length)];
         if (m && rnd() < 0.6) {
-          const presa = daOutra(m);
-          if (presa) { txs.push((await destravar(m, presa.t)).bytes); }
-          else { const g = await gastarRaiz([m], [await simples(300 + (i % 5), m.value)], { multi: rnd() < 0.5 }); txs.push(g.bytes); orfas.push({ moeda: m, t: g }); gastos++; }
+          const presa = daOutra(m), parada = !presa && mesma(m);
+          const m2 = rnd() < 0.5 && maduras.find((y) => y !== m && !daOutra(y) && !mesma(y));
+          let recuperou = false;
+          if (presa) { txs.push((await destravar(m, presa.t, presa.n)).bytes); }
+          else if (parada) { recuperou = morreu(m); txs.push(recuperou || rnd() < 0.2 ? (await destravar(m, parada.t, parada.n)).bytes : parada.t.bytes); }
+          else { const ms = m2 ? [m, m2] : [m], g = await gastarRaiz(ms, [await simples(300 + (i % 5), ms.reduce((q, y) => q + y.value, 0))], { multi: rnd() < 0.5 }); txs.push(g.bytes); ms.forEach((y, n) => orfas.push({ moeda: y, t: g, n })); gastos++; }
           const { k, cb, deRaiz } = await coinbaseNova(A.tip, i), r = await dar({ txs, cb });
-          if (r.status === 'aceito') { if (presa) destravados++; if (!deRaiz) livres.push({ txid: r.cbId, idx: 0, value: 50 * COIN, k }); }
+          if (r.status === 'aceito') { if (presa) destravados++; if (recuperou) paradas++; if (!deRaiz) livres.push({ txid: r.cbId, idx: 0, value: 50 * COIN, k }); }
           continue;
         }
       }
@@ -290,9 +355,9 @@ await test('reorganização: reconstrução completa e incremental dão o mesmo 
     assert.ok(soma(A) <= A.mined, 'nenhum valor criado do nada');
     A._rebuildFull(); assert.equal(resumo(A), resumo(B), 'refeita do zero, igual');
   }
-  console.log(`    ${reorgs} reorganizações, ${gastos} gastos de raiz, ${destravados} destravamentos, ${invalidos} blocos inválidos nos dois lados`);
+  console.log(`    ${reorgs} reorganizações, ${gastos} gastos de raiz, ${destravados} destravamentos, ${paradas} moedas paradas recuperadas, ${invalidos} blocos inválidos nos dois lados`);
   assert.ok(reorgs >= 5 && gastos > 50);
-  if (SEMENTES >= 12) assert.ok(destravados > 0);
+  if (SEMENTES >= 12) assert.ok(destravados > 0 && paradas > 0);
 });
 
 console.log(`\n${passed} testes do Endereço Raiz (parte 2) passaram`);

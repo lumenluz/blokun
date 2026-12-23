@@ -98,11 +98,13 @@ saída = igual à versão 1
 ## 7. Destravamento · transação versão 3
 
 Serve para o caso raro de uma reorganização funda numerar uma moeda nova numa chave que já assinou outro gasto,
-num ramo que saiu da cadeia.
+num ramo que saiu da cadeia. Serve também para a **moeda parada**: a chave dela já assinou um pagamento que nunca
+mais vale, então não pode assinar outro.
 
 ```
 TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
         prova: txid(32) | índice da entrada u8 | txid gasto(32) | índice gasto u8 | assinatura (1.120) | nNós u8 | nós |
+               nCorpo u16 | corpo do pagamento antigo |
         nSaídas u8 (=1) | saída (valor u64, tipo u8, endereço 32)
 ```
 
@@ -110,8 +112,13 @@ TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
   a transparência tratam o destravamento como um pagamento comum.
 - **Válida se:**
   - a moeda existe, é de raiz e está na chave informada;
-  - a prova é uma assinatura válida dessa chave sobre a mensagem da seção 6, com um outpoint **diferente** do
-    da própria moeda;
+  - a prova é uma assinatura válida dessa chave sobre a mensagem da seção 6;
+  - se o outpoint da prova é **diferente** do da moeda, o corpo fica vazio;
+  - se é o **da própria moeda**, o corpo é obrigatório: a transação antiga de versão 2, na forma do txid. O SHA-256
+    dela é o txid da prova, a entrada indicada gasta esta moeda com esta chave, e o pagamento **morreu** no ponto do
+    bloco em que o destravamento está. Ele morreu se:
+    - outra entrada dele não existe mais, ou está em outra chave; ou
+    - uma raiz de destino não tem mais lugar na fila comum para todas as saídas dele;
   - o caminho leva a chave até o endereço da moeda;
   - o tipo e o endereço da saída são os da moeda, e o valor é exatamente `valor − taxa`;
   - se a moeda veio da coinbase, já passou pela maturidade de 100 blocos. Sem isso, destravar seria um atalho para
@@ -120,7 +127,12 @@ TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
   moeda veio. A maturidade recomeça.
 - **Taxa:** `valor / 10.000`, arredondado para baixo, sem mínimo. É taxa de transação comum e fica com quem
   minera. Quem envia a prova não escolhe a taxa, então não consegue desviar valor.
-- **Tamanho:** 1.267 + 32·h bytes, ou seja, 1.587 bytes numa raiz de 1.024.
+- **Tamanho:** 1.269 + 32·h bytes, ou seja, 1.589 bytes numa raiz de 1.024, mais o corpo, quando houver.
+- **Um pagamento que ainda vale não pode ser derrubado** por outra pessoa: as moedas de raiz dele existem, na chave
+  certa. A exceção é um pagamento que mistura uma moeda de uso único que saiu da cadeia naquele momento. O prejuízo é
+  a taxa de 0,01% e refazer o pagamento; o valor volta sempre para o mesmo endereço. A carteira evita misturar.
+- **Quem monta o bloco** deixa para depois o destravamento cujo pagamento antigo depende de algo que está na fila:
+  se esse pai entrasse antes no mesmo bloco, o bloco inteiro seria inválido.
 
 ## 8. Estado dos nós
 
@@ -182,6 +194,10 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
   - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes. Junta as moedas maduras da menor para a maior,
     empate pela referência. Se 40 moedas pequenas não bastam, começa pelas maiores;
+  - usa um tipo de moeda só, sempre que basta: primeiro as de uso único, depois as de raiz, e só então misturadas. Se um
+    pagamento nunca mais valer, as de raiz se recuperam, e as de uso único não, como hoje;
+  - moeda que já assinou nunca some do saldo: aparece como travada, se dá para destravar, ou aguardando, se o pagamento
+    ainda pode entrar. Guarda o corpo (público) de cada gasto até 1.000 confirmações;
   - **troco num endereço de uso único, livre na hora.** A chave é
     `H("blokun/troco/v1/mestra", semente, código)`, com índice 0, em que o código é
     `H("blokun/troco/v1/pagamento", nº de entradas u8, outpoints, valor pago u64, tipo u8, endereço, valor do troco u64)`.
@@ -239,7 +255,8 @@ Testes que faltam:
 
 Decisões do Batista:
 
-- [ ] Moeda parada: o pagamento original saiu da cadeia e nunca mais vale, e a chave da moeda já assinou
+- [x] Moeda parada: recuperada pelo destravamento, com prova de que o pagamento antigo morreu (23/12/2026)
+- [ ] Destravamento quando a própria raiz está cheia: hoje não há próxima chave na fila, e a moeda não sai
 - [ ] Raízes da taxa (`TAXA_RAIZES`), geradas na carteira dele
 - [ ] Altura de início `S`
 - [ ] Altura da regra 3 da pool, junto com `REGRA_POOL = 3` e o aviso de atualização
