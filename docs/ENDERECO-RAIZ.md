@@ -252,6 +252,9 @@ Testes que faltam:
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois
 - [ ] Rede simulada com relay, carteira, pool e minerador reais, versões misturadas e ataques
+- [ ] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
+      (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
+      medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
 - [ ] Escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
 - [ ] Entradas aleatórias (fuzzing) nos leitores de transação, bloco, lista e parte
 - [ ] Tempo de criar raiz medido em celular

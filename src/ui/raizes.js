@@ -1,5 +1,6 @@
 // Endereço Raiz nas telas: mantém a raiz da carteira pronta, procura as antigas depois de restaurar as 17 palavras e
 // acompanha as moedas presas. Só faz alguma coisa com a proposta ativa na cadeia (docs/ENDERECO-RAIZ.md).
+import { toHex } from '../core/bytes.js';
 import { t } from './i18n.js';
 import { formatPaymentAmount } from './payment-locale.js';
 import { taxaDestravar } from '../core/raiz.js';
@@ -72,43 +73,42 @@ export function avisoDasRaizes(ctx, cleanup) {
   const texto = h('p', { class: 'raiz-texto', role: 'status' }), barra = h('i', {}), trilho = h('div', { class: 'raiz-trilho', 'aria-hidden': 'true' }, barra);
   const botao = h('button', { type: 'button', class: 'raiz-recuperar', onclick: () => void recuperar() });
   const root = h('div', { class: 'raiz-aviso', hidden: true }, texto, trilho, botao);
-  let ocupado = false, enviado = false;
+  let ocupado = false, falha = '';
+  // enviada = a recuperação ainda espera na fila; no bloco, ela sai da fila e o aviso some
+  const enviada = () => [...chain.mempool.values()].some((m) => m.tx.version === 3 && m.tx.outputs.some((o) => wallet.isMine(toHex(o.addr))));
 
   async function recuperar() {
     if (ocupado || wallet.locked) return;
-    ocupado = true; pintar();
+    ocupado = true; falha = ''; pintar();
     try {
       let aceitas = 0, motivo = '';
       for (const bytes of await wallet.destravarPresas(chain)) {
         const r = await chain.addTx(bytes);
         if (r.status === 'aceita' || r.status === 'duplicada') aceitas++; else motivo = r.reason;
       }
-      enviado = aceitas > 0;
-      if (!enviado) texto.textContent = t(motivo || 'Ainda não dá para recuperar. Tente depois do próximo bloco.');
-      return;
-    } catch (error) { texto.textContent = t(error.message); }
-    finally { ocupado = false; if (enviado) pintar(); else botao.disabled = false; dispatchEvent(new Event('blokun:balance')); }
+      if (!aceitas) falha = t(motivo || 'Ainda não dá para recuperar. Tente depois do próximo bloco.');
+    } catch (error) { falha = t(error.message); }
+    finally { ocupado = false; pintar(); dispatchEvent(new Event('blokun:balance')); }
   }
 
   function pintar() {
     const r = ctx.raizes ?? {}, presas = ctx.balanceHidden ? [] : wallet.balance(chain).coins.travadas;
     const total = presas.reduce((s, u) => s + u.value, 0), taxa = presas.reduce((s, u) => s + taxaDestravar(u.value), 0);
-    if (total) enviado = false;
-    const mostrar = r.fase === 'procurando' || total > 0 || enviado;
+    const naFila = !total && !ctx.balanceHidden && enviada(), mostrar = r.fase === 'procurando' || total > 0 || naFila;
     root.hidden = !mostrar;
     if (!mostrar) return;
     trilho.hidden = r.fase !== 'procurando';
     barra.style.width = `${Math.round((r.fracao ?? 0) * 100)}%`;
     botao.hidden = !total; botao.disabled = ocupado;
-    const mensagem = total ? t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.')
-      : enviado ? t('Recuperação enviada · entra no próximo bloco')
+    const mensagem = total ? falha || t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.')
+      : naFila ? t('Recuperação enviada · entra no próximo bloco')
       : t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent: Math.round((r.fracao ?? 0) * 100) });
     if (texto.textContent !== mensagem) texto.textContent = mensagem;
     const rotulo = ocupado ? t('Recuperando…') : t('Recuperar {amount} BLUN · taxa {fee}', { amount: formatPaymentAmount(total - taxa), fee: formatPaymentAmount(taxa) });
     if (botao.textContent !== rotulo) botao.textContent = rotulo;
   }
   pintar();
-  cleanup.add(chain.onChange(pintar));
+  cleanup.add(chain.onChange((ev) => { if (ev.type === 'block') falha = ''; pintar(); }));
   addEventListener('blokun:balance', pintar);
   cleanup.add(() => removeEventListener('blokun:balance', pintar));
   return root;

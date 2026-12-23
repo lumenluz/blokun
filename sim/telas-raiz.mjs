@@ -4,7 +4,7 @@
 Object.assign(process.env, { BLOKUN_TEST_GENESIS: '1796860800', BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: '3', BLOKUN_TEST_RAIZ: '1,4,4' });
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const { chromium } = await import('playwright');
@@ -14,6 +14,10 @@ const { criarRaiz } = await import('../src/core/raiz.js'), { minerar, vazios, mo
 
 const PIN = '123456', PORTA = 7800 + Math.floor(Math.random() * 90), fotos = process.argv[2] ?? '/tmp/telas-raiz'; mkdirSync(fotos, { recursive: true });
 const relay = await startRelay(PORTA, { livre: true, leitorRaiz: leitorRaiz() }), www = fileURLToPath(buildSim(relay.url));
+{ // só no simulador: o teste consegue fazer uma recuperação falhar, para conferir que o motivo aparece
+  const f = join(www, 'index.html'), s = readFileSync(f, 'utf8'), alvo = 'await wallet.destravarPresas(chain)'; assert.equal(s.split(alvo).length, 2);
+  writeFileSync(f, s.replace(alvo, "await (globalThis.recusarEnvios ? Promise.reject(new Error('motivo do teste')) : wallet.destravarPresas(chain))"));
+}
 const server = http.createServer((q, r) => { const p = join(www, q.url === '/' ? 'index.html' : decodeURIComponent(q.url.split('?')[0])); if (!existsSync(p) || statSync(p).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml' }[extname(p)] || 'application/octet-stream' }); r.end(readFileSync(p)); }).listen(PORTA + 100);
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,7 +32,7 @@ const browser = await chromium.launch(), erros = [];
 async function aparelho(nome, viewport = { width: 390, height: 844 }) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
   await ctx.addInitScript(() => { Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: 3, BLOKUN_TEST_RAIZ: '1,4,4' }); globalThis.Worker = class { constructor() { throw new Error('quem minera é o teste'); } }; });
-  const p = await ctx.newPage(); p.nome = nome; p.on('pageerror', (e) => erros.push(`${nome}: ${e.message}`)); p.on('console', (m) => { if (m.text().includes('Endereço fixo')) erros.push(`${nome}: ${m.text()}`); });
+  const p = await ctx.newPage(); p.nome = nome; p.on('pageerror', (e) => { if (e.message !== 'quem minera é o teste') erros.push(`${nome}: ${e.message}`); }); /* o app minera sozinho para confirmar o próprio envio: aqui é o teste que minera */ p.on('console', (m) => { if (m.text().includes('Endereço fixo')) erros.push(`${nome}: ${m.text()}`); });
   await p.goto(`http://localhost:${PORTA + 100}/`); await espera(1200); return p;
 }
 const pin = async (p) => { for (const d of PIN) await p.keyboard.press(d); };
@@ -67,14 +71,17 @@ try {
   for (const [i, q] of [[2, 254], [3, 254]]) await minerar(c, { txs: [(await pagar([ms[i]], Array.from({ length: q }, () => saidaRaiz(r3, 1000)).concat([{ value: 50 * COIN - q * 1000, addr: (await chave(60 + i)).addr }]))).bytes] });
   await minerar(c, { txs: [(await pagar([ms[4]], [saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), { value: 50 * COIN - 3000, addr: (await chave(66)).addr }])).bytes] });
   // 27 só cabe nas moedas de raiz de A (30), não no troco comum (25). Com moeda comum, o valor ainda se perderia: ver a especificação.
-  await minerar(c, { txs: [(await pagar([ms[6]], [saidaRaiz(a, 30 * COIN), { value: 20 * COIN, addr: (await chave(67)).addr }])).bytes] }); await vazios(c, 12); await ate(async () => (await cartao(A).count()) === 0 || true, 'espera'); await espera(3000);
+  await minerar(c, { txs: [(await pagar([ms[6]], [saidaRaiz(a, 30 * COIN), { value: 20 * COIN, addr: (await chave(67)).addr }])).bytes] }); await vazios(c, 12); await abrirCarteira(A); await ate(async () => /^(54,99|55\b)/.test((await resumo(A)).trim()), 'A alcança a cadeia e vê o saldo novo');
   await enviar(A, await addressToText(cheia.endereco, 3), '27'); await confirmar(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
   await minerar(c, { txs: [(await pagar([ms[5]], [saidaRaiz(r3, 50 * COIN)])).bytes] }); await vazios(c, 1);
   const A2 = A; await A2.goto(A2.url().split('#')[0]).catch(() => {}); await espera(1500);
   await A2.getByRole('button', { name: /entrar/i }).first().click().catch(() => {}); await espera(800); await pin(A2); await espera(2500); await abrirCarteira(A2);
   await ate(async () => /para recuperar/.test(await resumo(A2)), 'aviso de moedas presas', 90_000); await foto(A2, '06-presas'); const total = async (p) => await resumo(p);
+  await A2.evaluate(() => { globalThis.recusarEnvios = true; }); const recusa = '.raiz-texto';
+  await A2.locator('.raiz-recuperar').click(); await espera(2500); assert.match(await A2.locator(recusa).innerText(), /motivo do teste/, 'a recusa fica escrita na tela'); assert.equal(await A2.locator('.raiz-recuperar').isEnabled(), true);
+  await A2.evaluate(() => { globalThis.recusarEnvios = false; });
   await A2.locator('.raiz-recuperar').click(); await ate(() => [...c.mempool.values()].some((m) => m.tx.version === 3), 'recuperação no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
-  await minerarFila(); await vazios(c, 12); const fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+  await minerarFila(); await vazios(c, 12); const fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
 
   // só as 17 palavras
   const palavras = await ate(() => { const l = textoA.toLowerCase().match(/\b[a-zà-ÿ]{5}\b/g) ?? []; return l.length >= 17 ? l : null; }, 'palavras', 2000), D = await aparelho('D'); D.palavras = palavras;
