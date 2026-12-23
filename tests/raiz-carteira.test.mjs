@@ -167,6 +167,25 @@ await test('pagamento que ainda vale: a moeda aparece como aguardando, e a carte
   const s = x.balance(d); assert.deepEqual([s.spendable, s.travado, s.aguardando], [0, 0, 30 * COIN]); assert.equal((await x.destravarPresas(d)).length, 0);
 });
 
+await test('nada é assinado para um destino que a rede recusaria: valor abaixo do mínimo, raiz cheia, contando a fila', async () => {
+  const d = await nova(), x = await carteira(), outra = await criarRaiz(new Uint8Array(32).fill(3), 3); await vazios(d, ATIVA_EM - 1);
+  const m = await moedaSimples(d, 995), n = await moedaSimples(d, 996); await receber(d, alvo(await x.garantirRaiz(d)), [30 * COIN]); await vazios(d, 12);
+  const paga = (v) => x.pay(d, outra.endereco, v, 1000, { toType: 3 }), k = `3:${toHex(outra.endereco)}`, intacta = () => { assert.equal(x.balance(d).spendable, 30 * COIN); assert.deepEqual(x.state.paymentIntents ?? [], []); assert.deepEqual(x.state.chavesDeRaiz ?? {}, {}); };
+  await assert.rejects(paga(999), /pelo menos 0,00001 BLUN/); intacta();
+  d.raizes.set(k, { comum: 512, coinbase: 0 }); await assert.rejects(paga(COIN), /já recebeu todos os pagamentos/); intacta();
+  d.raizes.set(k, { comum: 510, coinbase: 0 }); for (const y of [m, n]) assert.equal((await d.addTx((await pagar([y], [saidaRaiz(outra, 50 * COIN)])).bytes)).status, 'aceita');
+  await assert.rejects(paga(COIN), /já recebeu todos os pagamentos/); intacta();
+  d.raizes.set(k, { comum: 509, coinbase: 0 }); assert.equal((await d.addTx((await paga(1000)).bytes)).status, 'aceita');
+});
+
+await test('histórico: o destravamento aparece com o valor que voltou, não como envio de zero', async () => {
+  const d = await nova(), x = await carteira(); await vazios(d, ATIVA_EM - 1); const r = alvo(await x.garantirRaiz(d)), a = await moedaSimples(d, 997); await vazios(d, 3);
+  const dep = await pagar([a], [saidaRaiz(r, 50 * COIN)]); aceito(await minerar(d, { txs: [dep.bytes] })); await vazios(d, 12);
+  const outra = await criarRaiz(new Uint8Array(32).fill(3), 3); await x.pay(d, outra.endereco, 20 * COIN, 1000, { toType: 3 }); d.raizes.set(`3:${toHex(outra.endereco)}`, { comum: 512, coinbase: 0 });
+  assert.equal(x.balance(d).travado, 50 * COIN); const [v] = await x.destravarPresas(d); await incluir(d, v);
+  const h = x.history(d).find((y) => y.kind === 'destravado'); assert.deepEqual([h.value, h.fee], [50 * COIN - 500_000, 500_000]); assert.equal(x.history(d).some((y) => y.kind === 'enviado'), false);
+});
+
 await test('escolha das moedas: um tipo só sempre que basta; mistura só quando precisa, e nunca falta saldo por isso', async () => {
   const d = await nova(), x = await carteira(); await vazios(d, ATIVA_EM - 1); await receber(d, alvo(await x.garantirRaiz(d)), [20 * COIN, 10 * COIN]);
   const m = await moedaSimples(d, 990); await vazios(d, 3); aceito(await minerar(d, { txs: [(await pagar([m], [{ value: 15 * COIN, addr: (await x.receiveAddresses(d, 1))[0] }, { value: 35 * COIN, addr: (await chave(991)).addr }])).bytes] })); await vazios(d, 12);

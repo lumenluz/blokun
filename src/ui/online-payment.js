@@ -1,10 +1,11 @@
 import { t } from './i18n.js';
 import { formatPaymentAmount, parsePaymentInput, paymentPlaceholder } from './payment-locale.js';
-import { addressFromText, addressToText } from '../core/address.js';
+import { addressToText, lerEndereco } from '../core/address.js';
 import { fromHex, toHex } from '../core/bytes.js';
 import { NET } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
 import { addressAlreadyReceived, ENDERECO_USADO } from '../core/keys.js';
+import { TIPOS_RAIZ } from '../core/raiz.js';
 import { CameraReceiver, drawQR } from '../transport/optical.js';
 import { copyText, downloadBlob, h, svgIcon } from './dom.js';
 import { buildAddressCardBlob } from './card.js';
@@ -49,16 +50,25 @@ function receivingTx(chain, address) {
   return null;
 }
 
+/** Transações que pagaram esta raiz e ainda têm moeda, confirmadas ou na fila. */
+function recebidosNaRaiz(chain, address) {
+  const ids = new Set();
+  for (const [key, u] of chain.utxo) if (!u.coinbase && u.addrHex === address) ids.add(key.split(':')[0]);
+  for (const [id, row] of chain.mempool) if (row.tx.outputs.some(o => toHex(o.addr) === address)) ids.add(id);
+  return ids;
+}
+
 export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   const { chain, wallet } = ctx;
   let closed = false, address = '', text = '', txid = null, value = 0, excluded = null, celebrated = null;
+  let fixo = false, preferirUnico = false, vistos = new Set();
   const code = h('code', { class: 'payment-address', dir: 'ltr', translate: 'no' }, t('Gerando endereço…'));
   const copy = h('button', { type: 'button', class: 'material-command payment-copy', 'aria-label': t('Copiar endereço'), title: t('Copiar endereço'), disabled: true,
-    onclick: () => { if (text && !txid) void copyText(text); } }, svgIcon('copy', 19));
+    onclick: () => { if (text && (fixo || !txid)) void copyText(text); } }, svgIcon('copy', 19));
   const qr = h('canvas', { class: 'payment-address-qr', role: 'img', 'aria-label': t('QR do endereço da carteira'), hidden: true });
   const showQR = h('button', { type: 'button', class: 'material-command payment-copy', disabled: true,
     title: t('Mostrar QR do endereço'), 'aria-label': t('Mostrar QR do endereço'), 'aria-expanded': 'false', onclick: () => {
-      if (!text || txid) return;
+      if (!text || (txid && !fixo)) return;
       setQR(qr.hidden);
     } }, materialIcon('light', 21));
   function setQR(visible) {
@@ -72,12 +82,18 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   } }, t('Cartão do endereço'));
   const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, t('Novo endereço'));
   const status = h('small', { class: 'address-use', role: 'status' }, t('Vale para um recebimento · depois muda sozinho'));
+  // Com o Endereço Raiz ativo: o fixo é o padrão; o de uso único serve a quem quer separar um recebimento dos outros.
+  const trocar = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => { preferirUnico = !preferirUnico; void load(); } });
   const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
     if (txid && value) openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
   } }, t('Ver transação'));
   const update = () => {
+    if (ctx.raizes?.raiz && !fixo && !preferirUnico && !txid && address) { void load(); return; } // a raiz ficou pronta
     if (!address) return;
-    txid ||= receivingTx(chain, address);
+    if (fixo) {
+      if (ctx.raizes?.raiz && toHexRaiz() !== address) { void load(); return; } // metade usada: a carteira trocou
+      for (const id of recebidosNaRaiz(chain, address)) if (!vistos.has(id)) { vistos.add(id); txid = id; }
+    } else txid ||= receivingTx(chain, address);
     if (!txid) return;
     const height = chain.txLoc.get(txid);
     let outputs = chain.allOutputs.get(txid);
@@ -88,10 +104,13 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     const message = height !== undefined || chain.mempool.has(txid)
       ? `+${formatPaymentAmount(value)} BLUN · ${confirmationLabel(chain, txid)}`
       : chain.pendingTx.has(txid) ? t('Aguardando validação') : t('Fora da cadeia local atual');
-    if (status.textContent !== message) status.textContent = message;
-    copy.disabled = showQR.disabled = true;
-    setQR(false);
-    next.hidden = false;
+    const frase = fixo ? `${message} · ${t('Endereço fixo · vale para muitos pagamentos')}` : message;
+    if (status.textContent !== frase) status.textContent = frase;
+    if (!fixo) {
+      copy.disabled = showQR.disabled = true;
+      setQR(false);
+      next.hidden = false;
+    }
     receipt.hidden = !(openRecord && value);
     // Quem recebe vê a mesma tela de sucesso de quem envia, assim que o pagamento é validado.
     if (openRecord && value && celebrated !== txid && (height !== undefined || chain.mempool.has(txid))) {
@@ -99,8 +118,11 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
       openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
     }
   };
+  const toHexRaiz = () => ctx.raizes?.raiz?.addr;
   async function load() {
-    if (address) excluded = address;
+    if (address && !fixo) excluded = address;
+    const raiz = preferirUnico ? null : ctx.raizes?.raiz;
+    fixo = !!raiz;
     address = text = '';
     txid = null;
     value = 0;
@@ -108,11 +130,14 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     copy.disabled = showQR.disabled = true;
     setQR(false);
     receipt.hidden = next.hidden = true;
-    status.textContent = t('Vale para um recebimento · depois muda sozinho');
+    status.textContent = fixo ? t('Endereço fixo · vale para muitos pagamentos') : t('Vale para um recebimento · depois muda sozinho');
+    trocar.hidden = !ctx.raizes?.raiz;
+    trocar.textContent = fixo ? t('Usar endereço de uso único') : t('Usar endereço fixo');
     try {
-      const [bytes] = await wallet.receiveAddresses(chain, 1, { exclude: excluded });
-      const formatted = await addressToText(bytes);
-      if (closed || wallet.locked) return;
+      const [bytes] = raiz ? [fromHex(raiz.addr)] : await wallet.receiveAddresses(chain, 1, { exclude: excluded });
+      const formatted = raiz ? await addressToText(bytes, raiz.tipo) : await addressToText(bytes);
+      if (closed || wallet.locked || fixo !== !!raiz) return;
+      if (raiz) vistos = recebidosNaRaiz(chain, raiz.addr);
       address = toHex(bytes);
       text = code.textContent = formatted;
       copy.disabled = showQR.disabled = cardBtn.disabled = false;
@@ -124,10 +149,11 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     }
   }
   const unsubscribe = chain.onChange(update);
-  cleanup.add(() => { closed = true; unsubscribe(); });
+  addEventListener('blokun:balance', update);
+  cleanup.add(() => { closed = true; unsubscribe(); removeEventListener('blokun:balance', update); });
   void load();
   return h('section', { class: 'wallet-address-card', 'aria-label': t('Endereço da carteira') }, h('h3', {}, t('Endereço da carteira')),
-    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, cardBtn, next, receipt));
+    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, cardBtn, trocar, next, receipt));
 }
 
 export function internetReceive(ctx, cleanup, openRecord) {
@@ -163,11 +189,12 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
   cleanup.add(() => { alive = false; closeScanner(); });
 
   async function recipient(text) {
-    let dest;
-    try { dest = await addressFromText(text); }
+    let dest, tipo;
+    try { ({ addr: dest, tipo } = await lerEndereco(text)); }
     catch { throw Error(t('Confira o endereço Blokun ({prefix}…).', { prefix: NET.hrp })); }
     if (wallet.isMine(toHex(dest))) throw Error(t('Este endereço é da sua carteira.'));
-    return dest;
+    if (TIPOS_RAIZ.has(tipo) && (!chain.net.raiz || chain.estadoRaiz().estado !== 'ativa')) throw Error(t('Este tipo de endereço ainda não está ativo na rede'));
+    return { dest, tipo };
   }
 
   function closeScanner() {
@@ -190,7 +217,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
       lastText = text;
       try {
         if (text.length > address.maxLength) throw Error(t('Confira o endereço Blokun ({prefix}…).', { prefix: NET.hrp }));
-        const formatted = await addressToText(await recipient(text));
+        const { dest, tipo } = await recipient(text), formatted = await addressToText(dest, tipo);
         if (camera !== reader) return;
         address.value = formatted;
         error.textContent = '';
@@ -220,15 +247,15 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
         busy = true;
         closeScanner();
         error.textContent = '';
-        try { await showReview(fromHex(payment.to), payment.amount, payment.fee, payment.txidHex); }
+        try { await showReview({ dest: fromHex(payment.to), tipo: payment.toType ?? 1 }, payment.amount, payment.fee, payment.txidHex); }
         catch (e) { error.textContent = t(e.message); }
         finally { busy = false; }
       },
     }, t('Retomar pagamento · {amount} BLUN', { amount: formatPaymentAmount(payment.amount) }))));
   }
 
-  async function showReview(dest, value, paymentFee, reservedId = null) {
-    const fullAddress = await addressToText(dest);
+  async function showReview({ dest, tipo }, value, paymentFee, reservedId = null) {
+    const fullAddress = await addressToText(dest, tipo), toType = TIPOS_RAIZ.has(tipo) ? tipo : 0;
     if (!alive) return;
     const feedback = h('p', { class: 'payment-form-message', role: 'status' });
     let signed = null;
@@ -250,7 +277,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
         if (!internetReady(ctx)) throw Error(t('A conexão caiu. Conecte e tente de novo.'));
         feedback.textContent = t('Assinando…');
         signed ??= reservedId ? await wallet.resumePayment(chain, reservedId, 'internet')
-          : await wallet.pay(chain, dest, value, paymentFee, { channel: 'internet' });
+          : await wallet.pay(chain, dest, value, paymentFee, { channel: 'internet', toType });
         const res = await chain.addTx(signed.bytes);
         accepted = ['aceita', 'duplicada', 'confirmada'].includes(res.status);
         if (!accepted) throw Error(res.reason || `Transação não aceita (${res.status}).`);
@@ -284,12 +311,12 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     error.textContent = '';
     busy = true;
     try {
-      const dest = await recipient(address.value);
-      if (addressAlreadyReceived(chain, toHex(dest))) throw Error(ENDERECO_USADO);
+      const destino = await recipient(address.value), { dest, tipo } = destino;
+      if (!TIPOS_RAIZ.has(tipo) && addressAlreadyReceived(chain, toHex(dest))) throw Error(ENDERECO_USADO);
       const value = parsePaymentInput(amount.value, { internet: true });
       if (!Number.isSafeInteger(value + fee) || value <= 0) throw Error(t('Confira o valor.'));
       if (value + fee > wallet.balance(chain).spendable) throw Error(t('Saldo confirmado insuficiente.'));
-      await showReview(dest, value, fee);
+      await showReview(destino, value, fee);
     } catch (e) { error.textContent = t(e.message); }
     finally { busy = false; }
   };

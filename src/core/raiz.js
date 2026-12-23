@@ -43,7 +43,7 @@ export async function criarRaiz(semente, tipo, conta = 0, { onProgress } = {}) {
   for (let i = 0; i < total; i++) {
     enderecosWots[i] = await wotsLookupAddress(mestra, i);
     folhas[i] = await folhaRaiz(i, enderecosWots[i]);
-    if ((i & 15) === 15) { await onProgress?.((i + 1) / total); await new Promise((r) => setTimeout(r, 0)); } // não trava a tela
+    if ((i & 3) === 3) { await onProgress?.((i + 1) / total); await new Promise((r) => setTimeout(r, 0)); } // não trava a tela
   }
   const niveis = [folhas];
   for (let l = 0; l < h; l++) {

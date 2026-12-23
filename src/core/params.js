@@ -51,9 +51,12 @@ export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.en
 { const t = Number(globalThis.BLOKUN_TEST_GENESIS ?? globalThis.process?.env?.BLOKUN_TEST_GENESIS);
   // Testes de lógica (milhares de blocos) usam SHA-256 para rodar rápido; o Argon2id tem teste próprio (tests/pow.test.mjs).
   const sha = (globalThis.BLOKUN_TEST_POW ?? globalThis.process?.env?.BLOKUN_TEST_POW) === 'sha256';
+  // BLOKUN_TEST_RAIZ='inicio,janela,limiar': liga o Endereço Raiz só em testes e no simulador, junto com BLOKUN_TEST_GENESIS.
+  const raiz = String(globalThis.BLOKUN_TEST_RAIZ ?? globalThis.process?.env?.BLOKUN_TEST_RAIZ ?? '').split(',').map(Number);
   const maturity = Number(globalThis.BLOKUN_TEST_MATURITY ?? globalThis.process?.env?.BLOKUN_TEST_MATURITY);
   for (const n of Object.values(NETWORKS)) {
     if (t > 0) n.genesisTime = t;
+    if (t > 0 && raiz.length === 3 && raiz.every((v) => v > 0)) n.raiz = { inicio: raiz[0], janela: raiz[1], limiar: raiz[2] };
     if (sha) { n.pow = { algo: 'sha256' }; n.powLimitBits = 16; }
     if (maturity > 0) n.coinbaseMaturity = maturity;
   } }

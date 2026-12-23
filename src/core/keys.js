@@ -8,7 +8,7 @@
 
 import { toHex, fromHex, toBase64, fromBase64, concatBytes, u64be } from './bytes.js';
 import { taggedHash } from './hash.js';
-import { TIPOS_RAIZ, MATURIDADE_RAIZ, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, marcasDaRaiz, mestreDaRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
+import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, marcasDaRaiz, mestreDaRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
 import { wotsKeygen, wotsAddressFromSig, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeCorpoRaiz, decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
@@ -638,7 +638,7 @@ export class KeyWallet {
 
   pendingPayments(channel) {
     return (this.state.paymentIntents ?? []).filter(payment => payment.channel === channel)
-      .map(({ txidHex, amount, to, fee }) => ({ txidHex, amount, to, fee }));
+      .map(({ txidHex, amount, to, fee, toType }) => ({ txidHex, amount, to, fee, ...(toType ? { toType } : {}) }));
   }
 
   async resumePayment(chain, txidHex, channel = null) {
@@ -707,6 +707,12 @@ export class KeyWallet {
     const comRaiz = raizAtiva(chain), paraRaiz = TIPOS_RAIZ.has(toType);
     if (paraRaiz && !comRaiz) throw new Error('Este tipo de endereço ainda não está ativo na rede');
     if (!paraRaiz && addressAlreadyReceived(chain, to)) throw new Error(ENDERECO_USADO);
+    if (paraRaiz) {
+      // Os nós recusariam depois de assinado, e a chave já estaria gasta: confere antes.
+      if (amount < MIN_RAIZ_NOS) throw new Error(VALOR_MINIMO_RAIZ);
+      const naFila = [...chain.mempool.values()].reduce((n, m) => n + m.tx.outputs.filter((o) => o.type === toType && toHex(o.addr) === to).length, 0);
+      if ((chain.raizes.get(nomeDaRaiz(toType, to))?.comum ?? 0) + naFila >= inicioFilaCoinbase(toType)) throw new Error(RAIZ_CHEIA);
+    }
     if (comRaiz) { await this.sincronizarRaizes(chain); this.#checkSession(master, state); }
     // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
     this._syncUsedFromChain(chain);
@@ -870,7 +876,8 @@ export class KeyWallet {
       for (const o of t.tx.outputs) { if (this.isMine(toHex(o.addr))) outMine += o.value; else outOther += o.value; }
       const base = { height, time, txid: t.txidHex, confirmations: height == null ? 0 : chain.height - height + 1 };
       if (t.tx.coinbase) { if (outMine) out.push({ ...base, kind: 'minerado', value: outMine }); return; }
-      if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });
+      if (inMine && t.tx.version === 3) out.push({ ...base, kind: 'destravado', value: outMine, fee: inMine - outMine });
+      else if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });
       else if (outMine) out.push({ ...base, kind: 'recebido', value: outMine });
     };
     if (includeUnverified) {
@@ -927,6 +934,8 @@ export class KeyWallet {
 }
 
 /** Mensagem única para endereço já usado (mostrada na carteira e no envio). */
+export const VALOR_MINIMO_RAIZ = 'Para este endereço, envie pelo menos 0,00001 BLUN.';
+export const RAIZ_CHEIA = 'Este endereço já recebeu todos os pagamentos que podia. Peça um novo a quem vai receber.';
 export const ENDERECO_USADO = 'Esse endereço já recebeu um pagamento. No Blokun cada endereço vale para um recebimento só (segurança pós-quântica): peça um endereço novo a quem vai receber.';
 
 /** O endereço já apareceu como destino em algum bloco válido, na fila ou num pagamento guardado neste aparelho? */

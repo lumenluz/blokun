@@ -1,0 +1,115 @@
+// Endereço Raiz nas telas: mantém a raiz da carteira pronta, procura as antigas depois de restaurar as 17 palavras e
+// acompanha as moedas presas. Só faz alguma coisa com a proposta ativa na cadeia (docs/ENDERECO-RAIZ.md).
+import { t } from './i18n.js';
+import { formatPaymentAmount } from './payment-locale.js';
+import { taxaDestravar } from '../core/raiz.js';
+import { h } from './dom.js';
+
+/**
+ * Liga o cuidado em segundo plano e devolve ctx.raizes = { fase, fracao, raiz }. fase: null, 'procurando' ou 'criando'.
+ * raiz: a que recebe agora, ou null (a tela usa um endereço de uso único, como sempre).
+ */
+export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
+  const { chain, wallet } = ctx;
+  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null };
+  let rodando = false, denovo = false, timer = null, parado = false, dono = null;
+  wallet.buscarOrfas = (pedidos) => ctx.net.buscarOrfas(pedidos);
+  const mudar = (novo) => {
+    const antes = `${estado.fase}:${Math.floor(estado.fracao * 100)}:${estado.raiz?.addr}`;
+    Object.assign(estado, novo);
+    if (antes !== `${estado.fase}:${Math.floor(estado.fracao * 100)}:${estado.raiz?.addr}`) dispatchEvent(new Event('blokun:balance'));
+  };
+  const pode = () => !parado && isActive() && wallet.ready && !wallet.locked;
+
+  async function rodada() {
+    timer = null;
+    if (dono !== wallet.state) { dono = wallet.state; mudar({ fase: null, fracao: 0, raiz: null }); }
+    if (!pode() || !chain.net.raiz || !ctx.walletChainCaughtUp()) return;
+    if (chain.estadoRaiz().estado !== 'ativa') { mudar({ fase: null, raiz: null }); return; }
+    if (rodando) { denovo = true; return; }
+    rodando = true;
+    try {
+      await wallet.sincronizarRaizes(chain);
+      if (wallet.procurandoRaizes) {
+        mudar({ fase: 'procurando', fracao: 0 });
+        await wallet.recuperarRaizes(chain, { onProgress: ({ fracao }) => mudar({ fase: 'procurando', fracao }) });
+      }
+      const raiz = await wallet.garantirRaiz(chain, { onProgress: (fracao) => mudar({ fase: 'criando', fracao }) });
+      mudar({ fase: null, fracao: 0, raiz, erro: null });
+      // Envio assinado que saiu da fila (relay fora, reorganização): volta com os mesmos bytes.
+      if (wallet.balance(chain).aguardando) for (const { txidHex } of wallet.state.sent ?? []) {
+        if (chain.txLoc.has(txidHex) || chain.mempool.has(txidHex)) continue;
+        const bytes = wallet.sentTx(txidHex);
+        if (bytes) await chain.addTx(bytes);
+      }
+      dispatchEvent(new Event('blokun:balance'));
+    } catch (error) {
+      if (pode()) { console.warn('[Blokun] Endereço fixo:', error.message); mudar({ fase: null, erro: error.message }); }
+    } finally {
+      rodando = false;
+      if (denovo) { denovo = false; agendar(); }
+    }
+  }
+  function agendar() { if (timer === null && !parado) timer = setTimeout(rodada, intervalo); }
+
+  const desligar = chain.onChange(agendar);
+  addEventListener('blokun:net', agendar);
+  agendar();
+  return () => { parado = true; clearTimeout(timer); desligar(); removeEventListener('blokun:net', agendar); };
+}
+
+/** Valores que a carteira tem, mas não pode gastar agora. Entram na linha abaixo do saldo. */
+export function notasDoSaldo(b) {
+  return [
+    b.aguardando ? t('{amount} BLUN reservados para um envio', { amount: formatPaymentAmount(b.aguardando) }) : '',
+    b.travado ? t('{amount} BLUN para recuperar', { amount: formatPaymentAmount(b.travado) }) : '',
+  ].filter(Boolean);
+}
+
+/** Aviso abaixo do saldo: progresso da procura e botão para recuperar moedas presas. */
+export function avisoDasRaizes(ctx, cleanup) {
+  const { chain, wallet } = ctx;
+  const texto = h('p', { class: 'raiz-texto', role: 'status' }), barra = h('i', {}), trilho = h('div', { class: 'raiz-trilho', 'aria-hidden': 'true' }, barra);
+  const botao = h('button', { type: 'button', class: 'raiz-recuperar', onclick: () => void recuperar() });
+  const root = h('div', { class: 'raiz-aviso', hidden: true }, texto, trilho, botao);
+  let ocupado = false, enviado = false;
+
+  async function recuperar() {
+    if (ocupado || wallet.locked) return;
+    ocupado = true; pintar();
+    try {
+      let aceitas = 0, motivo = '';
+      for (const bytes of await wallet.destravarPresas(chain)) {
+        const r = await chain.addTx(bytes);
+        if (r.status === 'aceita' || r.status === 'duplicada') aceitas++; else motivo = r.reason;
+      }
+      enviado = aceitas > 0;
+      if (!enviado) texto.textContent = t(motivo || 'Ainda não dá para recuperar. Tente depois do próximo bloco.');
+      return;
+    } catch (error) { texto.textContent = t(error.message); }
+    finally { ocupado = false; if (enviado) pintar(); else botao.disabled = false; dispatchEvent(new Event('blokun:balance')); }
+  }
+
+  function pintar() {
+    const r = ctx.raizes ?? {}, presas = ctx.balanceHidden ? [] : wallet.balance(chain).coins.travadas;
+    const total = presas.reduce((s, u) => s + u.value, 0), taxa = presas.reduce((s, u) => s + taxaDestravar(u.value), 0);
+    if (total) enviado = false;
+    const mostrar = r.fase === 'procurando' || total > 0 || enviado;
+    root.hidden = !mostrar;
+    if (!mostrar) return;
+    trilho.hidden = r.fase !== 'procurando';
+    barra.style.width = `${Math.round((r.fracao ?? 0) * 100)}%`;
+    botao.hidden = !total; botao.disabled = ocupado;
+    const mensagem = total ? t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.')
+      : enviado ? t('Recuperação enviada · entra no próximo bloco')
+      : t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent: Math.round((r.fracao ?? 0) * 100) });
+    if (texto.textContent !== mensagem) texto.textContent = mensagem;
+    const rotulo = ocupado ? t('Recuperando…') : t('Recuperar {amount} BLUN · taxa {fee}', { amount: formatPaymentAmount(total - taxa), fee: formatPaymentAmount(taxa) });
+    if (botao.textContent !== rotulo) botao.textContent = rotulo;
+  }
+  pintar();
+  cleanup.add(chain.onChange(pintar));
+  addEventListener('blokun:balance', pintar);
+  cleanup.add(() => removeEventListener('blokun:balance', pintar));
+  return root;
+}

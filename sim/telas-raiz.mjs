@@ -1,0 +1,93 @@
+// Endereço Raiz nas telas, com navegadores de verdade: antes da ativação, receber e enviar com endereço fixo, valor que a
+// rede recusaria, moedas presas e recuperação, e carteira restaurada só com as 17 palavras.
+// Uso: npm run build && node --no-warnings sim/telas-raiz.mjs [pasta das imagens]   (precisa de ws e playwright)
+Object.assign(process.env, { BLOKUN_TEST_GENESIS: '1796860800', BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: '3', BLOKUN_TEST_RAIZ: '1,4,4' });
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const { chromium } = await import('playwright');
+const { startRelay } = await import('./relay-local.mjs'), { buildSim } = await import('./build-sim.mjs'), { leitorRaiz } = await import('../relay/raiz.js');
+const { Chain, memoryChainStore } = await import('../src/core/chain.js'), { NostrSync } = await import('../src/transport/nostr.js'), { lerEndereco, addressToText } = await import('../src/core/address.js');
+const { criarRaiz } = await import('../src/core/raiz.js'), { minerar, vazios, moedaSimples, pagar, saidaRaiz, chave, COIN } = await import('../tests/raiz-util.mjs');
+
+const PIN = '123456', PORTA = 7800 + Math.floor(Math.random() * 90), fotos = process.argv[2] ?? '/tmp/telas-raiz'; mkdirSync(fotos, { recursive: true });
+const relay = await startRelay(PORTA, { livre: true, leitorRaiz: leitorRaiz() }), www = fileURLToPath(buildSim(relay.url));
+const server = http.createServer((q, r) => { const p = join(www, q.url === '/' ? 'index.html' : decodeURIComponent(q.url.split('?')[0])); if (!existsSync(p) || statSync(p).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml' }[extname(p)] || 'application/octet-stream' }); r.end(readFileSync(p)); }).listen(PORTA + 100);
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const ate = async (f, o, ms = 60_000) => { const t = Date.now(); for (;;) { const v = await Promise.resolve().then(f).catch(() => null); if (v) return v; if (Date.now() - t > ms) throw new Error('não aconteceu: ' + o); await espera(300); } };
+let ok = 0; const passo = (m) => { ok++; console.log('  ✓ ' + m); };
+
+// o minerador do teste: cadeia no Node, publicada no mesmo relay
+const c = await new Chain(memoryChainStore()).init(), guarda = new Map(), sync = new NostrSync(c, { relays: [relay.url], store: { get: (k) => guarda.get(k) ?? null, set: (k, v) => guarda.set(k, v) } }); sync.start();
+const minerarFila = async () => { const t = await c.template((await chave(900)).addr); return minerar(c, { txs: t.txs.slice(1), taxas: t.fees }); };
+
+const browser = await chromium.launch(), erros = [];
+async function aparelho(nome, viewport = { width: 390, height: 844 }) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+  await ctx.addInitScript(() => { Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: 3, BLOKUN_TEST_RAIZ: '1,4,4' }); globalThis.Worker = class { constructor() { throw new Error('quem minera é o teste'); } }; });
+  const p = await ctx.newPage(); p.nome = nome; p.on('pageerror', (e) => erros.push(`${nome}: ${e.message}`)); p.on('console', (m) => { if (m.text().includes('Endereço fixo')) erros.push(`${nome}: ${m.text()}`); });
+  await p.goto(`http://localhost:${PORTA + 100}/`); await espera(1200); return p;
+}
+const pin = async (p) => { for (const d of PIN) await p.keyboard.press(d); };
+async function criar(p) { await p.getByRole('button', { name: 'Criar carteira nova' }).click(); await espera(1200); for (let k = 0; k < 2; k++) { await pin(p); await espera(1500); } await p.getByRole('button', { name: 'Anotei no papel' }).waitFor({ timeout: 20_000 });
+  const texto = await p.locator('body').innerText(); await p.getByRole('button', { name: 'Anotei no papel' }).click(); return texto; }
+const foto = (p, n) => p.screenshot({ path: join(fotos, n + '.png') });
+const cartao = (p) => p.locator('.wallet-address-card'), endereco = (p) => ate(async () => { const t = (await cartao(p).locator('code').innerText()).trim(); return t.startsWith('blk1') ? t : null; }, 'endereço na tela');
+const resumo = (p) => p.locator('.wallet-summary').innerText();
+const abrirCarteira = (p) => p.evaluate(() => dispatchEvent(new CustomEvent('blokun:go', { detail: 'cofre' })));
+
+try {
+  await vazios(c, 1); const A = await aparelho('A'), B = await aparelho('B'), textoA = await criar(A); await criar(B); await espera(1000); await foto(A, '01-antes');
+  const antes = await lerEndereco(await endereco(A)); assert.equal(antes.tipo, 1); assert.equal(await A.getByText('Usar endereço', { exact: false }).count() ? await A.getByText('Usar endereço', { exact: false }).first().isVisible() : false, false);
+  passo('antes da ativação: tudo como hoje, sem nada novo na tela');
+
+  const ms = []; for (let i = 0; i < 7; i++) ms.push(await moedaSimples(c, 10 + i)); await vazios(c, 5); assert.equal(c.estadoRaiz().estado, 'ativa');
+  const fixoDe = (p) => ate(async () => { const t = await endereco(p), e = await lerEndereco(t); return e.tipo === 3 ? { texto: t, endereco: e.addr, tipo: 3 } : null; }, 'endereço fixo', 120_000), a = await fixoDe(A), b = await fixoDe(B);
+  assert.match(await cartao(A).innerText(), /Endereço fixo · vale para muitos pagamentos/); await foto(A, '02-fixo'); passo('com a ativação, o endereço fixo aparece sozinho');
+
+  for (const [i, v] of [[0, 30], [1, 10]]) { await minerar(c, { txs: [(await pagar([ms[i]], [saidaRaiz(a, v * COIN), { value: (50 - v) * COIN, addr: (await chave(50 + i)).addr }])).bytes] }); await ate(async () => (await cartao(A).innerText()).includes(`+${v}`), `recebimento de ${v}`); assert.equal(await endereco(A), a.texto); }
+  await foto(A, '03-recebeu'); await vazios(c, 12); await ate(async () => /^40\b/.test((await resumo(A)).trim()), 'saldo 40'); passo('dois pagamentos no mesmo endereço: cada um aparece, o endereço continua, e o saldo chega a 40');
+  await A.getByRole('button', { name: 'Usar endereço de uso único' }).click(); await ate(async () => (await lerEndereco(await endereco(A))).tipo === 1, 'uso único'); await A.getByRole('button', { name: 'Usar endereço fixo' }).click(); await ate(async () => await endereco(A) === a.texto, 'volta ao fixo'); passo('quem prefere pode usar um endereço de uso único, e voltar');
+
+  const ir = (p, tela) => p.evaluate((d) => dispatchEvent(new CustomEvent('blokun:go', { detail: d })), tela);
+  const enviar = async (p, para, valor) => { await ir(p, 'universo'); await espera(600); await ir(p, 'enviar'); await ate(() => p.locator('input[placeholder^="blk1"]').isVisible(), 'tela de envio');
+    await p.locator('input[placeholder^="blk1"]').fill(para); await p.locator('input[placeholder="0,00"]').fill(valor); await p.getByRole('button', { name: 'Revisar envio' }).click(); await espera(700); };
+  const confirmar = async (p) => { await p.getByRole('button', { name: /^Enviar$/ }).last().click(); await espera(800); await pin(p); };
+  await enviar(A, b.texto, '0,000001'); await foto(A, '04-revisao'); assert.ok((await A.locator('.payment-review code').innerText()).trim() === b.texto, 'a revisão mostra o endereço fixo inteiro'); await confirmar(A);
+  await ate(async () => /pelo menos 0,00001 BLUN/.test(await A.locator('.payment-review').innerText()), 'recusa do valor mínimo'); assert.equal(c.mempool.size, 0); await A.getByRole('button', { name: 'Editar' }).click(); passo('valor que a rede recusaria: avisa antes de assinar');
+  await A.locator('input[placeholder="0,00"]').fill('15'); await A.getByRole('button', { name: 'Revisar envio' }).click(); await espera(700); await confirmar(A);
+  await ate(() => c.mempool.size === 1, 'pagamento no relay'); assert.equal([...c.mempool.values()][0].tx.version, 2); await ate(async () => /\+15/.test(await cartao(B).innerText()), 'B vê chegar'); await minerarFila(); await vazios(c, 12);
+  await ate(async () => /^15\b/.test((await resumo(B)).trim()), 'saldo de B'); await foto(B, '05-b-recebeu'); passo('A paga o endereço fixo de B pela tela; B vê chegar e o saldo confirma');
+
+  // moedas presas: o destino enche enquanto o pagamento de A espera
+  const cheia = await criarRaiz(new Uint8Array(32).fill(7), 3), r3 = { tipo: 3, endereco: cheia.endereco };
+  for (const [i, q] of [[2, 254], [3, 254]]) await minerar(c, { txs: [(await pagar([ms[i]], Array.from({ length: q }, () => saidaRaiz(r3, 1000)).concat([{ value: 50 * COIN - q * 1000, addr: (await chave(60 + i)).addr }]))).bytes] });
+  await minerar(c, { txs: [(await pagar([ms[4]], [saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), { value: 50 * COIN - 3000, addr: (await chave(66)).addr }])).bytes] });
+  // 27 só cabe nas moedas de raiz de A (30), não no troco comum (25). Com moeda comum, o valor ainda se perderia: ver a especificação.
+  await minerar(c, { txs: [(await pagar([ms[6]], [saidaRaiz(a, 30 * COIN), { value: 20 * COIN, addr: (await chave(67)).addr }])).bytes] }); await vazios(c, 12); await ate(async () => (await cartao(A).count()) === 0 || true, 'espera'); await espera(3000);
+  await enviar(A, await addressToText(cheia.endereco, 3), '27'); await confirmar(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
+  await minerar(c, { txs: [(await pagar([ms[5]], [saidaRaiz(r3, 50 * COIN)])).bytes] }); await vazios(c, 1);
+  const A2 = A; await A2.goto(A2.url().split('#')[0]).catch(() => {}); await espera(1500);
+  await A2.getByRole('button', { name: /entrar/i }).first().click().catch(() => {}); await espera(800); await pin(A2); await espera(2500); await abrirCarteira(A2);
+  await ate(async () => /para recuperar/.test(await resumo(A2)), 'aviso de moedas presas', 90_000); await foto(A2, '06-presas'); const total = async (p) => await resumo(p);
+  await A2.locator('.raiz-recuperar').click(); await ate(() => [...c.mempool.values()].some((m) => m.tx.version === 3), 'recuperação no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
+  await minerarFila(); await vazios(c, 12); const fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+
+  // só as 17 palavras
+  const palavras = await ate(() => { const l = textoA.toLowerCase().match(/\b[a-zà-ÿ]{5}\b/g) ?? []; return l.length >= 17 ? l : null; }, 'palavras', 2000), D = await aparelho('D'); D.palavras = palavras;
+  await D.getByRole('button', { name: 'Já tenho uma carteira' }).click(); await espera(800); const caixas = D.locator('input'); const n = await caixas.count(); const { phraseToSeed } = await import('../src/core/seed.js');
+  let frase = null; for (let i = 0; i + 17 <= palavras.length && !frase; i++) { const f = palavras.slice(i, i + 17).join(' '); try { await phraseToSeed(f); frase = f; } catch { /* outra janela */ } } assert.ok(frase, 'achou as 17 palavras na tela'); assert.ok(n >= 17);
+  for (const [i, w] of frase.split(' ').entries()) await caixas.nth(i).fill(w); await D.getByRole('button', { name: 'Restaurar carteira' }).last().click(); await espera(2500); for (let k = 0; k < 2; k++) { await pin(D); await espera(1500); } await espera(1500); await abrirCarteira(D);
+  await ate(async () => /Procurando moedas em endereços fixos/.test(await total(D)), 'aviso de procura', 90_000); await foto(D, '09-procurando');
+  await ate(async () => (await total(D)).trim().split('\n')[0] === fim.split('\n')[0] && !/Procurando/.test(await total(D)), 'mesmo saldo', 240_000); await foto(D, '10-restaurada'); assert.equal(await fixoDe(D).then((x) => x.texto), a.texto); passo('restaurada só com as 17 palavras: avisa enquanto procura, chega ao mesmo saldo e ao mesmo endereço');
+  assert.deepEqual(erros, []); passo('nenhum erro nas páginas');
+  console.log(`\n${ok} passos das telas do Endereço Raiz passaram · imagens em ${fotos}`);
+} catch (e) {
+  console.log('  ✗ ' + e.message.split('\n')[0]); console.log(e.stack.split('\n').filter((l) => l.includes('telas-raiz')).slice(0, 2).join('\n')); console.log('erros:', erros.slice(0, 5));
+  for (const [i, x] of browser.contexts().entries()) for (const p of x.pages()) { await foto(p, 'erro-' + i).catch(() => {}); console.log(i, (await p.locator('body').innerText().catch(() => '')).replace(/\n+/g, ' | ').slice(0, 500)); }
+  process.exitCode = 1;
+}
+await browser.close(); sync.destroy(); server.close(); relay.close(); process.exit();

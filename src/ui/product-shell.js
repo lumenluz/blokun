@@ -48,7 +48,7 @@ export function confirmationsTab(ctx,refresh,cleanup){
     list.replaceChildren(...(rows.length?rows.map(it=>{
       const included=it.height!=null;
       const status=it.validation==='waiting'?t('Aguardando validação'):it.validation==='rejected'?t('Fora da cadeia atual'):confirmationLabel(ctx.chain,it.txid);
-      const title=it.kind==='enviado'?t('Pagamento enviado'):it.validation?t('Pagamento guardado'):t('Pagamento recebido');
+      const title=it.kind==='enviado'?t('Pagamento enviado'):it.kind==='destravado'?t('Moedas recuperadas'):it.validation?t('Pagamento guardado'):t('Pagamento recebido');
       return h('details',{class:'product-confirmation'},h('summary',{},materialIcon(included?'check':'mine',28),h('span',{},h('b',{},title),h('small',{},status)),h('strong',{},(it.kind==='enviado'?'−':'+')+fmtLMN(it.value,4)+' LMN')),h('div',{class:'product-proof'},included?'Bloco #'+it.height:status,h('code',{},it.txid)));
     }):[h('p',{class:'product-empty'},t('Ainda não há transferências nesta carteira.'))]));
   };

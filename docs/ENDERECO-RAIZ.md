@@ -197,7 +197,8 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     empate pela referência. Se 40 moedas pequenas não bastam, começa pelas maiores;
   - usa um tipo de moeda só, sempre que basta: primeiro as de uso único, depois as de raiz, e só então misturadas. Se um
     pagamento nunca mais valer, as de raiz se recuperam, e as de uso único não, como hoje;
-  - moeda que já assinou nunca some do saldo: aparece como travada, se dá para destravar, ou aguardando, se o pagamento
+  - antes de assinar, recusa destino raiz cheio (contando a fila de pagamentos) e valor abaixo do mínimo dos nós;
+  - moeda de raiz que já assinou nunca some do saldo: aparece como travada, se dá para destravar, ou aguardando, se o pagamento
     ainda pode entrar. Guarda o corpo (público) de cada gasto até 1.000 confirmações;
   - **troco num endereço de uso único, livre na hora.** A chave é
     `H("blokun/troco/v1/mestra", semente, código)`, com índice 0, em que o código é
@@ -236,12 +237,15 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 
 Código que falta:
 
-- [ ] Telas da carteira: receber e pagar com raiz, aviso "ainda procurando", moeda travada, `sincronizarRaizes` a cada
-      bloco e `buscarOrfas` ligado na sincronização
+- [ ] **Bloqueia a ativação:** moeda de uso único presa. Se ela paga uma raiz que enche antes do bloco, a chave já
+      assinou, o pagamento nunca mais vale, e o destravamento só cobre moeda de raiz. Provocar isso custa 1 kostab por
+      chave que falta, a quem minera o bloco. Medido em 23/12/2026: 50 BLUN perdidos com 256 kostab
+- [x] Telas da carteira: endereço fixo, pagar para raiz, aviso "ainda procurando", moedas para recuperar, nos quatro
+      idiomas (`src/ui/raizes.js`; teste em navegador: `sim/telas-raiz.mjs`)
 - [ ] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`
 - [ ] Nó (`blokund`): receber, sacar e conferir com raiz
 - [ ] Explorador e transparência: mostrar raízes, versões 2 e 3
-- [ ] Textos nos quatro idiomas
+- [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)
 
 Testes que faltam:
 

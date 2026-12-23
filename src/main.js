@@ -11,6 +11,7 @@ import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { watchWalletBalance } from './core/wallet-sync.js';
+import { cuidarDasRaizes } from './ui/raizes.js';
 import { watchRelease } from './ui/release-update.js';
 import { PROJECT_PAYMENT_BATCHES } from './ui/project-addresses.js';
 import { phraseToSeed } from './core/seed.js';
@@ -237,6 +238,7 @@ addEventListener('pagehide', () => {
   if (!ctx) { clearView(); bootWallet?.closeSession(); return; }
   clearSessionView();
   ctx.balanceSync?.stop();
+  ctx.pararRaizes?.();
   ctx.wallet.closeSession();
   ctx.net.destroy();
   const miner = getMiner(ctx);
@@ -377,6 +379,7 @@ async function boot() {
       scheduleHistory();
     },
   });
+  ctx.pararRaizes = cuidarDasRaizes(ctx, { isActive: () => !pageLeaving && !locking && wallet.protected });
   ctx.setInternet = (enabled) => {
     if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
     kv.set('blokun.net.on', enabled ? '1' : '0');

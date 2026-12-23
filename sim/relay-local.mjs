@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 
-export async function startRelay(port = 7777) {
+/** env: opções do relay (ex.: leitorRaiz). livre: sem limite de eventos por minuto, para testes com um IP só. */
+export async function startRelay(port = 7777, { livre = false, ...env } = {}) {
   const lib = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
   globalThis.nobleSchnorr = new Function(`${lib}; return nobleSchnorr;`)();
   const file = join(mkdtempSync(join(tmpdir(), 'blokun-relay-')), 'relay.mjs');
@@ -15,7 +16,8 @@ export async function startRelay(port = 7777) {
   const db = new DatabaseSync(':memory:');
   const sql = { exec: (q, ...a) => { const st = db.prepare(q); const rows = /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); return { toArray: () => rows }; } };
   const sockets = new Set();
-  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, {});
+  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, env);
+  if (livre) relay.rate.take = relay.writeBudget.take = relay.readBudget.take = () => true;
   const stats = { events: 0, blocks: 0, txs: 0 };
   const wss = new WebSocketServer({ port });
   wss.on('connection', (raw) => {
