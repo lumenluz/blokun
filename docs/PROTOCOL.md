@@ -81,3 +81,10 @@ a mesma regra da mineração solo.
   que o gerou. O minerador usa seus próprios dados para a publicação Nostr.
 
 Implementação em [seed.js](../src/core/seed.js) e [keys.js](../src/core/keys.js).
+
+## Proposta em estudo: Endereço Raiz (inativa)
+
+Proposta de mudança de consenso para um endereço fixo que recebe milhares de pagamentos sem listas, mantendo
+o uso único das chaves W-OTS+. **Não vale na rede oficial.** Até a ativação por sinal dos mineradores, os nós
+continuam recusando os tipos 3, 4 e 5 e as transações de versão 2 e 3. Especificação completa em
+[ENDERECO-RAIZ.md](ENDERECO-RAIZ.md).

@@ -1,0 +1,170 @@
+# Endereço Raiz · especificação (proposta, inativa)
+
+**Estado:** proposta de mudança de consenso. Nada aqui vale na rede oficial antes da ativação descrita na
+seção 9. Até lá, os nós continuam recusando os tipos 3, 4 e 5 e as transações de versão 2 e 3, como hoje.
+
+**Objetivo:** um endereço fixo de 32 bytes que recebe milhares de pagamentos sem listas e sem dinheiro preso,
+mantendo a segurança de uso único do W-OTS+. A cadeia, e não a carteira, escolhe qual chave de uso único protege
+cada moeda, pela ordem dos blocos.
+
+**O que não muda:** as moedas e endereços dos tipos 1 e 2, a emissão, a prova de trabalho, o tamanho do bloco,
+o intervalo de 600 segundos e o histórico. Todo bloco válido hoje continua válido.
+
+Modelo e testes: laboratório "Endereço Raiz" v4 (22/12/2026), com o W-OTS+ deste repositório, 39 mutações
+pegas de 39. Os vetores de teste em bytes saem do código real e entram neste documento junto com ele.
+
+## 1. Tipos de endereço
+
+| Tipo | Nome | Níveis (h) | Chaves | Fila comum | Fila da coinbase |
+| --- | --- | --- | --- | --- | --- |
+| 3 | Raiz 1.024 | 10 | 1.024 | 0 a 511 | 512 a 1.023 |
+| 4 | Raiz 4.096 | 12 | 4.096 | 0 a 2.047 | 2.048 a 4.095 |
+| 5 | Raiz 65.536 | 16 | 65.536 | 0 a 32.767 | 32.768 a 65.535 |
+
+O tipo define o tamanho, então a saída continua com o formato de hoje: valor u64, tipo u8 e endereço de 32 bytes.
+O texto `blk1…` também não muda, porque já leva o tipo e o checksum cobre o tipo.
+
+## 2. A árvore de chaves
+
+Todas as funções usam SHA-256 com etiqueta: `H(e, …) = SHA-256(e ‖ …)`, como `taggedHash` em `src/core/hash.js`.
+
+- **Chave-mestra da raiz:** `M = H("blokun/raiz/v1/mestre", semente, tipo u8, h u8, conta u32)`. A semente é a
+  chave-mestra da carteira, derivada das 17 palavras. Tipo, tamanho e conta diferentes nunca compartilham chave.
+- **Chave i:** o W-OTS+ de hoje (`wots.js`) com mestra `M` e índice `i`. O resultado é o endereço W-OTS+ `A_i`.
+- **Folha:** `F_i = H("blokun/raiz/folha", i u32, A_i)`.
+- **Nó interno:** `N = H("blokun/raiz/no", nível u8, posição u32, esquerdo, direito)`, em que nível é o do filho
+  (0 nas folhas) e posição é o índice do nó criado, no nível de cima. Nível e posição evitam ataque a muitos alvos
+  de uma vez, como no XMSS.
+- **Endereço:** `R = H("blokun/raiz/v1", tipo u8, h u8, nó do topo)`.
+
+A carteira gera as `2^h` chaves uma vez. Tempo medido num núcleo de servidor: cerca de 11 s para 1.024 chaves e
+45 s para 4.096. Para 65.536, a estimativa é de 12 minutos.
+
+## 3. Filas: a cadeia escolhe a chave
+
+- Cada endereço de raiz tem duas filas, cada uma com um contador u32 que começa em 0.
+- A **fila comum** recebe as saídas de transações comuns. A **fila da coinbase** recebe só as saídas da coinbase.
+- Cada saída para uma raiz recebe a próxima chave da sua fila, na ordem dos blocos, das transações no bloco e
+  das saídas na transação. Na fila comum, a chave é o contador. Na fila da coinbase, é `2^(h-1)` mais o contador.
+- Fila cheia: a saída é inválida e o bloco inteiro também. Quem monta o bloco deixa a transação para depois.
+- Uma coinbase paga cada endereço de raiz **no máximo uma vez**. Sem essa trava, quem minera um bloco poderia
+  encher a fila da coinbase de outra pessoa de uma vez.
+- O número da chave fica gravado na moeda (UTXO), 4 bytes.
+
+## 4. Valores
+
+- Toda saída para uma raiz tem valor maior que zero. As regras de valor dos tipos 1 e 2 não mudam.
+- O mínimo por saída é regra dos nós (política), não do consenso: 1.000 kostab no início, ajustável sem fork.
+
+## 5. Maturidade
+
+Uma moeda de raiz só pode ser gasta quando a altura do bloco que a gasta menos a altura do bloco que a criou for
+**pelo menos 12**. Antes disso, a numeração das chaves ainda pode mudar numa reorganização. A regra de 100 blocos
+da coinbase continua valendo para as moedas da coinbase.
+
+## 6. Gastar uma moeda de raiz · transação versão 2
+
+```
+TX v2 = versão u8 (=2) | nEntradas u8 | entradas | nSaídas u8 | saídas | nGrupos u8 | grupos
+entrada (tipo de entrada u8 no início):
+  1 = simples  : txid(32) | índice u8 | assinatura (1.120)
+  2 = 2FA      : txid(32) | índice u8 | assinatura A (1.120) | assinatura B (1.120)
+  3 = raiz     : txid(32) | índice u8 | chave u32 | nNós u8 | nós (32 cada) | assinatura (1.120)
+  4 = raiz, nós no grupo : txid(32) | índice u8 | chave u32 | assinatura (1.120)
+grupo (multiprova) = tipo u8 | endereço(32) | nNós u16 | nós (32 cada)
+saída = igual à versão 1
+```
+
+- **txid** = SHA-256 da transação sem assinaturas, nós e grupos. Quem não tem a chave consegue trocar caminho por
+  multiprova, mas nunca muda o txid, os valores nem os destinos.
+- **Mensagem assinada** de uma entrada de raiz:
+  `H("blokun/sighash/raiz/v2", txid, índice da entrada u8, txid gasto, índice gasto u8, tipo u8, endereço, chave u32)`.
+  As entradas 1 e 2 usam a mensagem de hoje.
+- **Validade de uma entrada de raiz:**
+  - a moeda gasta é de raiz e está madura;
+  - a chave informada é a chave gravada na moeda;
+  - a assinatura recupera `A_chave`;
+  - o caminho leva `F_chave` até o endereço;
+  - tipo 3: o caminho tem exatamente `h` nós de 32 bytes;
+  - tipo 4: as entradas do mesmo endereço sobem juntas pelos nós do grupo, cada nó do grupo é usado exatamente
+    uma vez, e o resultado é o endereço.
+- Um grupo sem entrada é inválido. Entrada de tipo 3 e grupo para o mesmo endereço, na mesma transação, também.
+
+## 7. Destravamento · transação versão 3
+
+Serve para o caso raro de uma reorganização funda numerar uma moeda nova numa chave que já assinou outro gasto,
+num ramo que saiu da cadeia.
+
+```
+TX v3 = versão u8 (=3) | tipo u8 | endereço(32) | chave u32 |
+        prova: txid(32) | índice da entrada u8 | txid gasto(32) | índice gasto u8 | assinatura (1.120) | nNós u8 | nós
+```
+
+- **Válida se:**
+  - existe uma moeda do endereço com essa chave;
+  - a prova é uma assinatura válida dessa chave sobre a mensagem da seção 6, com um outpoint **diferente** do
+    da própria moeda;
+  - o caminho leva a chave até o endereço.
+- **Efeito:** a moeda é consumida. A cadeia cria a saída `txid_v3:0`, do mesmo endereço, na próxima chave da
+  **mesma fila** de onde a moeda veio, com valor = valor − taxa. A maturidade recomeça.
+- **Taxa:** `valor / 10.000`, arredondado para baixo, sem mínimo. É taxa de transação comum e fica com quem
+  minera. Quem envia a prova não escolhe a taxa, então não consegue desviar valor.
+- **Tamanho:** 1.225 + 32·h bytes, ou seja, 1.545 bytes numa raiz de 1.024.
+
+## 8. Estado dos nós
+
+- **Por endereço de raiz:** dois contadores u32, cerca de 45 bytes com a chave do índice. 100 milhões de raízes
+  ocupam cerca de 4,5 GB. Uma raiz cheia nunca sai do estado, porque precisa continuar recusando saídas.
+- **Por moeda de raiz:** mais 4 bytes no UTXO.
+- **Conferência:** um caminho custa `h` hashes, contra cerca de 8.700 da assinatura. O custo de conferir um bloco
+  praticamente não muda, e segue dividido entre núcleos pelo `verify-pool.js`.
+
+## 9. Ativação por sinal dos mineradores
+
+O cabeçalho não serve para sinalizar: os nós atuais recusam bloco com versão diferente de 1. O sinal vai no texto
+livre da coinbase, que todos os nós já aceitam.
+
+1. A partir da altura de início `S` (escolhida pelo Batista), a cadeia é dividida em janelas de 1.008 blocos,
+   cerca de 7 dias.
+2. Um bloco **sinaliza** quando o texto da coinbase contém `/raiz1/`.
+3. Se pelo menos 907 blocos de uma janela sinalizarem (90%), a regra fica **travada**.
+4. A regra fica **ativa** no primeiro bloco da janela seguinte à de trava. Isso dá mais 1.008 blocos para os
+   atrasados atualizarem.
+5. Sem prazo final: se o sinal não chegar a 90%, a regra simplesmente não liga, e nada muda.
+
+Isso evita o risco principal da rede de hoje: se a maior parte da força continuar em código antigo, como o
+BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfeitos pela cadeia mais longa.
+
+## 10. Regras fora do consenso
+
+- **Nós e quem monta blocos:**
+  - recusam saídas abaixo de 1.000 kostab;
+  - montam a coinbase primeiro;
+  - adiam a transação ou o destravamento que estouraria alguma fila.
+- **Pool:**
+  - cada minerador informa uma raiz principal de 65.536 e uma de reserva;
+  - a coinbase paga na principal e, se ela não tiver chave livre, na reserva, sem passar o peso para os outros;
+  - a carteira troca a principal quando metade da fila da coinbase foi usada, cerca de 114 dias recebendo em todo
+    bloco;
+  - a taxa de 2% vai para a primeira raiz da taxa com chave livre;
+  - se nenhuma raiz da janela puder receber, o bloco sai solo para quem o achou, sem erro.
+- **Carteira:**
+  - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes (moedas maduras da menor para a maior,
+    empate pela referência, taxa por regra fixa, troco para a própria raiz);
+  - nunca assina uma chave de novo com outra mensagem e, para subir a taxa, usa uma transação filha;
+  - antes de assinar, procura nos relays assinaturas da própria raiz em ramos que saíram da cadeia;
+  - recusa envio para o hash de uma raiz com o tipo errado.
+- **Relay:** guarda por um tempo os gastos de raiz que saíram da cadeia (txid, índice, outpoint, chave e
+  assinatura), para as carteiras acharem as assinaturas órfãs.
+
+## 11. Pendências antes da ativação
+
+- [ ] Código real em ramo separado, com os testes do laboratório e as 39 mutações
+- [ ] Vetores de teste em bytes neste documento
+- [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
+- [ ] Testes de ponta a ponta de mineração, pagamentos e pool, iguais antes e depois
+- [ ] Simulação da rede com relay, carteira, pool e mineradores reais, versões misturadas e ataques
+- [ ] Testes em escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
+- [ ] Aviso público ao autor do BlunMiner, com a especificação
+- [ ] Revisão pública da especificação
+- [ ] Altura de início `S`, escolhida pelo Batista
