@@ -6,7 +6,9 @@
 // transação (reenvio), nunca outra.
 // O saldo NÃO fica guardado aqui: ele é lido da cadeia (UTXO) a cada momento.
 
-import { toHex, fromHex, toBase64, fromBase64 } from './bytes.js';
+import { toHex, fromHex, toBase64, fromBase64, concatBytes, u64be } from './bytes.js';
+import { taggedHash } from './hash.js';
+import { TIPOS_RAIZ, MATURIDADE_RAIZ, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
 import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
@@ -33,14 +35,36 @@ function paymentTransaction(payment) {
       !Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amount + fee) ||
       (change && (!HEX_ADDRESS.test(change.addr) || !Number.isSafeInteger(change.value) || change.value <= 0)) ||
       !Array.isArray(inputs) || !inputs.length || inputs.length > 40) throw new Error(PAYMENT_MISMATCH);
-  const outputs = [{ value: amount, addr: fromHex(to) }];
+  const outputs = [{ value: amount, addr: fromHex(to), ...(payment.toType ? { type: payment.toType } : {}) }];
   if (change) outputs.push({ value: change.value, addr: fromHex(change.addr) });
-  return { coinbase: null, outputs, inputs: inputs.map(({ key, addr }) => {
+  const v2 = inputs.some((e) => e.tipo) ? { version: 2, grupos: [] } : {};
+  return { ...v2, coinbase: null, outputs, inputs: inputs.map(({ key, addr, tipo, chave }) => {
     const ref = OUTPUT_REF.exec(key);
     if (!ref || +ref[2] > 255 || !HEX_ADDRESS.test(addr)) throw new Error(PAYMENT_MISMATCH);
-    return { prevTxid: fromHex(ref[1]), prevIndex: +ref[2], sig: new Uint8Array(SIG_BYTES) };
+    const raiz = tipo ? { chave, nos: null } : {};
+    return { prevTxid: fromHex(ref[1]), prevIndex: +ref[2], ...raiz, sig: new Uint8Array(SIG_BYTES) };
   }) };
 }
+
+// ---- Endereço Raiz (docs/ENDERECO-RAIZ.md, seção 10). Nada aqui age enquanto a proposta não estiver ativa na rede.
+const TIPO_RAIZ_CARTEIRA = 3;          // 1.024 chaves (decisão de 23/12/2026)
+const TIPOS_RECUPERADOS = [3, 5];      // carteira comum e pool, nesta ordem: a de 1.024 leva segundos, a outra, minutos
+const MAX_BYTES_PAGAMENTO = 64_000;    // a transação cabe em 65.535 bytes dentro do bloco
+const bytesDaEntrada = (u) => 1_160 + (u.chave === undefined ? 0 : 32 * 16);
+const raizAtiva = (chain) => !!chain?.net?.raiz && chain.estadoRaiz().estado === 'ativa';
+const nomeDaRaiz = (tipo, addrHex) => `${tipo}:${addrHex}`;
+
+/**
+ * A chave de uso único do troco sai da semente e do próprio pagamento (moedas gastas, destino, valores). O mesmo
+ * pedido em dois aparelhos dá o mesmo troco, e a recuperação o acha na cadeia, sem lista de endereços.
+ * A carteira grava só este código do pagamento, que é público. A mestra é secreta: nunca vai para o armazenamento.
+ */
+function codigoDoTroco(tx, valorDoTroco) {
+  const [o] = tx.outputs;
+  return taggedHash('blokun/troco/v1/pagamento', Uint8Array.of(tx.inputs.length), ...tx.inputs.map((e) => concatBytes(e.prevTxid, Uint8Array.of(e.prevIndex))),
+    u64be(o.value), Uint8Array.of(o.type ?? 1), o.addr, u64be(valorDoTroco));
+}
+const mestraDoTroco = (master, codigo) => taggedHash('blokun/troco/v1/mestra', master, codigo);
 
 // ---- senha (PIN): a frase e a chave-mestra ficam CIFRADAS no aparelho (AES-GCM 256, chave
 // derivada da senha com PBKDF2-SHA256). Sem a senha, quem pega o aparelho não assina nada.
@@ -73,6 +97,8 @@ export class KeyWallet {
   #rescanInProgress = null;
   #derivedAddresses = new Map();
   #projectBatches;
+  #criandoRaiz = null;
+  #trocosAte = null;
 
   constructor(store, { projectBatches = [] } = {}) {
     this.store = store;
@@ -154,6 +180,7 @@ export class KeyWallet {
     const seed = await phraseToSeed(phrase);
     await this._init(seed, await seedToPhrase(seed));
     this.state.needsRescan = true;
+    this.state.buscaRaizes = {}; // só recuperarRaizes() encerra; até lá a carteira avisa que ainda procura
     this.save();
     const hasChainData = !!chain && (chain.height === undefined
       ? (chain.utxo?.size > 0 || chain.allOutputs?.size > 0)
@@ -361,7 +388,120 @@ export class KeyWallet {
     return lines.join('\n') + '\n';
   }
 
-  isMine(addrHex) { return !!this.state.keys[addrHex]; }
+  isMine(addrHex) { return !!this.state.keys[addrHex] || !!this.state.raizes?.some((r) => r.addr === addrHex); }
+
+  // ------------------------------------------------------------ Endereço Raiz
+
+  /** Ainda há raízes ou trocos por procurar depois de restaurar as 17 palavras? A tela avisa enquanto for verdade. */
+  get procurandoRaizes() { return !!this.state.buscaRaizes; }
+
+  async #novaRaiz(tipo, conta, onProgress) {
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
+    const raiz = await criarRaiz(master, tipo, conta, { onProgress: async (f) => { this.#checkSession(master, state); await onProgress?.(f); } });
+    this.#checkSession(master, state);
+    return resumirRaiz(raiz);
+  }
+
+  /**
+   * Raiz para receber: a mais nova, ou outra quando metade da fila comum dela já foi usada (a antiga continua
+   * gastável). Devolve null enquanto a proposta não estiver ativa. Demora: chame em segundo plano.
+   */
+  async garantirRaiz(chain, { onProgress = null } = {}) {
+    if (!raizAtiva(chain)) return null;
+    const minhas = (this.state.raizes ?? []).filter((r) => r.tipo === TIPO_RAIZ_CARTEIRA).sort((a, b) => a.conta - b.conta), atual = minhas.at(-1);
+    if (atual && (chain.raizes.get(nomeDaRaiz(atual.tipo, atual.addr))?.comum ?? 0) < inicioFilaCoinbase(atual.tipo) / 2) return atual;
+    if (this.procurandoRaizes) throw new Error('A carteira ainda procura as raízes das 17 palavras');
+    this.#criandoRaiz ??= this.#novaRaiz(TIPO_RAIZ_CARTEIRA, atual ? atual.conta + 1 : 0, onProgress).then((r) => {
+      this.state.raizes = [...(this.state.raizes ?? []), r];
+      this.save();
+      return r;
+    }).finally(() => { this.#criandoRaiz = null; });
+    return this.#criandoRaiz;
+  }
+
+  /**
+   * Segunda etapa da recuperação pelas 17 palavras: raízes e trocos. Refaz as raízes 0, 1, 2… de cada tipo até uma
+   * que nunca recebeu: a carteira só cria a seguinte depois de usar metade da anterior. Pula um tipo que ninguém na
+   * rede usa. Grava a cada raiz achada: se o app fechar, retoma dali.
+   */
+  async recuperarRaizes(chain, { onProgress = null } = {}) {
+    if (!this.state.buscaRaizes) return;
+    if (!this.master) throw new Error('Carteira trancada');
+    const { state } = this, tipos = new Set(), recebeu = new Set();
+    for (const outs of chain.allOutputs.values()) for (const o of outs) if (TIPOS_RAIZ.has(o.type)) { tipos.add(o.type); recebeu.add(nomeDaRaiz(o.type, toHex(o.addr))); }
+    for (const tipo of TIPOS_RECUPERADOS) {
+      if (!tipos.has(tipo)) continue; // só pula agora: não grava como pronto
+      while (!state.buscaRaizes[tipo]?.pronto) {
+        const conta = state.buscaRaizes[tipo]?.conta ?? 0;
+        const r = await this.#novaRaiz(tipo, conta, (fracao) => onProgress?.({ tipo, conta, fracao }));
+        const usada = recebeu.has(nomeDaRaiz(tipo, r.addr));
+        if (usada && !state.raizes?.some((x) => x.addr === r.addr)) state.raizes = [...(state.raizes ?? []), r];
+        state.buscaRaizes[tipo] = { conta: conta + 1, pronto: !usada };
+        this.save();
+      }
+    }
+    this.#trocosAte = null; // as raízes achadas agora podem ter pagado trocos em blocos já vistos
+    await this.#acharTrocos(chain);
+    delete state.buscaRaizes;
+    this._syncUsedFromChain(chain, { persist: false });
+    this.save();
+  }
+
+  /** Trocos de pagamentos desta semente, feitos neste aparelho ou em outro. Um troco pode ser gasto por outro pagamento: vai em ordem. */
+  async #acharTrocos(chain) {
+    const { master, state } = this;
+    const olhar = async (t) => {
+      const { tx } = t, troco = tx.outputs[1];
+      if (tx.coinbase || tx.outputs.length !== 2 || (troco.type ?? 1) !== 1 || state.keys[toHex(troco.addr)]) return;
+      if (!tx.inputs.some((e) => { const o = chain.allOutputs.get(toHex(e.prevTxid))?.[e.prevIndex]; return o && this.isMine(toHex(o.addr)); })) return;
+      const codigo = await codigoDoTroco(tx, troco.value);
+      if (toHex(await wotsLookupAddress(await mestraDoTroco(master, codigo), 0)) !== toHex(troco.addr)) return;
+      this.#checkSession(master, state);
+      state.keys[toHex(troco.addr)] = { index: 0, troco: toHex(codigo), used: null, label: 'troco' };
+    };
+    // Só os blocos novos desde a última vez, se eles ainda estão na cadeia.
+    const v = this.#trocosAte, desde = v?.state === state && chain.best[v.altura] === v.hex ? v.altura + 1 : 0;
+    for (const hex of chain.best.slice(desde)) for (const t of chain.entries.get(hex)?.txs ?? []) await olhar(t);
+    this.#trocosAte = { state, altura: chain.height, hex: chain.tipHex };
+    for (const m of chain.mempool.values()) await olhar(m);
+  }
+
+  /**
+   * Antes de pagar ou destravar: aprende com a cadeia o que outro aparelho desta semente já fez. Trocos novos, e as
+   * assinaturas de chaves de raiz, inclusive em blocos que saíram da cadeia, para nunca assinar outra coisa com elas.
+   */
+  async sincronizarRaizes(chain) {
+    if (!chain.net?.raiz || !this.master) return;
+    await this.#acharTrocos(chain);
+    this._syncUsedFromChain(chain);
+  }
+
+  #assinadaPor(u) { return this.state.chavesDeRaiz?.[`${nomeDaRaiz(u.type, u.addrHex)}:${u.chave}`]; }
+
+  /**
+   * Moedas que uma reorganização funda pôs numa chave que já assinou outro gasto: devolve os destravamentos prontos
+   * para enviar. Repete a mesma assinatura antiga, nunca uma nova.
+   */
+  async destravarPresas(chain) {
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
+    await this.sincronizarRaizes(chain);
+    const prontas = [], naFila = chain._mempoolSpent();
+    for (const { key, ...u } of this.coins(chain).travadas) {
+      if (naFila.has(key) || (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity)) continue;
+      const p = this.#assinadaPor(u), resumo = state.raizes.find((r) => r.tipo === u.type && r.addr === u.addrHex);
+      const raiz = await abrirRaiz(master, resumo, [u.chave]), [txid, idx] = key.split(':'), [gasto, gastoIdx] = p.gasto.split(':');
+      const msg = await sighashRaiz(fromHex(p.txid), p.indice, fromHex(gasto), +gastoIdx, u.type, u.addr, u.chave);
+      this.#checkSession(master, state);
+      prontas.push(encodeTx({
+        version: 3, coinbase: null,
+        inputs: [{ prevTxid: fromHex(txid), prevIndex: +idx, chave: u.chave, prova: { txid: fromHex(p.txid), indice: p.indice, gastoTxid: fromHex(gasto), gastoIndice: +gastoIdx, sig: await wotsSign(raiz.mestra, u.chave, msg), nos: raiz.caminho(u.chave) } }],
+        outputs: [{ value: u.value - taxaDestravar(u.value), type: u.type, addr: u.addr }],
+      }));
+    }
+    return prontas;
+  }
 
   /** Endereços para receber. Troca automaticamente os que já receberam algo. */
   receiveAddresses(chain, n = 2, { exclude = null } = {}) {
@@ -396,16 +536,21 @@ export class KeyWallet {
 
   coins(chain) {
     const spentInMempool = chain._mempoolSpent();
-    const out = { spendable: [], immature: [], incoming: [], outgoing: 0 };
+    const out = { spendable: [], immature: [], incoming: [], travadas: [], outgoing: 0 };
     for (const [k, u] of chain.utxo) {
       if (!this.isMine(u.addrHex)) continue;
       const item = { key: k, ...u, confirmations: chain.height - u.height + 1 };
       if (spentInMempool.has(k)||this.state.keys[u.addrHex]?.used) continue;
+      if (u.chave !== undefined) {
+        const antes = this.#assinadaPor(u);
+        if (antes) { if (antes.gasto !== k) out.travadas.push(item); continue; } // mesmo gasto: já foi pago, como uma chave usada
+        if (chain.height + 1 - u.height < MATURIDADE_RAIZ) { out.immature.push(item); continue; }
+      }
       if (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity) out.immature.push(item);
       else out.spendable.push(item);
     }
     for (const m of chain.mempool.values()) {
-      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))&&!spentInMempool.has(outKey(m.txidHex,i))&&!this.state.keys[toHex(o.addr)]?.used) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
+      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))&&!spentInMempool.has(outKey(m.txidHex,i))&&!this.state.keys[toHex(o.addr)]?.used) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true, ...(TIPOS_RAIZ.has(o.type) ? { raizNaFila: true } : {}) }); });
     }
     return out;
   }
@@ -413,7 +558,7 @@ export class KeyWallet {
   balance(chain) {
     const c = this.coins(chain);
     const sum = (a) => a.reduce((s, x) => s + x.value, 0);
-    return { spendable: sum(c.spendable), immature: sum(c.immature), bonded: 0, incoming: sum(c.incoming), coins: c };
+    return { spendable: sum(c.spendable), immature: sum(c.immature), travado: sum(c.travadas), bonded: 0, incoming: sum(c.incoming), coins: c };
   }
 
   // ------------------------------------------------------------ pagar
@@ -450,12 +595,18 @@ export class KeyWallet {
   _syncUsedFromChain(chain, { persist = true } = {}) {
     if (!this.state?.keys || !chain?.allOutputs) return;
     let changed = false;
-    const markSpentInputs = (tx) => {
+    const markSpentInputs = (tx, txidHex) => {
       if (!tx || tx.coinbase) return;
-      for (const inp of tx.inputs || []) {
+      for (const [indice, inp] of (tx.inputs || []).entries()) {
         const prev = chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex];
         if (!prev?.addr) continue;
         const addrHex = toHex(prev.addr);
+        if (inp.chave !== undefined) {
+          if (inp.prova || !this.state.raizes?.some((r) => r.tipo === prev.type && r.addr === addrHex)) continue;
+          const nome = `${nomeDaRaiz(prev.type, addrHex)}:${inp.chave}`;
+          if (!this.state.chavesDeRaiz?.[nome]) { (this.state.chavesDeRaiz ??= {})[nome] = { txid: txidHex, indice, gasto: outKey(toHex(inp.prevTxid), inp.prevIndex) }; changed = true; }
+          continue;
+        }
         const k = this.state.keys[addrHex];
         if (k && !k.used) { k.used = true; changed = true; }
       }
@@ -464,62 +615,94 @@ export class KeyWallet {
       for (const hex of chain.best) {
         const entry = chain.entries?.get(hex);
         if (!entry?.txs) continue;
-        for (const t of entry.txs) markSpentInputs(t.tx);
+        for (const t of entry.txs) markSpentInputs(t.tx, t.txidHex);
       }
     }
+    // Blocos que saíram da cadeia: a chave de raiz que assinou lá não pode assinar outra coisa aqui.
+    if (this.state.raizes?.length && chain.entries) {
+      const naCadeia = new Set(chain.best);
+      for (const [hex, entry] of chain.entries) if (!naCadeia.has(hex)) for (const t of entry.txs) if (t.tx.version === 2) markSpentInputs(t.tx, t.txidHex);
+    }
     if (chain.mempool) {
-      for (const m of chain.mempool.values()) markSpentInputs(m.tx);
+      for (const m of chain.mempool.values()) markSpentInputs(m.tx, m.txidHex);
     }
     if (changed && persist) this.save();
   }
 
-  async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
+  async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null, toType = 0 }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     const to = toHex(toAddr);
     if (this.isMine(to)) throw new Error('Esse endereço é da sua própria carteira');
     if (state.paymentIntents?.some(payment => payment.to === to)) throw new Error(PAYMENT_RESERVED);
-    if (addressAlreadyReceived(chain, to)) throw new Error(ENDERECO_USADO);
+    const comRaiz = raizAtiva(chain), paraRaiz = TIPOS_RAIZ.has(toType);
+    if (paraRaiz && !comRaiz) throw new Error('Este tipo de endereço ainda não está ativo na rede');
+    if (!paraRaiz && addressAlreadyReceived(chain, to)) throw new Error(ENDERECO_USADO);
+    if (comRaiz) { await this.sincronizarRaizes(chain); this.#checkSession(master, state); }
     // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
     this._syncUsedFromChain(chain);
     const c = this.coins(chain);
-    const candidates = channel === 'internet' ? c.spendable : [...c.spendable, ...c.incoming];
+    const candidates = channel === 'internet' ? c.spendable : [...c.spendable, ...c.incoming.filter(u=>!u.raizNaFila)];
     const pool = candidates.filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
-    const picked = [],pickedAddresses=new Set();
     const neededBig = BigInt(amount) + BigInt(fee);
-    let totalBig = 0n;
-    for (const u of pool) {
-      if (totalBig >= neededBig) break;
-      const key = this.state.keys[u.addrHex];
-      if(key.used||pickedAddresses.has(u.addrHex))continue;
-      pickedAddresses.add(u.addrHex); // one WOTS signature per key, including within one payment
-      picked.push(u); totalBig += BigInt(u.value);
-      if (picked.length >= 40) break; // 40 × 1.154 B cabe no limite de 64 KB por transação
+    const escolher = (ordem) => {
+      const picked = [], usados = new Set();
+      let soma = 0n, bytes = 200;
+      for (const u of ordem) {
+        if (soma >= neededBig || picked.length >= 40) break; // 40 × 1.154 B cabe no limite de 64 KB por transação
+        const dona = u.chave === undefined ? u.addrHex : `${nomeDaRaiz(u.type, u.addrHex)}:${u.chave}`;
+        if (state.keys[u.addrHex]?.used || usados.has(dona) || bytes + bytesDaEntrada(u) > MAX_BYTES_PAGAMENTO) continue;
+        usados.add(dona); bytes += bytesDaEntrada(u); // one WOTS signature per key, including within one payment
+        picked.push(u); soma += BigInt(u.value);
+      }
+      return { picked, soma };
+    };
+    let escolha = null;
+    if (comRaiz) {
+      // Pagamento determinístico: da menor para a maior, empate pela referência. Junta moedas pequenas, e dois
+      // aparelhos escolhem igual. Se 40 pequenas não bastam, começa pelas maiores, como sempre foi.
+      pool.sort((a, b) => b.value - a.value || (a.key < b.key ? -1 : 1));
+      escolha = escolher([...pool].sort((a, b) => a.value - b.value || (a.key < b.key ? -1 : 1)));
+      if (escolha.soma < neededBig) escolha = null;
     }
+    const { picked, soma: totalBig } = escolha ?? escolher(pool);
     const total = Number(totalBig);
     if (totalBig < neededBig) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} kostab)`);
     const change = total - amount - fee;
-    const payment = { t: Date.now(), amount, to, fee, channel, inputs: picked.map(({ key, addrHex }) => ({ key, addr: addrHex })) };
-    if (change > 0) payment.change = { value: change, addr: toHex(await this.newAddress('troco')) };
+    const payment = { t: Date.now(), amount, to, fee, channel, inputs: picked.map(({ key, addrHex, chave, type }) => ({ key, addr: addrHex, ...(chave === undefined ? {} : { tipo: type, chave }) })) };
+    if (paraRaiz) payment.toType = toType;
+    let chaveDoTroco = null;
+    if (change > 0 && !comRaiz) payment.change = { value: change, addr: toHex(await this.newAddress('troco')) };
+    else if (change > 0) {
+      const codigo = await codigoDoTroco(paymentTransaction(payment), change);
+      payment.change = { value: change, addr: toHex(await wotsLookupAddress(await mestraDoTroco(master, codigo), 0)) };
+      chaveDoTroco = { index: 0, troco: toHex(codigo), used: null, label: 'troco' };
+    }
     const tx = paymentTransaction(payment);
     const txid = await txidOf(tx);
     payment.txidHex = toHex(txid);
     this.#checkSession(master, state);
-    const keys = picked.map(({addrHex}) => state.keys[addrHex]);
+    const deRaiz = payment.inputs.flatMap((e, indice) => (e.tipo ? [[`${nomeDaRaiz(e.tipo, e.addr)}:${e.chave}`, { txid: payment.txidHex, indice, gasto: e.key }]] : []));
+    if (deRaiz.some(([nome]) => state.chavesDeRaiz?.[nome])) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
+    const keys = payment.inputs.filter((e) => !e.tipo).map(({ addr }) => state.keys[addr]);
     if (keys.some(key => !key || key.used)) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
     // A autorização original e as marcas W-OTS+ chegam juntas ao armazenamento.
     const previousIntents = state.paymentIntents;
-    const previousMarks = keys.map(key => key.used);
+    const previousMarks = keys.map(key => key.used), previousRoots = state.chavesDeRaiz;
+    if (deRaiz.length) state.chavesDeRaiz = { ...previousRoots, ...Object.fromEntries(deRaiz) };
+    if (chaveDoTroco) state.keys[payment.change.addr] ??= chaveDoTroco;
     state.paymentIntents = [payment, ...(previousIntents ?? [])];
     for (const key of keys) key.used = payment.txidHex;
     try { this.save(); }
     catch (error) {
       keys.forEach((key, i) => { key.used = previousMarks[i]; });
       state.paymentIntents = previousIntents;
+      if (deRaiz.length) state.chavesDeRaiz = previousRoots;
+      if (chaveDoTroco) delete state.keys[payment.change.addr];
       throw error;
     }
     this.#checkSession(master, state);
-    return this.#finishPayment(payment, tx, txid, keys, master, state);
+    return this.#finishPayment(payment, tx, txid, master, state);
   }
 
   async #resumePayment(chain, txidHex, channel) {
@@ -531,36 +714,55 @@ export class KeyWallet {
     if (toHex(txid) !== txidHex) throw new Error(PAYMENT_MISMATCH);
     const durable = this.store.load();
     const keys = payment.inputs.map(({ addr }) => state.keys[addr]);
+    const marcada = (s, { addr, tipo, chave, key }) => { const m = s.chavesDeRaiz?.[`${nomeDaRaiz(tipo, addr)}:${chave}`]; return m?.txid === txidHex && m.gasto === key; };
     if (!durable?.paymentIntents?.some(row => row.txidHex === txidHex) ||
-        new Set(keys.map(key => key?.index)).size !== keys.length ||
-        payment.inputs.some(({ addr }, i) => keys[i]?.used !== txidHex || durable.keys?.[addr]?.used !== txidHex)) {
+        new Set(payment.inputs.map(({ addr, tipo, chave }) => `${tipo ?? 1}:${addr}:${chave ?? ''}`)).size !== payment.inputs.length ||
+        payment.inputs.some((e, i) => (e.tipo ? !marcada(state, e) || !marcada(durable, e) : keys[i]?.used !== txidHex || durable.keys?.[e.addr]?.used !== txidHex))) {
       throw new Error(PAYMENT_MISMATCH);
     }
     const height = chain.txLoc.get(txidHex);
     const known = chain.mempool.get(txidHex) ?? (height == null ? null : chain.entryAt(height)?.txs.find(row => row.txidHex === txidHex));
     if (known) return this.#saveSignedPayment(payment, known.bytes, master, state);
-    if (addressAlreadyReceived(chain, payment.to)) throw new Error(ENDERECO_USADO);
+    if (!payment.toType && addressAlreadyReceived(chain, payment.to)) throw new Error(ENDERECO_USADO);
 
     const spent = chain._mempoolSpent();
     let total = 0n;
-    for (const [i, { key, addr }] of payment.inputs.entries()) {
+    for (const [i, { key, addr, tipo, chave }] of payment.inputs.entries()) {
       const output = chain._findOutput(key);
       if (!output || spent.has(key) || (channel === 'internet' && output.unconfirmed) ||
           (output.coinbase && chain.height + 1 - output.height < chain.net.coinbaseMaturity)) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
-      if (output.addrHex !== addr || !Number.isSafeInteger(keys[i].index) || keys[i].index < 0 ||
-          toHex(await wotsLookupAddress(master, keys[i].index)) !== addr) throw new Error(PAYMENT_MISMATCH);
+      if (output.addrHex !== addr) throw new Error(PAYMENT_MISMATCH);
+      if (tipo) {
+        // Uma reorganização pode ter dado outra chave à moeda: este pagamento não vale mais nesta cadeia.
+        if (output.type !== tipo || output.chave !== chave || chain.height + 1 - output.height < MATURIDADE_RAIZ) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
+      } else if (!Number.isSafeInteger(keys[i].index) || keys[i].index < 0 ||
+          toHex(await wotsLookupAddress(...await this.#mestraDaChave(keys[i]))) !== addr) throw new Error(PAYMENT_MISMATCH);
       total += BigInt(output.value);
     }
     if (total !== BigInt(payment.amount) + BigInt(payment.fee) + BigInt(payment.change?.value ?? 0)) throw new Error(PAYMENT_MISMATCH);
     this.#checkSession(master, state);
-    return this.#finishPayment(payment, tx, txid, keys, master, state);
+    return this.#finishPayment(payment, tx, txid, master, state);
   }
 
-  async #finishPayment(payment, tx, txid, keys, master, state) {
-    for (let i = 0; i < keys.length; i++) {
-      const digest = await sighash(txid, i);
+  /** [chave-mestra, índice] de uma chave de uso único: da lista da carteira, ou a do troco de um pagamento. */
+  async #mestraDaChave(key) { return [key.troco ? await mestraDoTroco(this.master, fromHex(key.troco)) : this.master, key.index]; }
+
+  async #finishPayment(payment, tx, txid, master, state) {
+    const abertas = new Map();
+    for (const r of state.raizes ?? []) {
+      const chaves = payment.inputs.filter((e) => e.tipo === r.tipo && e.addr === r.addr).map((e) => e.chave);
+      if (!chaves.length) continue;
+      const raiz = await abrirRaiz(master, r, chaves);
+      abertas.set(nomeDaRaiz(r.tipo, r.addr), raiz);
+      if (chaves.length > 1) tx.grupos.push({ tipo: r.tipo, addr: fromHex(r.addr), nos: multiprova(raiz, chaves) });
+      else tx.inputs[payment.inputs.findIndex((e) => e.tipo === r.tipo && e.addr === r.addr)].nos = raiz.caminho(chaves[0]);
+    }
+    for (const [i, e] of payment.inputs.entries()) {
+      const inp = tx.inputs[i];
+      const digest = e.tipo ? await sighashRaiz(txid, i, inp.prevTxid, inp.prevIndex, e.tipo, fromHex(e.addr), e.chave) : await sighash(txid, i);
       this.#checkSession(master, state);
-      tx.inputs[i].sig = await wotsSign(master, keys[i].index, digest);
+      if (e.tipo) inp.sig = await wotsSign(abertas.get(nomeDaRaiz(e.tipo, e.addr)).mestra, e.chave, digest);
+      else inp.sig = await wotsSign(...await this.#mestraDaChave(state.keys[e.addr]), digest);
     }
     return this.#saveSignedPayment(payment, encodeTx(tx), master, state);
   }

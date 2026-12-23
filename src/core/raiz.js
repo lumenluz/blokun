@@ -1,7 +1,7 @@
 // Blokun — Endereço Raiz · a matemática da raiz (docs/ENDERECO-RAIZ.md, seções 1, 2, 6, 7 e 9).
 // Proposta inativa: o consenso só usa este módulo quando a rede tem `raiz` nos parâmetros (hoje nenhuma tem).
 // Funções puras, sem estado da cadeia.
-import { concatBytes, u32be } from './bytes.js';
+import { concatBytes, u32be, toHex, toBase64, fromBase64, bytesEqual } from './bytes.js';
 import { taggedHash } from './hash.js';
 import { wotsLookupAddress } from './wots.js';
 
@@ -43,7 +43,7 @@ export async function criarRaiz(semente, tipo, conta = 0, { onProgress } = {}) {
   for (let i = 0; i < total; i++) {
     enderecosWots[i] = await wotsLookupAddress(mestra, i);
     folhas[i] = await folhaRaiz(i, enderecosWots[i]);
-    if (onProgress && (i & 255) === 255) onProgress((i + 1) / total);
+    if ((i & 15) === 15) { await onProgress?.((i + 1) / total); await new Promise((r) => setTimeout(r, 0)); } // não trava a tela
   }
   const niveis = [folhas];
   for (let l = 0; l < h; l++) {
@@ -53,6 +53,41 @@ export async function criarRaiz(semente, tipo, conta = 0, { onProgress } = {}) {
   }
   const caminho = (i) => { const c = []; for (let l = 0, j = i; l < h; l++, j >>= 1) c.push(niveis[l][j ^ 1]); return c; };
   return { tipo, h, conta, mestra, enderecosWots, folhas, niveis, caminho, endereco: await topoRaiz(tipo, niveis[h][0]) };
+}
+
+// Nível guardado no resumo: a carteira recalcula 2^nível chaves para assinar (32 na raiz de 1.024) em vez de todas.
+const NIVEL_GUARDADO = { 3: 5, 4: 5, 5: 6 };
+
+/**
+ * O que a carteira guarda de uma raiz: endereço e os nós de um nível do meio, tudo público. Cerca de 1 KB na raiz de
+ * 1.024. As chaves saem sempre da semente.
+ */
+export function resumirRaiz(raiz) {
+  return { tipo: raiz.tipo, conta: raiz.conta, addr: toHex(raiz.endereco), nos: toBase64(concatBytes(...raiz.niveis[NIVEL_GUARDADO[raiz.tipo]])) };
+}
+
+/** Reabre a raiz para gastar `chaves`: devolve { mestra, h, niveis, caminho }, pronto para multiprova(). */
+export async function abrirRaiz(semente, resumo, chaves) {
+  const { tipo, conta } = resumo, h = nivelDoTipo(tipo), corte = NIVEL_GUARDADO[tipo];
+  if (!h) throw new Error('Tipo de raiz desconhecido');
+  const mestra = await mestreDaRaiz(semente, tipo, conta), bytes = fromBase64(resumo.nos);
+  const niveis = Array.from({ length: h + 1 }, () => []);
+  for (let i = 0; i < 2 ** (h - corte); i++) niveis[corte][i] = bytes.slice(i * 32, i * 32 + 32);
+  for (let l = corte; l < h; l++) for (let i = 0; i < niveis[l].length; i += 2) niveis[l + 1][i >> 1] = await noRaiz(l, i >> 1, niveis[l][i], niveis[l][i + 1]);
+  let certo = toHex(await topoRaiz(tipo, niveis[h][0])) === resumo.addr;
+  for (const parte of new Set(chaves.map((c) => c >> corte))) {
+    if (!certo) break;
+    const base = parte << corte;
+    for (let i = base; i < base + 2 ** corte; i++) niveis[0][i] = await folhaRaiz(i, await wotsLookupAddress(mestra, i));
+    await new Promise((r) => setTimeout(r, 0));
+    for (let l = 0; l < corte; l++) for (let i = base >> l; i < (base + 2 ** corte) >> l; i += 2) {
+      const no = await noRaiz(l, i >> 1, niveis[l][i], niveis[l][i + 1]);
+      if (l + 1 < corte) niveis[l + 1][i >> 1] = no; else certo = bytesEqual(no, niveis[corte][i >> 1]);
+    }
+  }
+  if (!certo) throw new Error('Esta raiz não é desta carteira');
+  const caminho = (i) => { const c = []; for (let l = 0, j = i; l < h; l++, j >>= 1) c.push(niveis[l][j ^ 1]); return c; };
+  return { tipo, h, conta, mestra, niveis, caminho };
 }
 
 /** Sobe da folha até o endereço. Devolve null se o caminho tiver tamanho ou nó inválido. */

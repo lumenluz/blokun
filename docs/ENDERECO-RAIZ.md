@@ -159,19 +159,30 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     bloco;
   - a taxa de 2% vai para a primeira raiz da taxa com chave livre;
   - se nenhuma raiz da janela puder receber, o bloco sai solo para quem o achou, sem erro.
-- **Carteira:**
-  - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes (moedas maduras da menor para a maior,
-    empate pela referência, taxa por regra fixa, troco para a própria raiz);
-  - nunca assina uma chave de novo com outra mensagem e, para subir a taxa, usa uma transação filha;
-  - antes de assinar, procura nos relays assinaturas da própria raiz em ramos que saíram da cadeia;
-  - recusa envio para o hash de uma raiz com o tipo errado.
+- **Carteira** (`src/core/keys.js`; só age com a proposta ativa):
+  - raiz de 1.024 chaves; cria a seguinte quando metade da fila comum foi usada, e a antiga continua gastável;
+  - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
+  - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes. Junta as moedas maduras da menor para a maior,
+    empate pela referência. Se 40 moedas pequenas não bastam, começa pelas maiores;
+  - **troco num endereço de uso único, livre na hora.** A chave é
+    `H("blokun/troco/v1/mestra", semente, código)`, com índice 0, em que o código é
+    `H("blokun/troco/v1/pagamento", nº de entradas u8, outpoints, valor pago u64, tipo u8, endereço, valor do troco u64)`.
+    O armazenamento guarda só o código, que é público;
+  - nunca assina uma chave de raiz com outra mensagem e, para subir a taxa, usa uma transação filha;
+  - antes de assinar, aprende com a cadeia, a fila e os ramos que saíram o que outro aparelho da mesma semente já
+    assinou. Moeda que caiu numa chave já usada sai do saldo disponível e é destravada com a assinatura antiga;
+  - recuperação pelas 17 palavras em etapas: moedas de uso único, raízes de 1.024 (conta 0, 1, 2… até uma que nunca
+    recebeu), raízes de 65.536 se alguém na rede usa esse tipo, e por fim os trocos. Retoma de onde parou, e a tela
+    avisa enquanto ainda procura;
+  - recusa envio para o hash de uma raiz com o tipo errado (o checksum do endereço cobre o tipo).
 - **Relay:** guarda por um tempo os gastos de raiz que saíram da cadeia (txid, índice, outpoint, chave e
   assinatura), para as carteiras acharem as assinaturas órfãs.
 
 ## 11. Pendências antes da ativação
 
 - [x] Matemática da raiz (`src/core/raiz.js`) e regras do consenso (`tx.js`, `chain.js`), desligadas em todas as redes
-- [ ] Carteira, pool, minerador, relay e nó
+- [x] Carteira: receber, pagar, recuperar e destravar (`src/core/keys.js`), sem as telas
+- [ ] Telas da carteira, pool, minerador, relay e nó
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
       (igual do bloco 1 ao 1.876, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)
