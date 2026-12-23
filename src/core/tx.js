@@ -11,16 +11,25 @@
 //
 // txid = SHA-256 da transação SEM as assinaturas: assinar não muda o id (sem maleabilidade).
 // Cada entrada assina H("blokun/sighash/v1" ‖ txid ‖ índice da entrada) (32 bytes).
+//
+// Versões 2 (gasto de raiz) e 3 (destravamento) e tipos 3, 4 e 5: proposta Endereço Raiz, docs/ENDERECO-RAIZ.md.
+// Só são lidas quando a rede tem `raiz` nos parâmetros; nas outras, são recusadas aqui, na leitura.
 
-import { concatBytes, u32be, readU32be, u64be, readU64be, toHex, bytesEqual } from './bytes.js';
+import { concatBytes, u16be, readU16be, u32be, readU32be, u64be, readU64be, toHex, bytesEqual } from './bytes.js';
 import { sha256, taggedHash } from './hash.js';
 import { ADDR_BYTES, SIG_BYTES, wotsAddressFromSig } from './wots.js';
+import { NET } from './params.js';
+import { TIPOS_RAIZ, nivelDoTipo, folhaRaiz, raizDoCaminho, raizDaMultiprova, sighashRaiz } from './raiz.js';
 
 export const TX_VERSION = 1;
 export const ADDR_TYPE_WOTS = 1;
 export const ADDR_TYPE_2FA = 2;
 export const KNOWN_ADDR_TYPES = new Set([ADDR_TYPE_WOTS, ADDR_TYPE_2FA]);
 export const MAX_SIGS_PER_INPUT = 2;
+export const TX_VERSION_RAIZ = 2;
+export const TX_VERSION_DESTRAVAR = 3;
+// Tipo de cada entrada na versão 2.
+const ENTRADA_SIMPLES = 1, ENTRADA_2FA = 2, ENTRADA_RAIZ = 3, ENTRADA_RAIZ_GRUPO = 4;
 
 /** Endereço 2FA: só gasta com a assinatura dos dois aparelhos (cada um com sua chave de uso único). */
 export async function twoFactorAddress(addrA, addrB) {
@@ -34,8 +43,47 @@ function encodeOutputsV1(outputs) {
   return concatBytes(Uint8Array.of(outputs.length), ...outputs.map((o) => concatBytes(u64be(o.value), Uint8Array.of(o.type ?? ADDR_TYPE_WOTS), o.addr)));
 }
 
+const no32 = (n) => { if (!(n instanceof Uint8Array) || n.length !== 32) throw new Error('Nó da raiz precisa de 32 bytes'); return n; };
+
+/** Versão 2. A forma do txid não leva assinaturas, nós nem grupos, e não distingue caminho de multiprova. */
+function encodeTxRaiz(tx, withSigs) {
+  if (!tx.inputs.length || tx.inputs.length > 255) throw new Error('Transação precisa de 1 a 255 entradas');
+  const parts = [Uint8Array.of(TX_VERSION_RAIZ, tx.inputs.length)];
+  for (const i of tx.inputs) {
+    const sigs = sigsOf(i);
+    if (i.chave === undefined) {
+      if (sigs.length < 1 || sigs.length > MAX_SIGS_PER_INPUT) throw new Error('Entrada com número de assinaturas inválido');
+      parts.push(Uint8Array.of(sigs.length === 2 ? ENTRADA_2FA : ENTRADA_SIMPLES), i.prevTxid, Uint8Array.of(i.prevIndex));
+    } else {
+      if (sigs.length !== 1) throw new Error('Entrada com número de assinaturas inválido');
+      parts.push(Uint8Array.of(withSigs && !i.nos ? ENTRADA_RAIZ_GRUPO : ENTRADA_RAIZ), i.prevTxid, Uint8Array.of(i.prevIndex), u32be(i.chave));
+      if (withSigs && i.nos) parts.push(Uint8Array.of(i.nos.length), ...i.nos.map(no32));
+    }
+    if (withSigs) parts.push(...sigs);
+  }
+  parts.push(encodeOutputsV1(tx.outputs));
+  if (withSigs) {
+    const grupos = tx.grupos ?? [];
+    if (grupos.length > 255) throw new Error('Grupos demais');
+    parts.push(Uint8Array.of(grupos.length));
+    for (const g of grupos) parts.push(Uint8Array.of(g.tipo), g.addr, u16be(g.nos.length), ...g.nos.map(no32));
+  }
+  return concatBytes(...parts);
+}
+
+/** Versão 3: uma moeda de raiz, a prova de que a chave dela já assinou outro gasto, e a moeda nova. */
+function encodeTxDestravar(tx, withSigs) {
+  if (tx.inputs.length !== 1 || tx.outputs.length !== 1) throw new Error('Destravamento tem uma entrada e uma saída');
+  const [i] = tx.inputs, p = i.prova;
+  return concatBytes(Uint8Array.of(TX_VERSION_DESTRAVAR), i.prevTxid, Uint8Array.of(i.prevIndex), u32be(i.chave),
+    ...(withSigs ? [p.txid, Uint8Array.of(p.indice), p.gastoTxid, Uint8Array.of(p.gastoIndice), p.sig, Uint8Array.of(p.nos.length), ...p.nos.map(no32)] : []),
+    encodeOutputsV1(tx.outputs));
+}
+
 /** Codifica. withSigs=false gera a forma usada no txid. */
 export function encodeTx(tx, withSigs = true) {
+  if (tx.version === TX_VERSION_RAIZ) return encodeTxRaiz(tx, withSigs);
+  if (tx.version === TX_VERSION_DESTRAVAR) return encodeTxDestravar(tx, withSigs);
   const parts = [Uint8Array.of(TX_VERSION)];
   if (tx.coinbase) {
     const extra = tx.coinbase.extra || new Uint8Array(0);
@@ -54,11 +102,16 @@ export function encodeTx(tx, withSigs = true) {
   return concatBytes(...parts);
 }
 
-export function decodeTx(u8, off = 0) {
+/** Usa alguma regra do Endereço Raiz (versão 2 ou 3, ou saída para uma raiz)? */
+export const usaRaiz = (tx) => (tx.version ?? TX_VERSION) !== TX_VERSION || tx.outputs.some((o) => TIPOS_RAIZ.has(o.type));
+
+/** opts.raiz: lê os formatos do Endereço Raiz. O padrão segue a rede do app (hoje, desligado). */
+export function decodeTx(u8, off = 0, { raiz = !!NET.raiz } = {}) {
   const start = off;
   const need = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); };
   need(2);
   const ver = u8[off++];
+  if (raiz && (ver === TX_VERSION_RAIZ || ver === TX_VERSION_DESTRAVAR)) return decodeTxNova(u8, start, ver);
   if (ver !== TX_VERSION) throw new Error('Versão de transação desconhecida');
   const tx = { coinbase: null, inputs: [], outputs: [] };
   const nIn = u8[off++];
@@ -87,9 +140,60 @@ export function decodeTx(u8, off = 0) {
   for (let i = 0; i < nOut; i++) {
     need(OUT_BYTES);
     const type = u8[off + 8];
-    if (!KNOWN_ADDR_TYPES.has(type)) throw new Error('Tipo de endereço desconhecido');
+    if (!KNOWN_ADDR_TYPES.has(type) && !(raiz && TIPOS_RAIZ.has(type))) throw new Error('Tipo de endereço desconhecido');
     tx.outputs.push({ value: readU64be(u8, off), type, addr: u8.slice(off + 9, off + OUT_BYTES) });
     off += OUT_BYTES;
+  }
+  return { tx, off, bytes: u8.slice(start, off) };
+}
+
+function decodeTxNova(u8, start, ver) {
+  let off = start + 1;
+  const need = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); };
+  const byte = () => { need(1); return u8[off++]; };
+  const ler = (n) => { need(n); const b = u8.slice(off, off + n); off += n; return b; };
+  const lerU32 = () => { need(4); const n = readU32be(u8, off); off += 4; return n; };
+  const lerNos = (n) => { need(n * 32); return Array.from({ length: n }, () => ler(32)); };
+  const caminho = () => { const n = byte(); if (n > 16) throw new Error('Caminho da raiz longo demais'); return lerNos(n); };
+  const tx = { version: ver, coinbase: null, inputs: [], outputs: [] };
+  if (ver === TX_VERSION_DESTRAVAR) {
+    const e = { prevTxid: ler(32), prevIndex: byte(), chave: lerU32() };
+    e.prova = { txid: ler(32), indice: byte(), gastoTxid: ler(32), gastoIndice: byte(), sig: ler(SIG_BYTES), nos: caminho() };
+    e.sigs = []; // a prova não é uma assinatura desta transação
+    tx.inputs.push(e);
+  } else {
+    const n = byte();
+    if (!n) throw new Error('Transação sem entradas');
+    for (let i = 0; i < n; i++) {
+      const tipo = byte();
+      if (tipo < ENTRADA_SIMPLES || tipo > ENTRADA_RAIZ_GRUPO) throw new Error('Tipo de entrada desconhecido');
+      const e = { prevTxid: ler(32), prevIndex: byte() };
+      if (tipo >= ENTRADA_RAIZ) { e.chave = lerU32(); e.nos = tipo === ENTRADA_RAIZ ? caminho() : null; }
+      e.sigs = tipo === ENTRADA_2FA ? [ler(SIG_BYTES), ler(SIG_BYTES)] : [ler(SIG_BYTES)];
+      e.sig = e.sigs[0];
+      tx.inputs.push(e);
+    }
+  }
+  const nOut = byte();
+  if (!nOut) throw new Error('Transação sem saídas');
+  if (ver === TX_VERSION_DESTRAVAR && nOut !== 1) throw new Error('Destravamento tem uma entrada e uma saída');
+  for (let i = 0; i < nOut; i++) {
+    need(OUT_BYTES);
+    const type = u8[off + 8];
+    if (!KNOWN_ADDR_TYPES.has(type) && !TIPOS_RAIZ.has(type)) throw new Error('Tipo de endereço desconhecido');
+    tx.outputs.push({ value: readU64be(u8, off), type, addr: u8.slice(off + 9, off + OUT_BYTES) });
+    off += OUT_BYTES;
+  }
+  if (ver === TX_VERSION_RAIZ) {
+    tx.grupos = [];
+    for (let n = byte(); n > 0; n--) {
+      const tipo = byte();
+      if (!TIPOS_RAIZ.has(tipo)) throw new Error('Tipo de raiz desconhecido');
+      const addr = ler(32);
+      need(2);
+      const nNos = readU16be(u8, off); off += 2;
+      tx.grupos.push({ tipo, addr, nos: lerNos(nNos) });
+    }
   }
   return { tx, off, bytes: u8.slice(start, off) };
 }
@@ -120,7 +224,10 @@ async function inputOwner(input, digest) {
  * Confere as assinaturas de uma transação dado o endereço de cada saída gasta.
  * prevAddrs[i] = endereço (32 bytes) dono da saída que a entrada i gasta.
  */
-export async function verifyTxSigs(tx, txid, prevAddrs) {
+export async function verifyTxSigs(tx, txid, prevAddrs, prevTypes = null) {
+  if ((tx.version ?? TX_VERSION) !== TX_VERSION) return verifyTxRaiz(tx, txid, prevAddrs, prevTypes);
+  // Uma moeda de raiz só sai pela versão 2 ou 3.
+  if (prevTypes?.some((t) => TIPOS_RAIZ.has(t))) return 'tipo de entrada errado para uma moeda de raiz';
   if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) {
     // Vários núcleos: todas as entradas ao mesmo tempo.
     const addrs = await Promise.all(tx.inputs.map(async (inp, i) => inputOwner(inp, await sighash(txid, i))));
@@ -135,6 +242,61 @@ export async function verifyTxSigs(tx, txid, prevAddrs) {
       await new Promise(resolve => setTimeout(resolve, 0));
       lastYield = performance.now();
     }
+  }
+  return null;
+}
+
+/**
+ * Assinaturas das versões 2 e 3. Não depende do ramo: prova que a chave informada na entrada pertence à raiz e
+ * assinou. Se essa é a chave que a cadeia deu à moeda, quem confere é Chain._apply, na ordem dos blocos.
+ */
+async function verifyTxRaiz(tx, txid, prevAddrs, prevTypes) {
+  if (!prevTypes) return 'faltam os tipos das moedas gastas';
+  if (tx.version === TX_VERSION_DESTRAVAR) {
+    const [e] = tx.inputs, tipo = prevTypes[0], p = e.prova;
+    if (!TIPOS_RAIZ.has(tipo)) return 'tipo de entrada errado: só moeda de raiz pode ser destravada';
+    if (bytesEqual(p.gastoTxid, e.prevTxid) && p.gastoIndice === e.prevIndex) return 'a prova é um gasto desta moeda, não de outra';
+    const wots = await wotsAddressFromSig(p.sig, await sighashRaiz(p.txid, p.indice, p.gastoTxid, p.gastoIndice, tipo, prevAddrs[0], e.chave));
+    const r = await raizDoCaminho(await folhaRaiz(e.chave, wots), e.chave, p.nos, tipo);
+    return r && bytesEqual(r, prevAddrs[0]) ? null : 'prova do destravamento inválida';
+  }
+  const nome = (tipo, addr) => `${tipo}:${toHex(addr)}`;
+  const grupos = new Map();
+  for (const g of tx.grupos) {
+    const k = nome(g.tipo, g.addr);
+    if (grupos.has(k)) return 'multiprova repetida para a mesma raiz';
+    grupos.set(k, { ...g, pares: [] });
+  }
+  for (const [i, e] of tx.inputs.entries()) {
+    const deRaiz = TIPOS_RAIZ.has(prevTypes[i]);
+    if (deRaiz !== (e.chave !== undefined)) return `tipo de entrada errado na entrada ${i + 1}`;
+    if (!deRaiz) continue;
+    if (e.chave >= 2 ** nivelDoTipo(prevTypes[i])) return `chave fora da raiz na entrada ${i + 1}`;
+    if (!!e.nos === grupos.has(nome(prevTypes[i], prevAddrs[i]))) return `caminho e multiprova não combinam na entrada ${i + 1}`;
+  }
+  const conferir = async (e, i) => {
+    if (e.chave === undefined) return bytesEqual(await inputOwner(e, await sighash(txid, i)), prevAddrs[i]);
+    const wots = await wotsAddressFromSig(e.sigs[0], await sighashRaiz(txid, i, e.prevTxid, e.prevIndex, prevTypes[i], prevAddrs[i], e.chave));
+    const folha = await folhaRaiz(e.chave, wots);
+    if (!e.nos) { grupos.get(nome(prevTypes[i], prevAddrs[i])).pares.push({ indice: e.chave, folha }); return true; }
+    const r = await raizDoCaminho(folha, e.chave, e.nos, prevTypes[i]);
+    return !!r && bytesEqual(r, prevAddrs[i]);
+  };
+  let ok;
+  if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) ok = await Promise.all(tx.inputs.map(conferir));
+  else {
+    ok = [];
+    for (const [i, e] of tx.inputs.entries()) {
+      ok.push(await conferir(e, i));
+      if (!ok[i]) break;
+      if (i + 1 < tx.inputs.length) await new Promise((resolve) => setTimeout(resolve, 0)); // não trava a tela
+    }
+  }
+  const ruim = ok.indexOf(false);
+  if (ruim >= 0) return `assinatura inválida na entrada ${ruim + 1}`;
+  for (const g of grupos.values()) {
+    const r = await raizDaMultiprova(g.pares, g.nos, g.tipo);
+    if (!r || !bytesEqual(r, g.addr)) return 'multiprova não confere com a raiz';
   }
   return null;
 }

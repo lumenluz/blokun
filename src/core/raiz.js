@@ -1,5 +1,6 @@
 // Blokun — Endereço Raiz · a matemática da raiz (docs/ENDERECO-RAIZ.md, seções 1, 2, 6, 7 e 9).
-// Proposta inativa: este módulo ainda não é usado pelo consenso. Funções puras, sem estado da cadeia.
+// Proposta inativa: o consenso só usa este módulo quando a rede tem `raiz` nos parâmetros (hoje nenhuma tem).
+// Funções puras, sem estado da cadeia.
 import { concatBytes, u32be } from './bytes.js';
 import { taggedHash } from './hash.js';
 import { wotsLookupAddress } from './wots.js';
@@ -15,6 +16,9 @@ export const inicioFilaCoinbase = (tipo) => 2 ** (nivelDoTipo(tipo) - 1);
 export const SINAL_RAIZ = '/raiz1/';
 /** Maturidade das moedas de raiz, em blocos. */
 export const MATURIDADE_RAIZ = 12;
+
+/** Menor saída para uma raiz que os nós repassam, em kostab. Regra dos nós, fora do consenso. */
+export const MIN_RAIZ_NOS = 1_000;
 
 const no32 = (n) => n instanceof Uint8Array && n.length === 32;
 const u8 = (n) => Uint8Array.of(n);

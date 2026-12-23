@@ -18,6 +18,7 @@ export const NETWORKS = {
     maxBlockBytes: 262_144,      // 256 KB: assinaturas nível 5 têm 1,1 KB por entrada
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
+    raiz: null,                  // Endereço Raiz: proposta desligada (docs/ENDERECO-RAIZ.md)
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
   },
@@ -35,6 +36,9 @@ export const NETWORKS = {
     maxBlockBytes: 262_144,      // 256 KB: cabe nos relays públicos de Nostr (1 MB não caberia)
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 100,
+    // Endereço Raiz: proposta desligada. Liga só com { inicio, janela: 1008, limiar: 907 }, por decisão do Batista,
+    // e mesmo assim depende do sinal dos mineradores (docs/ENDERECO-RAIZ.md, seção 9).
+    raiz: null,
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     // Bloco 979.621 do Bitcoin (hash 00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3),
     // minerado às 22:1x de 10/12/2026 (Brasília): prova de que ninguém minerou o Blokun antes disso.

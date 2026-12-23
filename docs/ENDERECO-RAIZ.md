@@ -89,6 +89,11 @@ saída = igual à versão 1
   - tipo 4: as entradas do mesmo endereço sobem juntas pelos nós do grupo, cada nó do grupo é usado exatamente
     uma vez, e o resultado é o endereço.
 - Um grupo sem entrada é inválido. Entrada de tipo 3 e grupo para o mesmo endereço, na mesma transação, também.
+- Uma moeda de raiz nunca sai por uma transação de versão 1.
+- **Ordem da conferência:** a assinatura e o caminho só dependem da transação e das moedas gastas, então são
+  conferidos antes de aplicar o bloco, em vários núcleos. Se a chave informada é a que a cadeia deu à moeda,
+  confere-se depois, na ordem dos blocos, junto com as filas e a maturidade.
+- Uma transação ocupa no máximo 65.535 bytes dentro do bloco (o tamanho é gravado em 2 bytes), como hoje.
 
 ## 7. Destravamento · transação versão 3
 
@@ -96,20 +101,26 @@ Serve para o caso raro de uma reorganização funda numerar uma moeda nova numa 
 num ramo que saiu da cadeia.
 
 ```
-TX v3 = versão u8 (=3) | tipo u8 | endereço(32) | chave u32 |
-        prova: txid(32) | índice da entrada u8 | txid gasto(32) | índice gasto u8 | assinatura (1.120) | nNós u8 | nós
+TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
+        prova: txid(32) | índice da entrada u8 | txid gasto(32) | índice gasto u8 | assinatura (1.120) | nNós u8 | nós |
+        nSaídas u8 (=1) | saída (valor u64, tipo u8, endereço 32)
 ```
 
+- A transação diz qual moeda consome e qual cria. O txid não leva a prova. Assim a fila de pagamentos, a carteira e
+  a transparência tratam o destravamento como um pagamento comum.
 - **Válida se:**
-  - existe uma moeda do endereço com essa chave;
+  - a moeda existe, é de raiz e está na chave informada;
   - a prova é uma assinatura válida dessa chave sobre a mensagem da seção 6, com um outpoint **diferente** do
     da própria moeda;
-  - o caminho leva a chave até o endereço.
-- **Efeito:** a moeda é consumida. A cadeia cria a saída `txid_v3:0`, do mesmo endereço, na próxima chave da
-  **mesma fila** de onde a moeda veio, com valor = valor − taxa. A maturidade recomeça.
+  - o caminho leva a chave até o endereço da moeda;
+  - o tipo e o endereço da saída são os da moeda, e o valor é exatamente `valor − taxa`;
+  - se a moeda veio da coinbase, já passou pela maturidade de 100 blocos. Sem isso, destravar seria um atalho para
+    gastar a recompensa antes da hora. A maturidade de 12 blocos não é exigida para destravar.
+- **Efeito:** a moeda é consumida, e a saída vira uma moeda nova na próxima chave da **mesma fila** de onde a
+  moeda veio. A maturidade recomeça.
 - **Taxa:** `valor / 10.000`, arredondado para baixo, sem mínimo. É taxa de transação comum e fica com quem
   minera. Quem envia a prova não escolhe a taxa, então não consegue desviar valor.
-- **Tamanho:** 1.225 + 32·h bytes, ou seja, 1.545 bytes numa raiz de 1.024.
+- **Tamanho:** 1.267 + 32·h bytes, ou seja, 1.587 bytes numa raiz de 1.024.
 
 ## 8. Estado dos nós
 
@@ -126,7 +137,7 @@ livre da coinbase, que todos os nós já aceitam.
 
 1. A partir da altura de início `S` (escolhida pelo Batista), a cadeia é dividida em janelas de 1.008 blocos,
    cerca de 7 dias.
-2. Um bloco **sinaliza** quando o texto da coinbase contém `/raiz1/`.
+2. Só contam os blocos do próprio ramo. Um bloco **sinaliza** quando o texto da coinbase contém `/raiz1/`.
 3. Se pelo menos 907 blocos de uma janela sinalizarem (90%), a regra fica **travada**.
 4. A regra fica **ativa** no primeiro bloco da janela seguinte à de trava. Isso dá mais 1.008 blocos para os
    atrasados atualizarem.
@@ -159,9 +170,11 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 
 ## 11. Pendências antes da ativação
 
-- [ ] Código real em ramo separado, com os testes do laboratório e as 39 mutações
+- [x] Matemática da raiz (`src/core/raiz.js`) e regras do consenso (`tx.js`, `chain.js`), desligadas em todas as redes
+- [ ] Carteira, pool, minerador, relay e nó
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
+      (igual do bloco 1 ao 1.876, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)
 - [ ] Testes de ponta a ponta de mineração, pagamentos e pool, iguais antes e depois
 - [ ] Simulação da rede com relay, carteira, pool e mineradores reais, versões misturadas e ataques
 - [ ] Testes em escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
