@@ -1,4 +1,6 @@
 import { PARAMS_POOL } from './cadeia-partes.js';
+import { EXTRA_BYTES } from './parte.js';
+import { SINAL_RAIZ } from '../core/raiz.js';
 
 export const TAMANHO_LISTA = 100;
 export const SEGUNDOS_CAUDA = PARAMS_POOL.janela * PARAMS_POOL.tempoParte;
@@ -7,7 +9,7 @@ export const RENOVAR_ENDERECOS = 'Carteira › Baixar endereços (vem um conjunt
 
 export function blocoDaPool(entry) {
   const extra = entry?.txs?.[0]?.tx?.coinbase?.extra;
-  return extra?.length === 36 && extra[0] === 66 && extra[1] === 75 && extra[2] === 80 && extra[3] === 49;
+  return (extra?.length === EXTRA_BYTES || extra?.length === EXTRA_BYTES + SINAL_RAIZ.length) && extra[0] === 66 && extra[1] === 75 && extra[2] === 80 && extra[3] === 49;
 }
 
 export function reservaDaCauda(blocos, blocosUltimaHora = 0) {

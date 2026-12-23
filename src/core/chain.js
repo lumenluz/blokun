@@ -781,7 +781,8 @@ export class Chain {
     for (const o of tx.outputs) if (TIPOS_RAIZ.has(o.type)) { const k = `${o.type}:${toHex(o.addr)}:${naCoinbase ? 'coinbase' : 'comum'}`; pedidos.set(k, (pedidos.get(k) ?? 0) + 1); }
     for (const [k, n] of pedidos) {
       const [tipo, addr, fila] = k.split(':');
-      if ((this.raizes.get(`${tipo}:${addr}`) ?? SEM_FILAS)[fila] + (usadas.get(k) ?? 0) + n > inicioFilaCoinbase(+tipo)) return false;
+      const folga = fila === 'coinbase' ? 1 : 0; // a última chave da coinbase fica para a recompensa do próprio bloco
+      if ((this.raizes.get(`${tipo}:${addr}`) ?? SEM_FILAS)[fila] + (usadas.get(k) ?? 0) + n + folga > inicioFilaCoinbase(+tipo)) return false;
     }
     for (const [k, n] of pedidos) usadas.set(k, (usadas.get(k) ?? 0) + n);
     return true;

@@ -7,6 +7,8 @@
 //   jaPago(chaveHex, header)  → true se o endereço já recebeu saída na cadeia principal até header.prev (regra 7)
 //   ehEnderecoTaxa(chaveHex)  → true se o endereço está na lista da taxa (ninguém minera para ele)
 //   enderecoTaxa(header)      → { tipo, addr } da taxa da vez (lista publicada)
+//   raizLivre(end, header)    → a raiz ainda tem chave na fila da coinbase, e a proposta está ativa, até header.prev
+//   comRaiz, sinaliza(altura) → a rede conhece o Endereço Raiz; o bloco dessa altura leva o sinal (regra 3)
 //   semDescarte(header)       → true quando o bloco já está na regra 2 da pool (regra.js)
 //   agora()                   → relógio em segundos
 
@@ -103,7 +105,7 @@ export class CadeiaDePartes {
   /** Recebe a lista de endereços de um minerador. Retorna { status: 'aceita'|'duplicada'|'inválida', raiz, motivo? } */
   async adicionarLista(bytes) {
     let lista;
-    try { lista = decodeLista(bytes); } catch (e) { return { status: 'inválida', motivo: e.message }; }
+    try { lista = decodeLista(bytes, { raiz: !!this.ctx.comRaiz }); } catch (e) { return { status: 'inválida', motivo: e.message }; }
     const raiz = toHex(await sha256(bytes));
     if (this.listas.has(raiz)) return { status: 'duplicada', raiz };
     if (lista.some((e) => this.ctx.ehEnderecoTaxa?.(chaveEnd(e.tipo, e.addr)))) return { status: 'inválida', raiz, motivo: 'lista com endereço da taxa' };
@@ -113,11 +115,14 @@ export class CadeiaDePartes {
     return { status: 'aceita', raiz };
   }
 
-  /** Para onde vai o pagamento de uma lista neste bloco: o primeiro endereço que ainda não recebeu nada até o bloco anterior. */
+  /**
+   * Para onde vai o pagamento de uma lista neste bloco: o primeiro endereço que ainda não recebeu nada até o bloco
+   * anterior. Numa lista de raízes, a principal; se ela estiver cheia, a reserva.
+   */
   destino(raizHex, header) {
     const lista = this.listas.get(raizHex);
     if (!lista) return null;
-    for (const e of lista) if (!this.ctx.jaPago(chaveEnd(e.tipo, e.addr), header)) return e;
+    for (const e of lista) if (e.raiz ? this.ctx.raizLivre(e, header) : !this.ctx.jaPago(chaveEnd(e.tipo, e.addr), header)) return e;
     return null;
   }
 
@@ -130,7 +135,7 @@ export class CadeiaDePartes {
     const tiosEntradas = (meta.tios || []).map((h) => this.partes.get(toHex(h)));
     if (tiosEntradas.some((x) => !x)) throw new Error('tio desconhecido');
     const propria = { meta, peso, tiosEntradas };
-    // cada lista recebe no seu próximo endereço livre; lista sem endereço livre fica de fora (o peso dela é dividido entre os demais)
+    // cada lista recebe no seu próximo endereço livre; lista sem endereço livre fica de fora (ver semDono)
     const destinos = new Map();
     const partes = [];
     let semDono = 0n;
@@ -138,7 +143,7 @@ export class CadeiaDePartes {
       if (!destinos.has(p.raiz)) destinos.set(p.raiz, this.destino(p.raiz, header));
       const d = destinos.get(p.raiz);
       if (d) partes.push({ tipo: d.tipo, addr: d.addr, peso: p.peso });
-      else semDono += p.peso;
+      else if (!this.listas.get(p.raiz)?.[0].raiz) semDono += p.peso; // com as duas raízes cheias, o peso é dividido entre os outros
     }
     const autor = destinos.get(toHex(meta.raiz));
     if (!autor) throw new Error('lista do autor sem endereço livre');
@@ -168,7 +173,7 @@ export class CadeiaDePartes {
     let p, est;
     try {
       p = decodeParte(bytes);
-      est = await conferirEstrutura(p);
+      est = await conferirEstrutura(p, { raiz: !!this.ctx.comRaiz, sinaliza: this.ctx.sinaliza });
     } catch (e) { return { status: 'inválida', motivo: e.message }; }
     const hex = toHex(await sha256(p.cabecalho));
     if (this.partes.has(hex)) return { status: 'duplicada', hex };

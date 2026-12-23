@@ -6,7 +6,8 @@ import { compactToTarget, workOf, hashMeetsTarget } from '../core/block.js';
 import { blockReward } from '../core/params.js';
 import { CadeiaDePartes } from './cadeia-partes.js';
 import { criarContexto, carregarListaTaxa, carregarListasTaxa, montarCandidato, chaveEnd } from './rede.js';
-import { decodeLista, encodeLista } from './parte.js';
+import { decodeLista, encodeLista, encodeListaRaizes } from './parte.js';
+import { inicioFilaCoinbase } from '../core/raiz.js';
 import { PoolRelay } from './transporte.js';
 import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
 import { blocoDaPool, enderecosInsuficientes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
@@ -23,10 +24,12 @@ export class PoolSessao {
    * @param {object} o.chain    Chain da rede (só leitura)
    * @param {Uint8Array} o.sk   chave Nostr do aparelho (envelope dos eventos)
    * @param {(max:number, min:number) => Promise<{tipo:number, addr:Uint8Array}[]>} o.novosEnderecos
+   * @param {(o:{atual:object[]|null}) => Promise<object[]>} [o.novasRaizes]  [principal, reserva] da carteira, com a
+   *   proposta ativa. atual = o par em uso, com metade da principal gasta: a reserva vira principal e entra uma nova
    * @param {{get(k), set(k,v)}} o.guarda  onde guardar a lista atual (localStorage / arquivo)
    */
-  constructor({ chain, sk, novosEnderecos, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null, alturaRegra2 }) {
-    Object.assign(this, { chain, sk, novosEnderecos, guarda, relays, aoMudar, taxaTexto, taxaImpressao, alturaRegra2 });
+  constructor({ chain, sk, novosEnderecos, novasRaizes = null, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null, alturaRegra2 }) {
+    Object.assign(this, { chain, sk, novosEnderecos, novasRaizes, guarda, relays, aoMudar, taxaTexto, taxaImpressao, alturaRegra2 });
     this.minhas = 0;          // partes minhas aceitas nesta sessão
     this.blocosAchados = 0;   // blocos da pool achados por este aparelho
     this.raizes = new Set(guarda.get('pool.raizes') ?? []);
@@ -59,6 +62,11 @@ export class PoolSessao {
       const salva = this.guarda.get('pool.lista');
       if (salva) await this._adotarLista(fromHex(salva), false);
     }
+    if (this._usaRaizes()) {
+      const atual = this._listaAtual();
+      if (this._precisaDeLista()) await this._adotarLista(encodeListaRaizes(...await this.novasRaizes({ atual: atual?.[0].raiz ? atual : null })), true);
+      return;
+    }
     if (precisaTrocar(this.livres(), this.reservaCauda())) {
       const minimo = this.reservaCauda() + 1;
       const enderecos = await this.novosEnderecos(TAMANHO_LISTA, minimo);
@@ -87,6 +95,16 @@ export class PoolSessao {
     await this.relay.publicarLista(bytes);
   }
 
+  _usaRaizes() { return !!this.novasRaizes && this.chain.estadoRaiz().estado === 'ativa'; }
+  _listaAtual() { return this.cadeia.listas.get(this.raizHex) ?? null; }
+  _chavesGastas(r) { return this.ctx.indice.usosAte(`${r.tipo}:${toHex(r.addr)}`, this.chain.height); }
+  /** A lista em uso ainda serve? Se não, _garantirLista() troca. */
+  _precisaDeLista() {
+    const atual = this._listaAtual();
+    if (this._usaRaizes()) return !atual?.[0].raiz || this._chavesGastas(atual[0]) >= inicioFilaCoinbase(atual[0].tipo) / 2;
+    return precisaTrocar(this.livres(), this.reservaCauda());
+  }
+
   /** Endereços que a lista em uso precisa guardar para pagar as partes dela que ainda estão na janela. */
   reservaCauda() {
     return reservaDaRede(this.chain);
@@ -101,13 +119,14 @@ export class PoolSessao {
   }
 
   _livres(lista) {
+    if (lista[0]?.raiz) return lista.reduce((s, r) => s + inicioFilaCoinbase(r.tipo) - this._chavesGastas(r), 0);
     const pagos = this.pagamentos();
     return lista.filter(({ tipo, addr }) => !pagos.has(chaveEnd(tipo, addr))).length;
   }
 
   /** Quantos endereços da lista ainda não receberam nada. */
   livres(bytes = this.listaBytes) {
-    return bytes ? this._livres(bytes === this.listaBytes ? this.cadeia.listas.get(this.raizHex) : decodeLista(bytes)) : 0;
+    return bytes ? this._livres(bytes === this.listaBytes ? this.cadeia.listas.get(this.raizHex) : decodeLista(bytes, { raiz: !!this.ctx.comRaiz })) : 0;
   }
 
   _enderecosSeguros(meta, reserva = this.reservaCauda()) {
@@ -136,7 +155,7 @@ export class PoolSessao {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
     if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
-    if (this.trocaLista || precisaTrocar(this.livres(), this.reservaCauda())) await this._garantirLista();
+    if (this.trocaLista || this._precisaDeLista()) await this._garantirLista();
     const cand = await montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
     if (!this._enderecosSeguros(cand.meta)) throw enderecosInsuficientes();
     return cand;

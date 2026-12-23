@@ -153,12 +153,20 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - montam a coinbase primeiro;
   - adiam a transação ou o destravamento que estouraria alguma fila.
 - **Pool:**
-  - cada minerador informa uma raiz principal de 65.536 e uma de reserva;
-  - a coinbase paga na principal e, se ela não tiver chave livre, na reserva, sem passar o peso para os outros;
+  - cada minerador informa uma raiz principal de 65.536 e uma de reserva, numa lista de 68 bytes:
+    `02 02 05 principal(32) 05 reserva(32)`, com as duas diferentes. A parte continua trazendo só o SHA-256 da
+    lista. Listas antigas valem na mesma janela;
+  - a coinbase paga na principal e, se ela não tiver chave livre, na reserva, sem passar o peso para os outros. Só
+    com as duas cheias o peso é dividido entre os demais, na mesma proporção. A fila da coinbase só gasta chave com
+    pagamento de coinbase, no máximo uma vez por bloco, ou com destravamento de moeda que veio dela, então ninguém a
+    enche com pagamentos comuns;
   - a carteira troca a principal quando metade da fila da coinbase foi usada, cerca de 114 dias recebendo em todo
     bloco;
-  - a taxa de 2% vai para a primeira raiz da taxa com chave livre;
+  - a taxa de 2% vai para a primeira raiz da taxa com chave livre; sem nenhuma, para a lista da taxa de hoje;
   - se nenhuma raiz da janela puder receber, o bloco sai solo para quem o achou, sem erro.
+  - **regra 3** (`src/pool/regra.js`, sem data): a partir de uma altura escolhida pelo Batista, a coinbase da parte é
+    `"BKP1" ‖ SHA-256(meta) ‖ "/raiz1/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
+    atualizar até lá fica fora da divisão da pool até atualizar;
 - **Carteira** (`src/core/keys.js`; só age com a proposta ativa):
   - raiz de 1.024 chaves; cria a seguinte quando metade da fila comum foi usada, e a antiga continua gastável;
   - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
@@ -182,7 +190,9 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 
 - [x] Matemática da raiz (`src/core/raiz.js`) e regras do consenso (`tx.js`, `chain.js`), desligadas em todas as redes
 - [x] Carteira: receber, pagar, recuperar e destravar (`src/core/keys.js`), sem as telas
-- [ ] Telas da carteira, pool, minerador, relay e nó
+- [x] Pool: lista de raízes, índice de chaves e regra 3 sem data (`src/pool`)
+- [ ] Bloco solo quando o próprio autor não tem raiz livre (entra com o minerador; hoje a pool só recusa o molde)
+- [ ] Telas da carteira, minerador, relay e nó
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
       (igual do bloco 1 ao 1.876, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)

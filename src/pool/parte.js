@@ -7,6 +7,7 @@ import { concatBytes, bytesEqual, u16be, u32be, readU16be, readU32be, textEncode
 import { sha256 } from '../core/hash.js';
 import { HEADER_BYTES, decodeHeader } from '../core/block.js';
 import { decodeTx, KNOWN_ADDR_TYPES } from '../core/tx.js';
+import { SINAL_RAIZ } from '../core/raiz.js';
 
 export const PARTE_VERSAO = 1;
 export const META_VERSAO = 2;            // v2: a meta traz a raiz da lista de endereços do minerador
@@ -37,7 +38,28 @@ export function encodeLista(enderecos) {
   return concatBytes(Uint8Array.of(LISTA_VERSAO, enderecos.length), ...enderecos.map((e) => concatBytes(Uint8Array.of(e.tipo), e.addr)));
 }
 
-export function decodeLista(u8) {
+// Lista de raízes (docs/ENDERECO-RAIZ.md, seção 10): versão (2) | 2 | tipo 5 + principal (32) | tipo 5 + reserva (32).
+// A mesma raiz recebe milhares de vezes, então a lista não esgota em poucos blocos.
+export const LISTA_RAIZES_VERSAO = 2;
+export const TIPO_RAIZ_POOL = 5; // 65.536 chaves
+
+export function encodeListaRaizes(principal, reserva) {
+  for (const e of [principal, reserva]) {
+    if (e?.tipo !== TIPO_RAIZ_POOL) throw new Error('Lista de raízes: a pool só aceita raiz de 65.536');
+    if (!(e.addr instanceof Uint8Array) || e.addr.length !== 32) throw new Error('Lista de raízes: endereço inválido');
+  }
+  if (bytesEqual(principal.addr, reserva.addr)) throw new Error('Lista de raízes: raiz repetida');
+  return concatBytes(Uint8Array.of(LISTA_RAIZES_VERSAO, 2, TIPO_RAIZ_POOL), principal.addr, Uint8Array.of(TIPO_RAIZ_POOL), reserva.addr);
+}
+
+/** opts.raiz: a rede conhece o Endereço Raiz (nos parâmetros dela). */
+export function decodeLista(u8, { raiz = false } = {}) {
+  if (raiz && u8[0] === LISTA_RAIZES_VERSAO) {
+    if (u8.length !== 68 || u8[1] !== 2) throw new Error('Lista com tamanho errado');
+    const par = [0, 1].map((i) => ({ tipo: u8[2 + 33 * i], addr: u8.slice(3 + 33 * i, 35 + 33 * i), raiz: true }));
+    encodeListaRaizes(...par); // mesmas conferências
+    return par;
+  }
   if (u8.length < 2 || u8[0] !== LISTA_VERSAO) throw new Error('Lista: versão desconhecida');
   const n = u8[1];
   if (!n || u8.length !== 2 + 33 * n) throw new Error('Lista com tamanho errado');
@@ -86,7 +108,8 @@ export function decodeMeta(u8) {
 export async function hashMeta(m) { return sha256(encodeMeta(m)); }
 
 /** Campo extra da coinbase de uma parte: "BKP1" ‖ SHA-256(meta). */
-export async function extraDaParte(m) { return concatBytes(MARCA, await hashMeta(m)); }
+/** sinal: regra 3 (regra.js), o texto do Endereço Raiz vai depois do compromisso. */
+export async function extraDaParte(m, sinal = false) { return concatBytes(MARCA, await hashMeta(m), sinal ? textEncoder.encode(SINAL_RAIZ) : new Uint8Array(0)); }
 
 // ---------- ramo de Merkle da coinbase (posição 0) ----------
 
@@ -155,15 +178,14 @@ export function decodeParte(u8) {
  * Prova de trabalho, alvo e divisão da coinbase são conferidos em outras partes do código.
  * Retorna { header, tx (coinbase decodificada), txid }.
  */
-export async function conferirEstrutura(p) {
+export async function conferirEstrutura(p, { raiz = false, sinaliza = () => false } = {}) {
   const header = decodeHeader(p.cabecalho);
-  const { tx, off } = decodeTx(p.coinbase, 0);
+  const { tx, off } = decodeTx(p.coinbase, 0, { raiz });
   if (off !== p.coinbase.length) throw new Error('Bytes sobrando na coinbase');
   if (!tx.coinbase) throw new Error('A primeira transação da parte não é coinbase');
-  const esperado = await extraDaParte(p.meta);
+  const esperado = await extraDaParte(p.meta, sinaliza(tx.coinbase.height));
   if (!bytesEqual(tx.coinbase.extra, esperado)) throw new Error('Compromisso BKP1 não confere com a meta');
   const txid = await sha256(p.coinbase); // coinbase não tem assinaturas: txid = SHA-256 dos bytes
-  const raiz = await raizPeloRamo(txid, p.ramo);
-  if (!bytesEqual(raiz, header.merkle)) throw new Error('Raiz de Merkle não confere');
+  if (!bytesEqual(await raizPeloRamo(txid, p.ramo), header.merkle)) throw new Error('Raiz de Merkle não confere');
   return { header, tx, txid };
 }
