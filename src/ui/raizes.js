@@ -99,7 +99,8 @@ export function avisoDasRaizes(ctx, cleanup) {
     trilho.hidden = r.fase !== 'procurando';
     barra.style.width = `${Math.round((r.fracao ?? 0) * 100)}%`;
     botao.hidden = !total; botao.disabled = ocupado;
-    const mensagem = total ? falha || t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.')
+    const mensagem = total ? falha || (presas.every((u) => u.segundo) ? t('Chegaram moedas num endereço de uso único que já fez um envio. Recupere para outro endereço seu.')
+        : t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.'))
       : naFila ? t('Recuperação enviada · entra no próximo bloco')
       : t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent: Math.round((r.fracao ?? 0) * 100) });
     if (texto.textContent !== mensagem) texto.textContent = mensagem;

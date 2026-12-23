@@ -11,6 +11,7 @@ const { chromium } = await import('playwright');
 const { startRelay } = await import('./relay-local.mjs'), { buildSim } = await import('./build-sim.mjs'), { leitorRaiz } = await import('../relay/raiz.js');
 const { Chain, memoryChainStore } = await import('../src/core/chain.js'), { NostrSync } = await import('../src/transport/nostr.js'), { lerEndereco, addressToText } = await import('../src/core/address.js');
 const { criarRaiz } = await import('../src/core/raiz.js'), { minerar, vazios, moedaSimples, pagar, saidaRaiz, chave, COIN } = await import('../tests/raiz-util.mjs');
+const { toHex } = await import('../src/core/bytes.js');
 
 const PIN = '123456', PORTA = 7800 + Math.floor(Math.random() * 90), fotos = process.argv[2] ?? '/tmp/telas-raiz'; mkdirSync(fotos, { recursive: true });
 const relay = await startRelay(PORTA, { livre: true, leitorRaiz: leitorRaiz() }), www = fileURLToPath(buildSim(relay.url));
@@ -81,7 +82,14 @@ try {
   await A2.locator('.raiz-recuperar').click(); await espera(2500); assert.match(await A2.locator(recusa).innerText(), /motivo do teste/, 'a recusa fica escrita na tela'); assert.equal(await A2.locator('.raiz-recuperar').isEnabled(), true);
   await A2.evaluate(() => { globalThis.recusarEnvios = false; });
   await A2.locator('.raiz-recuperar').click(); await ate(() => [3, 4].every((v) => [...c.mempool.values()].some((m) => m.tx.version === v)), 'as duas recuperações no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
-  await minerarFila(); await vazios(c, 12); const fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+  await minerarFila(); await vazios(c, 12); let fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+
+  // alguém manda 2 BLUN para um endereço de uso único que A já gastou
+  const v4 = c.best.flatMap((x) => c.entries.get(x).txs).find((y) => y.tx.version === 4), [eV4] = v4.tx.inputs, velho = c.allOutputs.get(toHex(eV4.prevTxid))[eV4.prevIndex].addr;
+  const deFora = await moedaSimples(c, 950); await vazios(c, 4); await minerar(c, { txs: [(await pagar([deFora], [{ value: 2 * COIN, addr: velho }, { value: 48 * COIN, addr: (await chave(951)).addr }])).bytes] });
+  await ate(async () => /2 BLUN para recuperar/.test(await total(A2)), 'segundo depósito à vista'); assert.match(await A2.locator('.raiz-texto').innerText(), /uso único que já fez um envio/); await foto(A2, '08b-segundo-deposito');
+  await A2.locator('.raiz-recuperar').click(); await ate(() => [...c.mempool.values()].some((m) => m.tx.version === 5), 'recuperação do segundo depósito no relay'); await minerarFila();
+  fim = await ate(async () => { const y = (await total(A2)).trim(); return /^56,99/.test(y) && !/recuperar/.test(y) ? y : null; }, 'saldo com os 2 BLUN'); passo('segundo depósito num endereço já gasto: aparece, um toque recupera');
 
   // só as 17 palavras
   const palavras = await ate(() => { const l = textoA.toLowerCase().match(/\b[a-zà-ÿ]{5}\b/g) ?? []; return l.length >= 17 ? l : null; }, 'palavras', 2000), D = await aparelho('D'); D.palavras = palavras;

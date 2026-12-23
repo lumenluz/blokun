@@ -95,6 +95,14 @@ export async function devolver(morto, moedas, mexer) {
   return { tx, bytes: encodeTx(tx), id: toHex(await txidOf(tx)) };
 }
 
+/** Transação v5: outras `moedas` do endereço que assinou a entrada `posicao` do pagamento `T` vão para a devolução dele. */
+export async function segundoDeposito(T, posicao, moedas, mexer) {
+  const soma = moedas.reduce((s, m) => s + m.value, 0), ref = (m) => m.txid + m.idx.toString(16).padStart(2, '0');
+  const tx = { version: 5, coinbase: null, morta: encodeTx(T.tx, false), posicao, sigs: T.tx.inputs[posicao].sigs, inputs: [...moedas].sort((a, b) => (ref(a) < ref(b) ? -1 : 1)).map(mapaDeEntrada), outputs: [{ value: soma - taxaDestravar(soma), ...(T.tx.devolucao ?? { type: 1, addr: new Uint8Array(32) }) }] };
+  mexer?.(tx);
+  return { tx, bytes: encodeTx(tx), id: toHex(await txidOf(tx)) };
+}
+
 export const saidaRaiz = (r, value) => ({ value, type: r.tipo, addr: r.endereco });
 /** Moedas de uma raiz no saldo da cadeia, por número de chave. */
 export const moedasDaRaiz = (c, r) => [...c.utxo].filter(([, u]) => u.type === r.tipo && u.addrHex === toHex(r.endereco))

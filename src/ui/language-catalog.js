@@ -871,6 +871,7 @@ export const translations = [
   ["Recuperar {amount} BLUN · taxa {fee}", "Recover {amount} BLUN · fee {fee}", "Recuperar {amount} BLUN · comisión {fee}"],
   ["Recuperando…", "Recovering…", "Recuperando…"],
   ["Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.", "An old payment can no longer enter the chain. Recover its coins to your address.", "Un envío antiguo ya no puede entrar en la cadena. Recupera sus monedas en tu dirección."],
+  ["Chegaram moedas num endereço de uso único que já fez um envio. Recupere para outro endereço seu.", "Coins arrived at a single-use address that has already sent a payment. Recover them to another address of yours.", "Llegaron monedas a una dirección de un solo uso que ya hizo un envío. Recupéralas en otra dirección tuya."],
   ["Recuperação enviada · entra no próximo bloco", "Recovery sent · it enters the next block", "Recuperación enviada · entra en el próximo bloque"],
   ["Ainda não dá para recuperar. Tente depois do próximo bloco.", "Recovery is not possible yet. Try again after the next block.", "Todavía no se puede recuperar. Inténtalo después del próximo bloque."],
   ["Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.", "Looking for coins in permanent addresses · {percent}%. Your balance may still increase.", "Buscando monedas en direcciones fijas · {percent}%. Tu saldo aún puede aumentar."],

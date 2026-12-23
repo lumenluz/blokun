@@ -1158,6 +1158,7 @@ export const zhHansTranslations = [
   ["Recuperar {amount} BLUN · taxa {fee}", "找回 {amount} BLUN · 手续费 {fee}"],
   ["Recuperando…", "正在找回…"],
   ["Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.", "一笔旧付款已无法进入区块链。请将其中的币找回到您的地址。"],
+  ["Chegaram moedas num endereço de uso único que já fez um envio. Recupere para outro endereço seu.", "有币转入了一个已付过款的一次性地址。请将其找回到您的另一个地址。"],
   ["Recuperação enviada · entra no próximo bloco", "找回请求已发送 · 将进入下一个区块"],
   ["Ainda não dá para recuperar. Tente depois do próximo bloco.", "暂时无法找回。请在下一个区块后重试。"],
   ["Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.", "正在固定地址中查找币 · {percent}%。余额可能还会增加。"],

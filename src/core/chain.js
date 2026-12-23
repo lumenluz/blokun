@@ -10,7 +10,7 @@
 
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
-import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR, TX_VERSION_DEVOLVER } from './tx.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR, TX_VERSION_DEVOLVER, TX_VERSION_SEGUNDO } from './tx.js';
 import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, SINAL_RAIZ, inicioFilaCoinbase, taxaDestravar } from './raiz.js';
 import { abrirEspaco, escolherPagamentos } from './fila.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
@@ -396,6 +396,19 @@ export class Chain {
     if ((o.type ?? 1) !== corpo.devolucao.type || !bytesEqual(o.addr, corpo.devolucao.addr) || o.value !== soma - taxaDestravar(soma)) return 'destino ou valor da devolução diferente do exigido';
     return null;
   }
+  /**
+   * Segundo depósito (versão 5): motivo da recusa, ou null. Não importa se o pagamento antigo vale: a chave já assinou, e
+   * estas moedas não são dele. Devolver para o mesmo endereço é recusado: a taxa poderia ser cobrada sem fim.
+   */
+  _erroDoSegundo({ corpo, inputs, outputs: [o] }, saida) {
+    if (!corpo.devolucao) return 'o pagamento antigo não traz endereço de devolução';
+    const moedas = inputs.map((e) => saida(outKey(toHex(e.prevTxid), e.prevIndex)));
+    if (moedas.some((u) => !u)) return 'gasta uma moeda inexistente';
+    if (moedas.some((u) => bytesEqual(u.addr, corpo.devolucao.addr))) return 'a devolução não pode ser o mesmo endereço';
+    const soma = moedas.reduce((s, u) => s + u.value, 0);
+    if ((o.type ?? 1) !== corpo.devolucao.type || !bytesEqual(o.addr, corpo.devolucao.addr) || o.value !== soma - taxaDestravar(soma)) return 'destino ou valor da devolução diferente do exigido';
+    return null;
+  }
   /** Um pai deste pagamento antigo ainda espera na fila: ele pode renascer. */
   _podeRenascer(corpo) { return corpo.inputs.some((e) => { const h = toHex(e.prevTxid); return this.mempool.has(h) || this.pendingTx.has(h); }); }
 
@@ -431,6 +444,7 @@ export class Chain {
     for (const t of entry.txs.slice(1)) {
       let sumInBig = 0n, daCoinbase = false, destrava = false;
       if (t.tx.version === TX_VERSION_DEVOLVER) { const err = this._erroDaDevolucao(t.tx, get, (r) => filas.get(r) ?? raizes.get(r)); if (err) return { err }; }
+      if (t.tx.version === TX_VERSION_SEGUNDO) { const err = this._erroDoSegundo(t.tx, get); if (err) return { err }; }
       {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
@@ -801,6 +815,10 @@ export class Chain {
     if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
     if (tx.version === TX_VERSION_DEVOLVER) {
       const reason = this._podeRenascer(tx.corpo) ? 'o pagamento que estas moedas assinaram ainda pode valer' : this._erroDaDevolucao(tx, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
+      if (reason) return { status: 'inválida', txidHex, reason };
+    }
+    if (tx.version === TX_VERSION_SEGUNDO) {
+      const reason = this._erroDoSegundo(tx, (k) => this._findOutput(k));
       if (reason) return { status: 'inválida', txidHex, reason };
     }
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);

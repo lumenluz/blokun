@@ -18,7 +18,7 @@ import { BlockIndex } from '../relay/block-index.js';
 import { criarVerificadorDeParte, POOL_REGRA_3 } from '../relay/pool-verify.js';
 import { leitorRaiz } from '../relay/raiz.js';
 import { Relay } from '../relay/relay.js';
-import { ATIVA_EM, bloco, chave, COIN, minerar, moedaSimples, NET, nova, pagar, saidaRaiz, vazios, devolver, gastarRaiz } from './raiz-util.mjs';
+import { ATIVA_EM, bloco, chave, COIN, minerar, moedaSimples, NET, nova, pagar, saidaRaiz, vazios, devolver, gastarRaiz, segundoDeposito } from './raiz-util.mjs';
 
 globalThis.nobleSchnorr = new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
@@ -63,6 +63,7 @@ await t('pagamentos com raiz: aceitos com a proposta nos parâmetros; na rede de
   }
   const morto = await gastarRaiz([moedaA], [{ value: COIN, addr: (await chave(4)).addr }], { devolucao: { type: 1, addr: (await chave(5)).addr } }), volta = await devolver(morto, [moedaA]);
   assert.equal((await sim.enviar(4748, volta.bytes, volta.id)).stored, true, 'a devolução (versão 4) passa pelo relay'); assert.equal((await hoje.enviar(4748, volta.bytes, volta.id)).accepted, false);
+  const outra = await segundoDeposito(morto, 0, [{ txid: 'ab'.repeat(32), idx: 0, value: COIN }]); assert.equal((await sim.enviar(4748, outra.bytes, outra.id)).stored, true, 'o segundo depósito (versão 5) passa pelo relay'); assert.equal((await hoje.enviar(4748, outra.bytes, outra.id)).accepted, false);
   // um de hoje entra nos dois; lixo não entra em nenhum
   const comum = await pagar([moedaA], [{ value: COIN, addr: (await chave(3)).addr }]);
   for (const q of [sim, hoje]) assert.equal((await q.enviar(4748, comum.bytes, comum.id)).stored, true);

@@ -12,7 +12,7 @@
 // txid = SHA-256 da transação SEM as assinaturas: assinar não muda o id (sem maleabilidade).
 // Cada entrada assina H("blokun/sighash/v1" ‖ txid ‖ índice da entrada) (32 bytes).
 //
-// Versões 2 (gasto de raiz), 3 (destravamento) e 4 (devolução) e tipos 3, 4 e 5: proposta Endereço Raiz, docs/ENDERECO-RAIZ.md.
+// Versões 2 (gasto de raiz), 3 (destravamento), 4 (devolução) e 5 (segundo depósito) e tipos 3, 4 e 5: proposta Endereço Raiz, docs/ENDERECO-RAIZ.md.
 // Só são lidas quando a rede tem `raiz` nos parâmetros; nas outras, são recusadas aqui, na leitura.
 
 import { concatBytes, u16be, readU16be, u32be, readU32be, u64be, readU64be, toHex, bytesEqual } from './bytes.js';
@@ -29,6 +29,7 @@ export const MAX_SIGS_PER_INPUT = 2;
 export const TX_VERSION_RAIZ = 2;
 export const TX_VERSION_DESTRAVAR = 3;
 export const TX_VERSION_DEVOLVER = 4;
+export const TX_VERSION_SEGUNDO = 5;
 // Tipo de cada entrada na versão 2.
 const ENTRADA_SIMPLES = 1, ENTRADA_2FA = 2, ENTRADA_RAIZ = 3, ENTRADA_RAIZ_GRUPO = 4;
 
@@ -111,11 +112,24 @@ function encodeTxDevolver(tx, withSigs) {
     encodeOutputsV1(tx.outputs));
 }
 
+/**
+ * Versão 5: outras moedas que chegaram a um endereço de uso único cuja chave já assinou um pagamento. Vão para a
+ * devolução daquele pagamento. Uma assinatura, a que já existe, prova o dono de todas.
+ */
+function encodeTxSegundo(tx, withSigs) {
+  if (!tx.inputs.length || tx.inputs.length > 255 || tx.outputs.length !== 1) throw new Error('Segundo depósito tem de 1 a 255 entradas e uma saída');
+  return concatBytes(Uint8Array.of(TX_VERSION_SEGUNDO, tx.inputs.length),
+    ...tx.inputs.map((e) => concatBytes(e.prevTxid, Uint8Array.of(e.prevIndex))),
+    ...(withSigs ? [Uint8Array.of(tx.posicao), u16be(tx.morta.length), tx.morta, ...tx.sigs] : []),
+    encodeOutputsV1(tx.outputs));
+}
+
 /** Codifica. withSigs=false gera a forma usada no txid. */
 export function encodeTx(tx, withSigs = true) {
   if (tx.version === TX_VERSION_RAIZ) return encodeTxRaiz(tx, withSigs);
   if (tx.version === TX_VERSION_DESTRAVAR) return encodeTxDestravar(tx, withSigs);
   if (tx.version === TX_VERSION_DEVOLVER) return encodeTxDevolver(tx, withSigs);
+  if (tx.version === TX_VERSION_SEGUNDO) return encodeTxSegundo(tx, withSigs);
   const parts = [Uint8Array.of(TX_VERSION)];
   if (tx.coinbase) {
     const extra = tx.coinbase.extra || new Uint8Array(0);
@@ -134,7 +148,7 @@ export function encodeTx(tx, withSigs = true) {
   return concatBytes(...parts);
 }
 
-/** Usa alguma regra do Endereço Raiz (versão 2, 3 ou 4, ou saída para uma raiz)? */
+/** Usa alguma regra do Endereço Raiz (versão 2 a 5, ou saída para uma raiz)? */
 export const usaRaiz = (tx) => (tx.version ?? TX_VERSION) !== TX_VERSION || tx.outputs.some((o) => TIPOS_RAIZ.has(o.type));
 
 /** opts.raiz: lê os formatos do Endereço Raiz. O padrão segue a rede do app (hoje, desligado). */
@@ -143,7 +157,7 @@ export function decodeTx(u8, off = 0, { raiz = !!NET.raiz } = {}) {
   const need = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); };
   need(2);
   const ver = u8[off++];
-  if (raiz && ver >= TX_VERSION_RAIZ && ver <= TX_VERSION_DEVOLVER) return decodeTxNova(u8, start, ver);
+  if (raiz && ver >= TX_VERSION_RAIZ && ver <= TX_VERSION_SEGUNDO) return decodeTxNova(u8, start, ver);
   if (ver !== TX_VERSION) throw new Error('Versão de transação desconhecida');
   const tx = { coinbase: null, inputs: [], outputs: [] };
   const nIn = u8[off++];
@@ -204,6 +218,11 @@ function decodeTxNova(u8, start, ver) {
   const lerU32 = () => { need(4); const n = readU32be(u8, off); off += 4; return n; };
   const lerNos = (n) => { need(n * 32); return Array.from({ length: n }, () => ler(32)); };
   const caminho = () => { const n = byte(); if (n > 16) throw new Error('Caminho da raiz longo demais'); return lerNos(n); };
+  const lerCorpo = () => {
+    need(2);
+    const n = readU16be(u8, off); off += 2;
+    tx.morta = ler(n); tx.corpo = decodeCorpoRaiz(tx.morta);
+  };
   const tx = { version: ver, coinbase: null, inputs: [], outputs: [] };
   if (ver === TX_VERSION_DESTRAVAR) {
     const e = { prevTxid: ler(32), prevIndex: byte(), chave: lerU32() };
@@ -217,9 +236,7 @@ function decodeTxNova(u8, start, ver) {
   } else if (ver === TX_VERSION_DEVOLVER) {
     const n = byte(), posicoes = ler(n);
     if (!n) throw new Error('Transação sem entradas');
-    need(2);
-    const tam = readU16be(u8, off); off += 2;
-    tx.morta = ler(tam); tx.corpo = decodeCorpoRaiz(tx.morta);
+    lerCorpo();
     for (const [i, posicao] of posicoes.entries()) {
       const e = tx.corpo.inputs[posicao];
       // em ordem e sem repetir: a mesma devolução só se escreve de um jeito
@@ -227,6 +244,20 @@ function decodeTxNova(u8, start, ver) {
       const sigs = Array.from({ length: e.nSigs }, () => ler(SIG_BYTES));
       tx.inputs.push({ prevTxid: e.prevTxid, prevIndex: e.prevIndex, posicao, sigs, sig: sigs[0] });
     }
+  } else if (ver === TX_VERSION_SEGUNDO) {
+    const n = byte(), referencia = (e) => toHex(e.prevTxid) + toHex(Uint8Array.of(e.prevIndex));
+    if (!n) throw new Error('Transação sem entradas');
+    for (let i = 0; i < n; i++) {
+      const e = { prevTxid: ler(32), prevIndex: byte(), sigs: [] }; // a prova vale para todas: fica na transação
+      // em ordem e sem repetir: o mesmo conjunto de moedas só se escreve de um jeito
+      if (i && referencia(e) <= referencia(tx.inputs[i - 1])) throw new Error('Entradas do segundo depósito fora de ordem');
+      tx.inputs.push(e);
+    }
+    tx.posicao = byte(); lerCorpo();
+    const antiga = tx.corpo.inputs[tx.posicao], doPagamento = new Set(tx.corpo.inputs.map(referencia));
+    if (!antiga?.nSigs) throw new Error('Prova do segundo depósito inválida');
+    if (tx.inputs.some((e) => doPagamento.has(referencia(e)))) throw new Error('Moeda do próprio pagamento: só volta se ele nunca mais valer');
+    tx.sigs = Array.from({ length: antiga.nSigs }, () => ler(SIG_BYTES));
   } else {
     const n = byte();
     if (!n) throw new Error('Transação sem entradas');
@@ -242,7 +273,7 @@ function decodeTxNova(u8, start, ver) {
   }
   const nOut = byte();
   if (!nOut) throw new Error('Transação sem saídas');
-  if (ver !== TX_VERSION_RAIZ && nOut !== 1) throw new Error('Destravamento e devolução têm uma saída');
+  if (ver !== TX_VERSION_RAIZ && nOut !== 1) throw new Error('Destravamento, devolução e segundo depósito têm uma saída');
   for (let i = 0; i < nOut; i++) {
     need(OUT_BYTES);
     const type = u8[off + 8];
@@ -327,7 +358,7 @@ async function conferirTodas(inputs, conferir) {
 }
 
 /**
- * Assinaturas das versões 2, 3 e 4. Não depende do ramo: prova que a chave informada na entrada pertence à raiz e
+ * Assinaturas das versões 2 a 5. Não depende do ramo: prova que a chave informada na entrada pertence à raiz e
  * assinou. Se essa é a chave que a cadeia deu à moeda, quem confere é Chain._apply, na ordem dos blocos.
  */
 async function verifyTxRaiz(tx, txid, prevAddrs, prevTypes) {
@@ -352,6 +383,12 @@ async function verifyTxRaiz(tx, txid, prevAddrs, prevTypes) {
     const antigo = await sha256(tx.morta);
     const conferir = async (e, i) => bytesEqual(await inputOwner(e, await sighash(antigo, e.posicao)), prevAddrs[i]);
     return conferirTodas(tx.inputs, conferir);
+  }
+  if (tx.version === TX_VERSION_SEGUNDO) {
+    if (prevTypes.some((t) => TIPOS_RAIZ.has(t))) return 'tipo de entrada errado: moeda de raiz usa o destravamento';
+    if (prevAddrs.some((a) => !bytesEqual(a, prevAddrs[0]))) return 'as moedas do segundo depósito precisam ser do mesmo endereço';
+    const dono = await inputOwner(tx, await sighash(await sha256(tx.morta), tx.posicao));
+    return bytesEqual(dono, prevAddrs[0]) ? null : 'prova do segundo depósito inválida';
   }
   const nome = (tipo, addr) => `${tipo}:${toHex(addr)}`;
   const grupos = new Map();

@@ -166,8 +166,32 @@ forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | 
   - pagamento de versão 1, ou de versão 2 sem o campo, não tem devolução;
   - vale aqui a mesma exceção da seção 7: se uma moeda do pagamento saiu da cadeia ou ainda não confirmou, um minerador
     pode devolver as outras antes de ela voltar. O dono perde 0,01% e refaz o pagamento;
-  - se depois disso a moeda que faltava voltar, uma segunda devolução cai no mesmo endereço de uso único, que só pode
-    assinar uma vez. Está em aberto na seção 11.
+  - se depois disso a moeda que faltava voltar, uma segunda devolução cai no mesmo endereço de uso único. A chave dele
+    só paga com uma das duas; a outra sai pela seção 7-B.
+
+## 7-B. Segundo depósito · transação versão 5
+
+Aprovada em 23/12/2026. Outra moeda que chega a um endereço de **uso único** cuja chave já assinou um pagamento. Ela vai
+para o endereço de devolução que o dono assinou naquele pagamento, tenha ele entrado na cadeia ou não.
+
+```
+TX v5 = versão u8 (=5) | nEntradas u8 | (txid(32) | índice u8) cada | posição u8 | nCorpo u16 | corpo do pagamento |
+        assinatura dele nessa posição (1.120; duas se 2FA) | nSaídas u8 (=1) | saída
+forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | saída
+```
+
+- **Válida se:**
+  - as entradas vão em ordem crescente de referência, sem repetir, e são todas do mesmo endereço de uso único;
+  - a assinatura do pagamento, na posição dada, é da chave desse endereço;
+  - nenhuma entrada é moeda do próprio pagamento: essas só voltam pela seção 7-A, se ele morrer;
+  - o pagamento traz devolução, e ela não é o mesmo endereço. Se fosse, a taxa poderia ser cobrada sem fim;
+  - a saída vai para a devolução, com a soma menos 0,01% (`soma / 10.000`, para baixo, sem mínimo).
+- Se a devolução receber mais de uma moeda, o dono gasta uma e as outras saem pela devolução do novo pagamento.
+- **Tamanho medido:** 1.311 bytes para um depósito, 9.693 para 255.
+- **Limites conhecidos:**
+  - pagamento de versão 1, ou de versão 2 sem o campo, não tem devolução: o segundo depósito fica preso, como hoje;
+  - quem tiver os bytes do pagamento pode enviar a recuperação no lugar do dono, inteira ou por partes. O valor só vai
+    para a devolução; por partes, custa ao dono mais recuperações de 0,01%.
 
 ## 8. Estado dos nós
 
@@ -234,6 +258,7 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - todo pagamento com moeda de uso único leva devolução. A chave dela sai da semente e do pagamento, como a do troco, com
     o nome `blokun/devolucao/v1`: as 17 palavras a acham na cadeia. Só repete a assinatura antiga, e só se o corpo
     guardado tiver exatamente o txid que a chave assinou;
+  - num endereço de uso único com várias moedas, paga com a maior: 1 kostab mandado para lá não gasta a chave;
   - antes de assinar, recusa destino raiz cheio (contando a fila de pagamentos) e valor abaixo do mínimo dos nós;
   - moeda de raiz que já assinou nunca some do saldo: aparece como travada, se dá para destravar, ou aguardando, se o pagamento
     ainda pode entrar. Guarda o corpo (público) de cada gasto até 1.000 confirmações;
@@ -275,12 +300,12 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 Código que falta:
 
 - [x] Moeda de uso único presa quando o destino enche: devolução, versão 4 (`tests/raiz-devolucao.test.mjs`)
-- [ ] **Decisão:** segunda moeda num endereço de uso único cuja chave já assinou. Hoje e na proposta, ela fica presa
+- [x] Segundo depósito num endereço de uso único cuja chave já assinou: versão 5 (`tests/raiz-segundo.test.mjs`)
 - [x] Telas da carteira: endereço fixo, pagar para raiz, aviso "ainda procurando", moedas para recuperar, nos quatro
       idiomas (`src/ui/raizes.js`; teste em navegador: `sim/telas-raiz.mjs`)
 - [ ] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`
 - [ ] Nó (`blokund`): receber, sacar e conferir com raiz
-- [ ] Explorador e transparência: mostrar raízes, versões 2 e 3
+- [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
 - [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)
 
 Testes que faltam:
