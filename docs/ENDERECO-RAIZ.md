@@ -163,7 +163,16 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - a carteira troca a principal quando metade da fila da coinbase foi usada, cerca de 114 dias recebendo em todo
     bloco;
   - a taxa de 2% vai para a primeira raiz da taxa com chave livre; sem nenhuma, para a lista da taxa de hoje;
-  - se nenhuma raiz da janela puder receber, o bloco sai solo para quem o achou, sem erro.
+  - quando as raízes de um minerador chegam perto do fim, ele volta para a lista de endereços de uso único e continua
+    na pool. Se também não houver endereços, pausa e avisa, como hoje. Assim o autor de uma parte sempre tem onde
+    receber, e o caso "ninguém pode receber" não acontece.
+- **Minerador** (não guarda segredo; só lê o `enderecos.txt` da carteira):
+  - cada raiz é uma linha `# raiz <endereço>`, na ordem de criação. Versões antigas leem como comentário e seguem com
+    os endereços comuns;
+  - a principal e a reserva da vez saem só da cadeia: primeiro as raízes com menos da metade usada, depois as metades
+    que sobraram. Nada é guardado, então dois aparelhos com o mesmo arquivo escolhem igual e a versão antiga continua
+    abrindo a pasta `dados`;
+  - quem minera sozinho sinaliza com `Blokun /raiz1/`, só se os parâmetros da rede já trazem a proposta.
   - **regra 3** (`src/pool/regra.js`, sem data): a partir de uma altura escolhida pelo Batista, a coinbase da parte é
     `"BKP1" ‖ SHA-256(meta) ‖ "/raiz1/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
     atualizar até lá fica fora da divisão da pool até atualizar;
@@ -191,8 +200,9 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 - [x] Matemática da raiz (`src/core/raiz.js`) e regras do consenso (`tx.js`, `chain.js`), desligadas em todas as redes
 - [x] Carteira: receber, pagar, recuperar e destravar (`src/core/keys.js`), sem as telas
 - [x] Pool: lista de raízes, índice de chaves e regra 3 sem data (`src/pool`)
-- [ ] Bloco solo quando o próprio autor não tem raiz livre (entra com o minerador; hoje a pool só recusa o molde)
-- [ ] Telas da carteira, minerador, relay e nó
+- [x] Minerador: raízes no `enderecos.txt`, escolha pela cadeia, sinal de quem minera sozinho
+- [ ] Raízes da taxa (`TAXA_RAIZES`), geradas pelo Batista antes da ativação
+- [ ] Telas da carteira (inclusive criar as raízes de 65.536 e baixar o arquivo), relay e nó
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
       (igual do bloco 1 ao 1.876, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)

@@ -276,6 +276,9 @@ blk1afp2eer53dbwsy3lvtiavkolxumaloelrmxorjnkuudhhw3x5otmlsfeiixa
   { texto: TAXA_CARTEIRA_001, impressao: TAXA_CARTEIRA_001_IMPRESSAO },
 ];
 
+/** Endereço Raiz: raízes da taxa, em ordem, geradas pelo Batista antes da ativação. Vazio = segue a lista acima. */
+export const TAXA_RAIZES = [];
+
 /** Todas as partes da lista, em ordem de uso: [texto, impressão]. */
 export const TAXA_PARTES = () => [[TAXA_LISTA, TAXA_IMPRESSAO], ...TAXA_CONTINUACOES.map((c) => [c.texto, c.impressao])];
 /** Texto de todos os endereços, em ordem (para painéis e ferramentas que só leem). */

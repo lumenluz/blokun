@@ -48,6 +48,8 @@ try {
   await new Promise((r) => setTimeout(r, 2500));
   const lista = [];
   for (let i = 0; i < 100; i++) lista.push(await addressToText(new Uint8Array(createHash('sha256').update('teste-gpu' + i).digest())));
+  // com o Endereço Raiz desligado, as linhas de raiz são lidas e não mudam nada
+  for (const n of ['a', 'b']) lista.unshift('# raiz ' + await addressToText(new Uint8Array(createHash('sha256').update('raiz ' + n).digest()), 5));
   writeFileSync(join(miner, 'enderecos.txt'), lista.join('\n') + '\n');
 
   const honesto = await rodar('honesto', (o) => (o.match(/Bloco encontrado pela pool/g) || []).length >= 2, 240_000);
@@ -61,7 +63,7 @@ try {
   assert.equal(mentiroso.partes, 0, 'nenhum resultado falso virou parte');
   console.log(`✓ motor mentiroso: ${mentiroso.ignoradas} resultados falsos barrados no minerador, 0 enviados`);
 
-  const reserved = await Promise.all(lista.map(async addr => toHex(await addressFromText(addr))));
+  const reserved = await Promise.all(lista.filter((l) => !l.startsWith('#')).map(async addr => toHex(await addressFromText(addr))));
   const esgotado = await rodar('honesto', o => /pool pausada/i.test(o) && /\b0 H\/s/.test(o), 40_000, { reserved });
   assert.match(esgotado.out, /Endereços restantes: 0/);
   assert.match(esgotado.out, /\[ ATENÇÃO \] Pool pausada/);

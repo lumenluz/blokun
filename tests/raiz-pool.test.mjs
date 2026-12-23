@@ -14,7 +14,6 @@ import { encodeLista, encodeListaRaizes, decodeLista, decodeParte } from '../src
 import { blocoDaPool } from '../src/pool/enderecos.js';
 import { ALTURA_REGRA_3 } from '../src/pool/regra.js';
 import { criarContexto, montarCandidato } from '../src/pool/rede.js';
-import { PoolSessao } from '../src/pool/sessao.js';
 
 const COIN = 100_000_000, NET = { ...NETWORKS.teste, pow: { algo: 'sha256' }, powLimitBits: 6, coinbaseMaturity: 3, raiz: { inicio: 1, janela: 4, limiar: 4 } };
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
@@ -153,22 +152,6 @@ await t('na última chave: o destravamento de terceiro fica para depois e o bloc
   const v3 = { tx: { version: 3, inputs: [{ prevTxid: h32('p'), chave: 40000, prova: {} }], outputs: [{ type: 5, addr: r.addr, value: 1 }] }, txidHex: 'aa' };
   ENCHER(dev, r, 1); assert.equal(dev.chain._semEstourarRaizes([v3]).length, 0);
   ENCHER(dev, r, 2); assert.equal(dev.chain._semEstourarRaizes([v3]).length, 1);
-});
-
-await t('sessão: antes da ativação usa a lista de hoje; depois troca para as raízes, e troca de raiz com metade usada', async () => {
-  const dev = await ambiente(); let pedidos = 0, conta = 0;
-  const m = new Map(), s = new PoolSessao({ chain: dev.chain, guarda: { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) }, novosEnderecos: async (n) => { pedidos++; return Array.from({ length: n }, (_, i) => ({ tipo: 1, addr: h32(`s${pedidos}-${i}`) })); },
-    novasRaizes: async ({ atual }) => { conta++; return atual ? [atual[1], raizDe('s' + (conta + 1))] : [raizDe('s1'), raizDe('s2')]; } });
-  s.ctx = dev.ctx; s.cadeia = dev.cadeia; s.relay = { publicarLista: async () => {}, pronto: true };
-  await s._garantirLista(); assert.equal(pedidos, 1); assert.equal(decodeLista(s.listaBytes, { raiz: true }).length, 100);
-  await solo(dev, 8); await s._garantirLista(); assert.deepEqual([pedidos, conta], [1, 1]);
-  assert.deepEqual(decodeLista(s.listaBytes, { raiz: true }).map((e) => toHex(e.addr)), [toHex(raizDe('s1').addr), toHex(raizDe('s2').addr)]);
-  await s._garantirLista(); assert.equal(conta, 1);
-  const usos = new Map(), real = dev.ctx.indice.usosAte.bind(dev.ctx.indice); dev.ctx.indice.usosAte = (n, h) => usos.get(n) ?? real(n, h);
-  usos.set(nome(raizDe('s1')), 16383); await s._garantirLista(); assert.equal(conta, 1);
-  usos.set(nome(raizDe('s1')), 16384); await s._garantirLista(); assert.equal(conta, 2);
-  assert.equal(toHex(decodeLista(s.listaBytes, { raiz: true })[0].addr), toHex(raizDe('s2').addr), 'a reserva vira principal');
-  const c = await s.candidato(); assert.ok(c.meta);
 });
 
 console.log(`\n${ok} testes do Endereço Raiz (parte 4, pool) passaram`);

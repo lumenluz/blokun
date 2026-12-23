@@ -144,6 +144,9 @@ export function sighashRaiz(txid, indiceEntrada, txidGasto, indiceGasto, tipo, e
 /** Taxa do destravamento (seção 7): 0,01% do valor, arredondado para baixo, sem mínimo. Valor em kostab. */
 export const taxaDestravar = (valor) => Math.floor(valor / 10_000);
 
+/** Texto da coinbase de quem minera sozinho: sinaliza só se os parâmetros da rede já trazem a proposta. */
+export const textoDoBloco = (net) => net.raiz ? `Blokun ${SINAL_RAIZ}` : 'Blokun';
+
 /**
  * Estado da ativação para validar o bloco na altura `altura` (seção 9).
  * textoCoinbase(h) devolve o texto da coinbase do bloco h da cadeia em que se está validando.
