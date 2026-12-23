@@ -87,7 +87,7 @@ async function check(ev, pool = false, leitor = null) {
     // O índice do relay publicado confere encadeamento e prova de trabalho depois desta checagem.
     const h = tag(ev, 'h');
     if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
-  } else if (raiz && (bytes[0] === 2 || bytes[0] === 3)) {
+  } else if (raiz && bytes[0] > 1) { // versões novas: o leitor da rede decide quais existem
     const erro = await leitor.pagamento(bytes, x);
     if (erro) return 'invalid: ' + erro;
   } else {

@@ -70,9 +70,9 @@ try {
   const cheia = await criarRaiz(new Uint8Array(32).fill(7), 3), r3 = { tipo: 3, endereco: cheia.endereco };
   for (const [i, q] of [[2, 254], [3, 254]]) await minerar(c, { txs: [(await pagar([ms[i]], Array.from({ length: q }, () => saidaRaiz(r3, 1000)).concat([{ value: 50 * COIN - q * 1000, addr: (await chave(60 + i)).addr }]))).bytes] });
   await minerar(c, { txs: [(await pagar([ms[4]], [saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), { value: 50 * COIN - 3000, addr: (await chave(66)).addr }])).bytes] });
-  // 27 só cabe nas moedas de raiz de A (30), não no troco comum (25). Com moeda comum, o valor ainda se perderia: ver a especificação.
+  // 40 precisa das duas moedas de A: a de raiz (30) volta pelo destravamento e a comum (quase 25), pela devolução, num toque só.
   await minerar(c, { txs: [(await pagar([ms[6]], [saidaRaiz(a, 30 * COIN), { value: 20 * COIN, addr: (await chave(67)).addr }])).bytes] }); await vazios(c, 12); await abrirCarteira(A); await ate(async () => /^(54,99|55\b)/.test((await resumo(A)).trim()), 'A alcança a cadeia e vê o saldo novo');
-  await enviar(A, await addressToText(cheia.endereco, 3), '27'); await confirmar(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
+  await enviar(A, await addressToText(cheia.endereco, 3), '40'); await confirmar(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
   await minerar(c, { txs: [(await pagar([ms[5]], [saidaRaiz(r3, 50 * COIN)])).bytes] }); await vazios(c, 1);
   const A2 = A; await A2.goto(A2.url().split('#')[0]).catch(() => {}); await espera(1500);
   await A2.getByRole('button', { name: /entrar/i }).first().click().catch(() => {}); await espera(800); await pin(A2); await espera(2500); await abrirCarteira(A2);
@@ -80,7 +80,7 @@ try {
   await A2.evaluate(() => { globalThis.recusarEnvios = true; }); const recusa = '.raiz-texto';
   await A2.locator('.raiz-recuperar').click(); await espera(2500); assert.match(await A2.locator(recusa).innerText(), /motivo do teste/, 'a recusa fica escrita na tela'); assert.equal(await A2.locator('.raiz-recuperar').isEnabled(), true);
   await A2.evaluate(() => { globalThis.recusarEnvios = false; });
-  await A2.locator('.raiz-recuperar').click(); await ate(() => [...c.mempool.values()].some((m) => m.tx.version === 3), 'recuperação no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
+  await A2.locator('.raiz-recuperar').click(); await ate(() => [3, 4].every((v) => [...c.mempool.values()].some((m) => m.tx.version === v)), 'as duas recuperações no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
   await minerarFila(); await vazios(c, 12); const fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
 
   // só as 17 palavras

@@ -3,7 +3,6 @@
 import { toHex } from '../core/bytes.js';
 import { t } from './i18n.js';
 import { formatPaymentAmount } from './payment-locale.js';
-import { taxaDestravar } from '../core/raiz.js';
 import { h } from './dom.js';
 
 /**
@@ -75,7 +74,7 @@ export function avisoDasRaizes(ctx, cleanup) {
   const root = h('div', { class: 'raiz-aviso', hidden: true }, texto, trilho, botao);
   let ocupado = false, falha = '';
   // enviada = a recuperação ainda espera na fila; no bloco, ela sai da fila e o aviso some
-  const enviada = () => [...chain.mempool.values()].some((m) => m.tx.version === 3 && m.tx.outputs.some((o) => wallet.isMine(toHex(o.addr))));
+  const enviada = () => [...chain.mempool.values()].some((m) => m.tx.version >= 3 && m.tx.outputs.some((o) => wallet.isMine(toHex(o.addr))));
 
   async function recuperar() {
     if (ocupado || wallet.locked) return;
@@ -93,7 +92,7 @@ export function avisoDasRaizes(ctx, cleanup) {
 
   function pintar() {
     const r = ctx.raizes ?? {}, presas = ctx.balanceHidden ? [] : wallet.balance(chain).coins.travadas;
-    const total = presas.reduce((s, u) => s + u.value, 0), taxa = presas.reduce((s, u) => s + taxaDestravar(u.value), 0);
+    const total = presas.reduce((s, u) => s + u.value, 0), taxa = total ? wallet.taxaDasTravadas(chain) : 0;
     const naFila = !total && !ctx.balanceHidden && enviada(), mostrar = r.fase === 'procurando' || total > 0 || naFila;
     root.hidden = !mostrar;
     if (!mostrar) return;

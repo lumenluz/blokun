@@ -10,7 +10,7 @@
 
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
-import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR } from './tx.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR, TX_VERSION_DEVOLVER } from './tx.js';
 import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, SINAL_RAIZ, inicioFilaCoinbase, taxaDestravar } from './raiz.js';
 import { abrirEspaco, escolherPagamentos } from './fila.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
@@ -383,9 +383,25 @@ export class Chain {
     return false;
   }
 
+  /**
+   * Devolução (versão 4): motivo da recusa, ou null. O pagamento antigo morreu; vão juntas todas as moedas de uso único
+   * dele que ainda existem, para o endereço de devolução receber uma vez só; e o valor é a soma menos 0,01%.
+   */
+  _erroDaDevolucao({ corpo, inputs, outputs: [o] }, saida, filas) {
+    if (!corpo.devolucao) return 'o pagamento antigo não traz endereço de devolução';
+    if (!this._pagamentoMorreu(corpo, null, saida, filas)) return 'o pagamento que estas moedas assinaram ainda pode valer';
+    const vivas = corpo.inputs.flatMap((e, i) => { const u = e.nSigs && saida(outKey(toHex(e.prevTxid), e.prevIndex)); return u && u.chave === undefined ? [[i, u.value]] : []; });
+    if (vivas.length !== inputs.length || vivas.some(([i], n) => i !== inputs[n].posicao)) return 'a devolução precisa levar todas as moedas que sobraram';
+    const soma = vivas.reduce((s, [, v]) => s + v, 0);
+    if ((o.type ?? 1) !== corpo.devolucao.type || !bytesEqual(o.addr, corpo.devolucao.addr) || o.value !== soma - taxaDestravar(soma)) return 'destino ou valor da devolução diferente do exigido';
+    return null;
+  }
+  /** Um pai deste pagamento antigo ainda espera na fila: ele pode renascer. */
+  _podeRenascer(corpo) { return corpo.inputs.some((e) => { const h = toHex(e.prevTxid); return this.mempool.has(h) || this.pendingTx.has(h); }); }
+
   /** O mesmo, para a fila e a carteira: uma moeda que ainda pode nascer de um pagamento em espera conta como viva. */
   pagamentoMorreu(corpo, moeda) {
-    if (corpo.inputs.some((e) => { const h = toHex(e.prevTxid); return this.mempool.has(h) || this.pendingTx.has(h); })) return false;
+    if (this._podeRenascer(corpo)) return false;
     return this._pagamentoMorreu(corpo, moeda, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
   }
 
@@ -414,6 +430,7 @@ export class Chain {
     let feesBig = 0n;
     for (const t of entry.txs.slice(1)) {
       let sumInBig = 0n, daCoinbase = false, destrava = false;
+      if (t.tx.version === TX_VERSION_DEVOLVER) { const err = this._erroDaDevolucao(t.tx, get, (r) => filas.get(r) ?? raizes.get(r)); if (err) return { err }; }
       {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
@@ -782,6 +799,10 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    if (tx.version === TX_VERSION_DEVOLVER) {
+      const reason = this._podeRenascer(tx.corpo) ? 'o pagamento que estas moedas assinaram ainda pode valer' : this._erroDaDevolucao(tx, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
+      if (reason) return { status: 'inválida', txidHex, reason };
+    }
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
     const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs, tipos);
     if (err) return { status: 'inválida', txidHex, reason: err };
@@ -829,13 +850,15 @@ export class Chain {
 
   /**
    * Tira do bloco a transação que estouraria alguma raiz, e as que dependem dela: ficam para o próximo. Também o
-   * destravamento cujo pagamento antigo poderia voltar a valer com outro pagamento da fila: invalidaria o bloco inteiro.
+   * destravamento ou a devolução cujo pagamento antigo poderia voltar a valer com outro pagamento da fila: invalidaria o bloco inteiro.
    */
   _semEstourarRaizes(picked) {
     if (!this.net.raiz) return picked;
     const usadas = new Map(), fora = new Set();
     return picked.filter((m) => {
-      if (!m.tx.inputs.some((i) => fora.has(toHex(i.prevTxid))) && !(m.tx.inputs[0]?.prova?.corpo && !this.pagamentoMorreu(m.tx.inputs[0].prova.corpo, outKey(toHex(m.tx.inputs[0].prevTxid), m.tx.inputs[0].prevIndex))) && this._cabeNasFilas(m.tx, usadas)) return true;
+      const [e] = m.tx.inputs, renasce = m.tx.version === TX_VERSION_DEVOLVER ? this._podeRenascer(m.tx.corpo)
+        : !!e?.prova?.corpo && !this.pagamentoMorreu(e.prova.corpo, outKey(toHex(e.prevTxid), e.prevIndex));
+      if (!renasce && !m.tx.inputs.some((i) => fora.has(toHex(i.prevTxid))) && this._cabeNasFilas(m.tx, usadas)) return true;
       fora.add(m.txidHex);
       return false;
     });

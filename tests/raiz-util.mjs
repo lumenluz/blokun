@@ -59,8 +59,8 @@ export async function pagar(gastos, outputs) {
 }
 
 /** Transação v2. gastos: moeda simples ({k}) ou de raiz ({raiz, chave}). multi: caminhos num grupo por raiz. */
-export async function gastarRaiz(gastos, outputs, { multi = false, mexer, codificar = true } = {}) {
-  const tx = { version: 2, coinbase: null, inputs: [], outputs, grupos: [] };
+export async function gastarRaiz(gastos, outputs, { multi = false, devolucao = null, mexer, codificar = true } = {}) {
+  const tx = { version: 2, coinbase: null, inputs: [], outputs, devolucao, grupos: [] };
   for (const g of gastos) {
     tx.inputs.push(g.raiz ? { ...mapaDeEntrada(g), chave: g.chave, nos: multi ? null : g.raiz.caminho(g.chave), sigs: [new Uint8Array(1120)] } : { ...mapaDeEntrada(g), sigs: [new Uint8Array(1120)] });
   }
@@ -83,6 +83,14 @@ export async function destravar(moeda, orfa, n = 0, mexer) {
     inputs: [{ ...mapaDeEntrada(moeda), chave: moeda.chave, prova: { txid: fromHex(orfa.id), indice: n, gastoTxid: e.prevTxid, gastoIndice: e.prevIndex, sig: e.sigs[0], nos: r.caminho(moeda.chave), morta } }],
     outputs: [{ value: moeda.value - taxaDestravar(moeda.value), type: r.tipo, addr: r.endereco }],
   };
+  mexer?.(tx);
+  return { tx, bytes: encodeTx(tx), id: toHex(await txidOf(tx)) };
+}
+
+/** Transação v4: devolve as moedas de uso único `moedas` (na ordem do pagamento morto) ao endereço que ele trazia. */
+export async function devolver(morto, moedas, mexer) {
+  const posicao = (m) => morto.tx.inputs.findIndex((e) => toHex(e.prevTxid) === m.txid && e.prevIndex === m.idx), soma = moedas.reduce((s, m) => s + m.value, 0);
+  const tx = { version: 4, coinbase: null, morta: encodeTx(morto.tx, false), inputs: moedas.map((m) => ({ ...mapaDeEntrada(m), posicao: posicao(m), sigs: morto.tx.inputs[posicao(m)].sigs })), outputs: [{ value: soma - taxaDestravar(soma), ...(morto.tx.devolucao ?? { type: 1, addr: new Uint8Array(32) }) }] };
   mexer?.(tx);
   return { tx, bytes: encodeTx(tx), id: toHex(await txidOf(tx)) };
 }

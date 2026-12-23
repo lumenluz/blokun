@@ -199,7 +199,7 @@ await test('moeda parada: o pagamento que ela assinou nunca mais vale, e o dono 
     recusado(await minerar(c, { txs: [T.bytes] }), /chave|inexistente/);
     const tenta = async (motivo, mexer) => recusado(await minerar(c, { txs: [(await destravar(a, T, 1, mexer)).bytes] }), motivo), p = (t) => t.inputs[0].prova;
     await tenta(/ainda pode valer/, (t) => { p(t).morta = null; });
-    await tenta(/não é o que a chave assinou/, (t) => { p(t).morta = p(t).morta.slice(); p(t).morta[p(t).morta.length - 1] ^= 1; });
+    await tenta(/não é o que a chave assinou/, (t) => { p(t).morta = p(t).morta.slice(); p(t).morta[p(t).morta.length - 2] ^= 1; });
     await tenta(/não é o que a chave assinou/, (t) => { p(t).morta = encodeTx({ version: 2, coinbase: null, grupos: [], inputs: [{ prevTxid: fromHex(a.txid), prevIndex: a.idx, chave: 0, nos: [], sigs: [new Uint8Array(1120)] }], outputs: [{ value: 1, addr: new Uint8Array(32) }] }, false); });
     await tenta(/prova|não é o que/, (t) => { p(t).indice = 0; });
     await tenta(/valor do destravamento/, (t) => { t.outputs[0].value += 1; });

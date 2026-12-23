@@ -65,7 +65,7 @@ da coinbase continua valendo para as moedas da coinbase.
 ## 6. Gastar uma moeda de raiz · transação versão 2
 
 ```
-TX v2 = versão u8 (=2) | nEntradas u8 | entradas | nSaídas u8 | saídas | nGrupos u8 | grupos
+TX v2 = versão u8 (=2) | nEntradas u8 | entradas | nSaídas u8 | saídas | devolução | nGrupos u8 | grupos
 entrada (tipo de entrada u8 no início):
   1 = simples  : txid(32) | índice u8 | assinatura (1.120)
   2 = 2FA      : txid(32) | índice u8 | assinatura A (1.120) | assinatura B (1.120)
@@ -73,7 +73,10 @@ entrada (tipo de entrada u8 no início):
   4 = raiz, nós no grupo : txid(32) | índice u8 | chave u32 | assinatura (1.120)
 grupo (multiprova) = tipo u8 | endereço(32) | nNós u16 | nós (32 cada)
 saída = igual à versão 1
+devolução = tipo u8 (0 = nenhuma, 1 ou 2) | endereço(32), se o tipo não for 0
 ```
+
+- A **devolução** entra no txid, então toda assinatura a cobre. Para que serve: seção 7-A.
 
 - **txid** = SHA-256 da transação sem assinaturas, nós e grupos. Quem não tem a chave consegue trocar caminho por
   multiprova, mas nunca muda o txid, os valores nem os destinos.
@@ -134,6 +137,37 @@ TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
   a taxa de 0,01% e refazer o pagamento; o valor volta sempre para o mesmo endereço. A carteira evita misturar.
 - **Quem monta o bloco** deixa para depois o destravamento cujo pagamento antigo depende de algo que está na fila:
   se esse pai entrasse antes no mesmo bloco, o bloco inteiro seria inválido.
+
+## 7-A. Devolução · transação versão 4
+
+Aprovada em 23/12/2026. Uma moeda de **uso único** que assinou um pagamento morto não pode assinar outro. A devolução a
+leva ao endereço que o dono já tinha assinado naquele pagamento.
+
+```
+TX v4 = versão u8 (=4) | nEntradas u8 | posições (u8 cada) | nCorpo u16 | corpo do pagamento antigo |
+        assinaturas (1.120 cada; duas por moeda 2FA) | nSaídas u8 (=1) | saída
+forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | saída
+```
+
+- As entradas são posições no corpo, em ordem crescente e sem repetir. As assinaturas são as do pagamento antigo:
+  mensagem de hoje, com o txid dele e a posição da moeda nele. Ninguém assina nada novo.
+- **Válida se**, no ponto do bloco em que está:
+  - o corpo traz endereço de devolução;
+  - o pagamento **morreu**, pela regra da seção 7;
+  - vão juntas **todas** as moedas de uso único dele que ainda existem. Sem isso, qualquer um partiria a devolução em
+    várias moedas no mesmo endereço de uso único, e só uma poderia ser gasta;
+  - a saída vai para o endereço de devolução, com a soma menos 0,01% (`soma / 10.000`, para baixo, sem mínimo);
+  - recompensa de mineração já passou pela maturidade dela.
+- A moeda nova pode ser gasta na hora. Num pagamento misto, a parte de raiz volta pela seção 7, em qualquer ordem.
+- Só tipos 1 e 2 servem de devolução: não têm fila, então ninguém os enche.
+- **Custo:** 34 bytes a mais num pagamento de uma moeda (medido: 1.273 contra 1.239).
+- Quem monta o bloco e a fila de pagamentos adiam a devolução se um pai do pagamento antigo ainda espera na fila.
+- **Limites conhecidos:**
+  - pagamento de versão 1, ou de versão 2 sem o campo, não tem devolução;
+  - vale aqui a mesma exceção da seção 7: se uma moeda do pagamento saiu da cadeia ou ainda não confirmou, um minerador
+    pode devolver as outras antes de ela voltar. O dono perde 0,01% e refaz o pagamento;
+  - se depois disso a moeda que faltava voltar, uma segunda devolução cai no mesmo endereço de uso único, que só pode
+    assinar uma vez. Está em aberto na seção 11.
 
 ## 8. Estado dos nós
 
@@ -196,7 +230,10 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes. Junta as moedas maduras da menor para a maior,
     empate pela referência. Se 40 moedas pequenas não bastam, começa pelas maiores;
   - usa um tipo de moeda só, sempre que basta: primeiro as de uso único, depois as de raiz, e só então misturadas. Se um
-    pagamento nunca mais valer, as de raiz se recuperam, e as de uso único não, como hoje;
+    pagamento nunca mais valer, as de raiz voltam pelo destravamento e as de uso único, pela devolução;
+  - todo pagamento com moeda de uso único leva devolução. A chave dela sai da semente e do pagamento, como a do troco, com
+    o nome `blokun/devolucao/v1`: as 17 palavras a acham na cadeia. Só repete a assinatura antiga, e só se o corpo
+    guardado tiver exatamente o txid que a chave assinou;
   - antes de assinar, recusa destino raiz cheio (contando a fila de pagamentos) e valor abaixo do mínimo dos nós;
   - moeda de raiz que já assinou nunca some do saldo: aparece como travada, se dá para destravar, ou aguardando, se o pagamento
     ainda pode entrar. Guarda o corpo (público) de cada gasto até 1.000 confirmações;
@@ -237,9 +274,8 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 
 Código que falta:
 
-- [ ] **Bloqueia a ativação:** moeda de uso único presa. Se ela paga uma raiz que enche antes do bloco, a chave já
-      assinou, o pagamento nunca mais vale, e o destravamento só cobre moeda de raiz. Provocar isso custa 1 kostab por
-      chave que falta, a quem minera o bloco. Medido em 23/12/2026: 50 BLUN perdidos com 256 kostab
+- [x] Moeda de uso único presa quando o destino enche: devolução, versão 4 (`tests/raiz-devolucao.test.mjs`)
+- [ ] **Decisão:** segunda moeda num endereço de uso único cuja chave já assinou. Hoje e na proposta, ela fica presa
 - [x] Telas da carteira: endereço fixo, pagar para raiz, aviso "ainda procurando", moedas para recuperar, nos quatro
       idiomas (`src/ui/raizes.js`; teste em navegador: `sim/telas-raiz.mjs`)
 - [ ] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`
