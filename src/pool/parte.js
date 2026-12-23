@@ -6,7 +6,7 @@
 import { concatBytes, bytesEqual, u16be, u32be, readU16be, readU32be, textEncoder } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { HEADER_BYTES, decodeHeader } from '../core/block.js';
-import { decodeTx } from '../core/tx.js';
+import { decodeTx, KNOWN_ADDR_TYPES } from '../core/tx.js';
 
 export const PARTE_VERSAO = 1;
 export const META_VERSAO = 2;            // v2: a meta traz a raiz da lista de endereços do minerador
@@ -29,7 +29,7 @@ export function encodeLista(enderecos) {
   if (!enderecos.length || enderecos.length > LISTA_MAX) throw new Error('Lista precisa ter de 1 a 255 endereços');
   const vistos = new Set();
   for (const e of enderecos) {
-    if (!(e.addr instanceof Uint8Array) || e.addr.length !== 32 || !Number.isInteger(e.tipo) || e.tipo < 1 || e.tipo > 255) throw new Error('Lista: endereço inválido');
+    if (!(e.addr instanceof Uint8Array) || e.addr.length !== 32 || !KNOWN_ADDR_TYPES.has(e.tipo)) throw new Error('Lista: endereço inválido');
     const k = e.tipo + ':' + e.addr.join(',');
     if (vistos.has(k)) throw new Error('Lista: endereço repetido');
     vistos.add(k);
