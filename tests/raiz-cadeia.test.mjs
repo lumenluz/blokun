@@ -249,6 +249,26 @@ await test('destravamento: recompensa imatura espera os 100 blocos dela, e a moe
   assert.equal(moedasDaRaiz(c, R)[0].chave, 513);
 });
 
+await test('destravamento com a fila cheia: usa a outra metade, nas duas direções; pagamento comum continua sem poder', async () => {
+  const k = `3:${toHex(R.endereco)}`, falso = async (m) => destravar(m, await gastarRaiz([{ ...m, txid: '11'.repeat(32) }], [await simples(160, 1)]));
+  // da fila comum cheia para a metade da coinbase
+  const c = await ativa(), g = await moedaSimples(c, 170), h = await moedaSimples(c, 171); await vazios(c, 3); aceito(await minerar(c, { txs: [(await pagar([g], [saidaRaiz(R, 20 * COIN), saidaRaiz(R, 30 * COIN)])).bytes] }));
+  const [m, n] = moedasDaRaiz(c, R), d = await falso(m), d2 = await falso(n); c.raizes.set(k, { comum: 511, coinbase: 7 });
+  aceito(await minerar(c, { txs: [d.bytes, d2.bytes], cb: [saidaRaiz(R, 50 * COIN)] })); // a 1ª pega a última comum; a 2ª e a recompensa, a outra metade
+  const por = (id) => moedasDaRaiz(c, R).find((x) => x.txid === id); assert.equal(por(d.id).chave, 511); assert.equal(por(d2.id).chave, 512 + 7); assert.equal(moedasDaRaiz(c, R).at(-1).chave, 512 + 8);
+  assert.deepEqual(c.raizes.get(k), { comum: 512, coinbase: 9 });
+  recusado(await minerar(c, { txs: [(await pagar([h], [saidaRaiz(R, 50 * COIN)])).bytes] }), /raiz cheia/);
+  await vazios(c, 12); const v = por(d2.id); aceito(await minerar(c, { txs: [(await gastarRaiz([v], [await simples(172, v.value)])).bytes] }));
+  // as duas cheias: não há chave
+  const w = por(d.id), dw = await falso(w); c.raizes.set(k, { comum: 512, coinbase: 512 }); recusado(await minerar(c, { txs: [dw.bytes] }), /raiz cheia/);
+  // da metade da coinbase cheia para a comum
+  const e = await nova({ ...NET, coinbaseMaturity: 3 }); await vazios(e, ATIVA_EM - 1); aceito(await minerar(e, { cb: [saidaRaiz(R, 50 * COIN)] })); await vazios(e, 4);
+  const [r] = moedasDaRaiz(e, R), dr = await falso(r); e.raizes.set(k, { comum: 5, coinbase: 512 }); aceito(await minerar(e, { txs: [dr.bytes] })); assert.equal(moedasDaRaiz(e, R)[0].chave, 5);
+  // quem monta o bloco: nunca toma a última chave da coinbase
+  const { tx } = d2, item = { tx, txidHex: 'aa' }; c.raizes.set(k, { comum: 512, coinbase: 511 }); assert.equal(c._semEstourarRaizes([item]).length, 0); c.raizes.set(k, { comum: 512, coinbase: 510 }); assert.equal(c._semEstourarRaizes([item]).length, 1); assert.equal(c._semEstourarRaizes([item, item]).length, 1);
+  c.raizes.set(k, { comum: 511, coinbase: 511 }); assert.equal(c._semEstourarRaizes([item, item]).length, 1, 'a 1ª fecha a comum; a 2ª iria para a última da coinbase'); c.raizes.set(k, { comum: 511, coinbase: 0 }); assert.equal(c._semEstourarRaizes([item, item]).length, 2);
+});
+
 await test('fila de pagamentos: mínimo dos nós, imatura, chave errada, e o que ela aceita entra em bloco válido', async () => {
   const c = await nova();
   const m = await moedaSimples(c, 200), m2 = await moedaSimples(c, 201); await vazios(c, 3);

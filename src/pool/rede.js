@@ -90,19 +90,18 @@ export class IndicePagos {
     for (; h < best.length; h++) {
       const e = this.chain.entries.get(best[h]);
       for (const t of e.txs) for (const o of t.tx.coinbase ? t.tx.outputs : []) {
-        if (TIPOS_RAIZ.has(o.type)) { this._usar(o, h); continue; } // raiz: conta toda saída, porque toda saída gasta uma chave
+        if (TIPOS_RAIZ.has(o.type)) { this._usar(`${o.type}:${toHex(o.addr)}`, h); continue; } // raiz: conta toda saída, porque toda saída gasta uma chave
         if (BigInt(o.value) < PAGAMENTO_MINIMO) continue;
         const k = chaveEnd(o.type, o.addr);
         if (!this.primeira.has(k)) this.primeira.set(k, h);
       }
-      // o destravamento de uma recompensa também gasta uma chave da mesma fila
-      for (const { tx } of e.txs) if (tx.version === 3 && tx.inputs[0].chave >= inicioFilaCoinbase(tx.outputs[0].type)) this._usar(tx.outputs[0], h);
+      // destravamentos que gastaram chave dessa metade (a cadeia anota ao aplicar o bloco)
+      for (const k of e.naCoinbase ?? []) this._usar(k, h);
       this.hexEm[h] = best[h];
     }
   }
 
-  _usar(o, h) {
-    const k = `${o.type}:${toHex(o.addr)}`;
+  _usar(k, h) {
     if (!this.usos.has(k)) this.usos.set(k, []);
     this.usos.get(k).push(h);
   }

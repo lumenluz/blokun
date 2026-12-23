@@ -15,6 +15,8 @@ import { blocoDaPool } from '../src/pool/enderecos.js';
 import { ALTURA_REGRA_3 } from '../src/pool/regra.js';
 import { criarContexto, montarCandidato } from '../src/pool/rede.js';
 
+import { ATIVA_EM, destravar, gastarRaiz, minerar, moedasDaRaiz, moedaSimples, nova as novaCadeia, pagar, saidaRaiz, vazios } from './raiz-util.mjs';
+const aceitar = (r) => assert.equal(r.status, 'aceito', r.reason);
 const COIN = 100_000_000, NET = { ...NETWORKS.teste, pow: { algo: 'sha256' }, powLimitBits: 6, coinbaseMaturity: 3, raiz: { inicio: 1, janela: 4, limiar: 4 } };
 const h32 = (s) => new Uint8Array(createHash('sha256').update(String(s)).digest());
 let ok = 0;
@@ -143,8 +145,11 @@ await t('índice das chaves: igual ao da cadeia em cada altura, acompanha reorga
   const lado = { ...dev, chain: outro, now: dev.now }; await solo(lado, 4); dev.now = lado.now;
   for (let h = topo - 1; h <= outro.height; h++) await dev.chain.addBlock(outro.entryAt(h).bytes);
   assert.equal(dev.chain.tipHex, outro.tipHex); assert.equal(dev.ctx.indice.usosAte(nome(raizDe('taxa 1')), dev.chain.height), 3);
-  const { indice } = criarContexto(dev.op); const falsa = { best: ['x'], entries: new Map([['x', { txs: [{ tx: { coinbase: null, version: 3, inputs: [{ chave: 40000 }], outputs: [{ value: 5, type: 5, addr: h32('d') }] } }, { tx: { coinbase: null, version: 3, inputs: [{ chave: 7 }], outputs: [{ value: 5, type: 5, addr: h32('e') }] } }] }]]) };
-  indice.chain = falsa; assert.equal(indice.usosAte(`5:${toHex(h32('d'))}`, 0), 1); assert.equal(indice.usosAte(`5:${toHex(h32('e'))}`, 0), 0);
+  // destravamento: vale a fila em que a moeda nova entrou de verdade, não a da antiga
+  const c = await novaCadeia(); await vazios(c, ATIVA_EM - 1); const R = await criarRaiz(h32('indice'), 3), m = await moedaSimples(c, 1); await vazios(c, 3); aceitar(await minerar(c, { txs: [(await pagar([m], [saidaRaiz(R, 20e8), saidaRaiz(R, 30e8)])).bytes] }));
+  const { indice } = criarContexto({ ...dev.op, chain: c }), n = `3:${toHex(R.endereco)}`; assert.equal(indice.usosAte(n, c.height), 0); c.raizes.set(n, { comum: 511, coinbase: 0 });
+  const v = []; for (const x of moedasDaRaiz(c, R)) v.push((await destravar(x, await gastarRaiz([{ ...x, txid: '11'.repeat(32) }], [{ value: 1, addr: h32('z') }]))).bytes);
+  aceitar(await minerar(c, { txs: v })); assert.equal(indice.usosAte(n, c.height), 1); assert.equal(c.raizes.get(n).coinbase, 1);
 });
 
 await t('na última chave: o destravamento de terceiro fica para depois e o bloco da pool continua válido', async () => {

@@ -124,7 +124,8 @@ TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
   - se a moeda veio da coinbase, já passou pela maturidade de 100 blocos. Sem isso, destravar seria um atalho para
     gastar a recompensa antes da hora. A maturidade de 12 blocos não é exigida para destravar.
 - **Efeito:** a moeda é consumida, e a saída vira uma moeda nova na próxima chave da **mesma fila** de onde a
-  moeda veio. A maturidade recomeça.
+  moeda veio. Se essa fila está cheia, na próxima chave da outra metade da mesma raiz. Só o destravamento pode cruzar
+  as filas. Com as duas cheias, é inválido. A maturidade recomeça.
 - **Taxa:** `valor / 10.000`, arredondado para baixo, sem mínimo. É taxa de transação comum e fica com quem
   minera. Quem envia a prova não escolhe a taxa, então não consegue desviar valor.
 - **Tamanho:** 1.269 + 32·h bytes, ou seja, 1.589 bytes numa raiz de 1.024, mais o corpo, quando houver.
@@ -256,7 +257,7 @@ Testes que faltam:
 Decisões do Batista:
 
 - [x] Moeda parada: recuperada pelo destravamento, com prova de que o pagamento antigo morreu (23/12/2026)
-- [ ] Destravamento quando a própria raiz está cheia: hoje não há próxima chave na fila, e a moeda não sai
+- [x] Destravamento com a fila cheia: usa a outra metade da mesma raiz (23/12/2026)
 - [ ] Raízes da taxa (`TAXA_RAIZES`), geradas na carteira dele
 - [ ] Altura de início `S`
 - [ ] Altura da regra 3 da pool, junto com `REGRA_POOL = 3` e o aviso de atualização

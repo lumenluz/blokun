@@ -393,11 +393,15 @@ export class Chain {
     const added = new Map(), removed = new Set();
     const filas = new Map(); // filas de raiz mexidas neste bloco
     /** Moeda que a saída cria. Numa raiz, a cadeia dá a próxima chave da fila; { err } se não couber. */
-    const moeda = (o, coinbase, filaCoinbase = coinbase) => {
+    const naCoinbase = []; // raízes em que um destravamento gastou chave da metade da coinbase (índice da pool)
+    const moeda = (o, coinbase, { filaCoinbase = coinbase, destrava = false } = {}) => {
       const u = { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase };
       if (!TIPOS_RAIZ.has(o.type)) return u;
       if (o.value <= 0) return { err: 'saída sem valor para uma raiz' };
       const k = `${o.type}:${u.addrHex}`, f = filas.get(k) ?? raizes.get(k) ?? SEM_FILAS, metade = inicioFilaCoinbase(o.type);
+      // Destravamento com a fila da moeda cheia: usa a outra metade, para a moeda nunca ficar presa por falta de chave.
+      if (destrava && (filaCoinbase ? f.coinbase : f.comum) >= metade) filaCoinbase = !filaCoinbase;
+      if (destrava && filaCoinbase) naCoinbase.push(k);
       const n = filaCoinbase ? f.coinbase : f.comum;
       if (n >= metade) return { err: 'raiz cheia' };
       filas.set(k, filaCoinbase ? { ...f, coinbase: n + 1 } : { ...f, comum: n + 1 });
@@ -409,7 +413,7 @@ export class Chain {
     const maxSupBig = BigInt(this.net.maxSupply);
     let feesBig = 0n;
     for (const t of entry.txs.slice(1)) {
-      let sumInBig = 0n, daCoinbase = false;
+      let sumInBig = 0n, daCoinbase = false, destrava = false;
       {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
@@ -424,7 +428,8 @@ export class Chain {
               if (o.type !== u.type || !bytesEqual(o.addr, u.addr)) return { err: 'destino do destravamento diferente da raiz da moeda' };
               if (o.value !== u.value - taxaDestravar(u.value)) return { err: 'valor do destravamento diferente do exigido' };
               if (inp.prova.corpo && !this._pagamentoMorreu(inp.prova.corpo, k, get, (r) => filas.get(r) ?? raizes.get(r))) return { err: 'o pagamento que esta moeda assinou ainda pode valer' };
-              daCoinbase = u.chave >= inicioFilaCoinbase(u.type); // a moeda nova fica na mesma fila
+              destrava = true;
+              daCoinbase = u.chave >= inicioFilaCoinbase(u.type); // a moeda nova fica na mesma fila, se houver chave
             }
           }
           removed.add(k);
@@ -442,7 +447,7 @@ export class Chain {
       feesBig += sumInBig - sumOutBig;
       if (feesBig > maxSupBig) return { err: 'soma de taxas fora do limite' };
       for (const [i, o] of t.tx.outputs.entries()) {
-        const u = moeda(o, false, daCoinbase);
+        const u = moeda(o, false, { filaCoinbase: daCoinbase, destrava });
         if (u.err) return u;
         added.set(outKey(t.txidHex, i), u);
       }
@@ -462,6 +467,7 @@ export class Chain {
       if (u.chave !== undefined) { const k = `${u.type}:${u.addrHex}`; if (pagas.has(k)) return { err: 'duas saídas para a mesma raiz na coinbase' }; pagas.add(k); }
       added.set(outKey(cb.txidHex, i), u);
     }
+    entry.naCoinbase = naCoinbase; // só depende do ramo do bloco
     const fees = Number(feesBig);
     const cbOut = Number(cbOutBig);
     return {
@@ -798,12 +804,19 @@ export class Chain {
 
   /**
    * As saídas (ou a moeda nova de um destravamento) cabem nas filas das raízes, contando `usadas` ('fila' → chaves já
-   * reservadas neste bloco)? Se couberem, reserva. Só olha as filas comuns e, no destravamento, a fila da moeda.
+   * reservadas neste bloco)? Se couberem, reserva. Só olha as filas comuns e, no destravamento, a fila da moeda ou, se
+   * ela encheu, a outra (a mesma escolha de _apply).
    */
   _cabeNasFilas(tx, usadas) {
     const pedidos = new Map();
     const [e] = tx.inputs;
-    const naCoinbase = !!e?.prova && e.chave >= inicioFilaCoinbase(tx.outputs[0].type);
+    let naCoinbase = false;
+    if (e?.prova) {
+      const [o] = tx.outputs, r = `${o.type}:${toHex(o.addr)}`, metade = inicioFilaCoinbase(o.type), f = this.raizes.get(r) ?? SEM_FILAS;
+      const cheia = (fila) => f[fila] + (usadas.get(`${r}:${fila}`) ?? 0) >= metade;
+      naCoinbase = e.chave >= metade;
+      if (cheia(naCoinbase ? 'coinbase' : 'comum')) naCoinbase = !naCoinbase;
+    }
     for (const o of tx.outputs) if (TIPOS_RAIZ.has(o.type)) { const k = `${o.type}:${toHex(o.addr)}:${naCoinbase ? 'coinbase' : 'comum'}`; pedidos.set(k, (pedidos.get(k) ?? 0) + 1); }
     for (const [k, n] of pedidos) {
       const [tipo, addr, fila] = k.split(':');
