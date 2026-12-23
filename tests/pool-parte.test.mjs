@@ -138,6 +138,11 @@ await t('Lista de endereços vai e volta; repetido, vazia, grande demais e taman
   const b = encodeLista(ends);
   assert.equal(b.length, 2 + 33 * 100);
   assert.deepEqual(decodeLista(b).map((e) => hex(e.addr)), ends.map((e) => hex(e.addr)));
+  for (const tipo of [0, 3, 77, 255]) { // tipo que a rede recusa: nenhum bloco conseguiria pagar
+    assert.throws(() => encodeLista([{ tipo, addr: ends[0].addr }]), /endereço inválido/);
+    const ruim = b.slice(); ruim[2] = tipo; assert.throws(() => decodeLista(ruim), /endereço inválido/);
+  }
+  assert.equal(decodeLista(encodeLista([{ tipo: 2, addr: ends[0].addr }])).length, 1, 'o tipo 2 (dois aparelhos) continua valendo');
   assert.throws(() => encodeLista([]));
   assert.throws(() => encodeLista([ends[0], ends[0]]));
   assert.throws(() => encodeLista(Array.from({ length: 256 }, (_, i) => ({ tipo: 1, addr: h32('x' + i) }))));

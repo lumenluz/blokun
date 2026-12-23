@@ -114,5 +114,13 @@ console.log('✓ relay: guarda bloco válido (uma cópia por bloco), recusa adul
   const c2 = ws(); c2.serializeAttachment({ subs: {}, ip: '5.5.5.5' });
   await relay.webSocketMessage(c2, JSON.stringify(['EVENT', ev]));
   assert.equal(c2.out.at(-1)[2], false, 'relay comum recusa lista da pool');
+  // tipo de endereço que a rede não conhece: ninguém consegue montar um bloco que pague essa lista
+  for (const tipo of [0, 3, 77, 255]) for (const pos of [2, 35]) {
+    const ruim = lista.slice(); ruim[pos] = tipo;
+    const er = await makeEvent(sk, 4750, [['t', NET.id], ['x', toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', ruim)))]], toBase64(ruim));
+    const cr = ws(); cr.serializeAttachment({ subs: {}, ip: `6.6.${tipo}.${pos}` });
+    await relayPool.webSocketMessage(cr, JSON.stringify(['EVENT', er]));
+    assert.deepEqual(cr.out.at(-1), ['OK', er.id, false, 'invalid: tipo de endereço'], `tipo ${tipo} na posição ${pos}`);
+  }
   console.log('✓ relay: listas de endereços da pool só no relay próprio, raiz conferida');
 }

@@ -65,6 +65,8 @@ async function check(ev, pool = false) {
   if (ev.kind === KIND_LISTA) {
     // lista: versão 1 | n | n × 33 bytes; x = SHA-256 da lista (a "raiz" que as partes citam)
     if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
+    // só os tipos que a rede conhece: com outro tipo, nenhum bloco da pool conseguiria pagar esta lista
+    for (let at = 2; at < bytes.length; at += 33) if (bytes[at] !== 1 && bytes[at] !== 2) return 'invalid: tipo de endereço';
     if (hex(await sha256(bytes)) !== x) return 'invalid: raiz da lista';
   } else if (ev.kind === KIND_POOL) {
     // parte da pool: versão 1 + cabeçalho; x = SHA-256 do cabeçalho. A validade completa quem confere é cada minerador.
