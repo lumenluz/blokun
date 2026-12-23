@@ -166,6 +166,10 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - quando as raízes de um minerador chegam perto do fim, ele volta para a lista de endereços de uso único e continua
     na pool. Se também não houver endereços, pausa e avisa, como hoje. Assim o autor de uma parte sempre tem onde
     receber, e o caso "ninguém pode receber" não acontece.
+  - **regra 3** (`src/pool/regra.js`, sem data): a partir de uma altura escolhida pelo Batista, a coinbase da parte é
+    `"BKP1" ‖ SHA-256(meta) ‖ "/raiz1/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
+    atualizar até lá fica fora da divisão da pool até atualizar. O relay recusa a parte sem o sinal, com o mesmo
+    número.
 - **Minerador** (não guarda segredo; só lê o `enderecos.txt` da carteira):
   - cada raiz é uma linha `# raiz <endereço>`, na ordem de criação. Versões antigas leem como comentário e seguem com
     os endereços comuns;
@@ -173,9 +177,6 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     que sobraram. Nada é guardado, então dois aparelhos com o mesmo arquivo escolhem igual e a versão antiga continua
     abrindo a pasta `dados`;
   - quem minera sozinho sinaliza com `Blokun /raiz1/`, só se os parâmetros da rede já trazem a proposta.
-  - **regra 3** (`src/pool/regra.js`, sem data): a partir de uma altura escolhida pelo Batista, a coinbase da parte é
-    `"BKP1" ‖ SHA-256(meta) ‖ "/raiz1/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
-    atualizar até lá fica fora da divisão da pool até atualizar;
 - **Carteira** (`src/core/keys.js`; só age com a proposta ativa):
   - raiz de 1.024 chaves; cria a seguinte quando metade da fila comum foi usada, e a antiga continua gastável;
   - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
@@ -192,8 +193,21 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     recebeu), raízes de 65.536 se alguém na rede usa esse tipo, e por fim os trocos. Retoma de onde parou, e a tela
     avisa enquanto ainda procura;
   - recusa envio para o hash de uma raiz com o tipo errado (o checksum do endereço cobre o tipo).
-- **Relay:** guarda por um tempo os gastos de raiz que saíram da cadeia (txid, índice, outpoint, chave e
-  assinatura), para as carteiras acharem as assinaturas órfãs.
+- **Relay** (`relay/raiz.js`, `relay/block-index.js`):
+  - aceita transações de versão 2 e 3, saídas para raízes e listas de raízes só nas redes cujos parâmetros trazem a
+    proposta. Usa o mesmo leitor da rede. Nas outras, recusa tudo como antes;
+  - um relay antigo recusa o primeiro bloco com raiz e para ali. Por isso o relay é atualizado **antes** de qualquer
+    minerador sinalizar;
+  - guarda as transações que gastaram raízes nos ramos que apaga, depois de 288 blocos. Consulta: `REQ` com
+    `kinds: [4751]`, `#t` rede, `#m` marcas, `#k` números de chave e `#d` último item lido, 25 por página. O conteúdo é
+    a transação inteira. A marca é o último nó do caminho ou, na multiprova, o endereço do grupo. O relay não assina
+    nem confere: quem lê confere a assinatura W-OTS+. Ninguém publica no tipo 4751;
+  - limite de 200 mil transações, as mais antigas saem. Encher de lixo custa a prova de trabalho de blocos perdidos, e
+    não esconde a verdadeira, porque a carteira lê todas as páginas.
+- **Carteira e relay:** antes de cada pagamento, a carteira pergunta pelas chaves das suas moedas de raiz. Só acredita
+  em assinatura feita pela própria chave. Se o gasto era de outra moeda, trava e destrava (seção 7). Se era da mesma
+  moeda, o pagamento original volta para a fila, porque a chave não pode assinar outro. Sem resposta do relay, segue e
+  pergunta de novo no próximo.
 
 ## 11. Pendências antes da ativação
 
@@ -201,14 +215,39 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 - [x] Carteira: receber, pagar, recuperar e destravar (`src/core/keys.js`), sem as telas
 - [x] Pool: lista de raízes, índice de chaves e regra 3 sem data (`src/pool`)
 - [x] Minerador: raízes no `enderecos.txt`, escolha pela cadeia, sinal de quem minera sozinho
-- [ ] Raízes da taxa (`TAXA_RAIZES`), geradas pelo Batista antes da ativação
-- [ ] Telas da carteira (inclusive criar as raízes de 65.536 e baixar o arquivo), relay e nó
+- [x] Relay: pagamentos, blocos e listas com raiz, gastos de ramos apagados e regra 3 sem data
+
+Código que falta:
+
+- [ ] Telas da carteira: receber e pagar com raiz, aviso "ainda procurando", moeda travada, `sincronizarRaizes` a cada
+      bloco e `buscarOrfas` ligado na sincronização
+- [ ] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`
+- [ ] Nó (`blokund`): receber, sacar e conferir com raiz
+- [ ] Explorador e transparência: mostrar raízes, versões 2 e 3
+- [ ] Textos nos quatro idiomas
+
+Testes que faltam:
+
 - [ ] Vetores de teste em bytes neste documento
+- [ ] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois
+- [ ] Rede simulada com relay, carteira, pool e minerador reais, versões misturadas e ataques
+- [ ] Escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
+- [ ] Entradas aleatórias (fuzzing) nos leitores de transação, bloco, lista e parte
+- [ ] Tempo de criar raiz medido em celular
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
-      (igual do bloco 1 ao 1.876, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)
-- [ ] Testes de ponta a ponta de mineração, pagamentos e pool, iguais antes e depois
-- [ ] Simulação da rede com relay, carteira, pool e mineradores reais, versões misturadas e ataques
-- [ ] Testes em escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
-- [ ] Aviso público ao autor do BlunMiner, com a especificação
-- [ ] Revisão pública da especificação
-- [ ] Altura de início `S`, escolhida pelo Batista
+      (igual do bloco 1 ao 1.883, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)
+
+Decisões do Batista:
+
+- [ ] Moeda parada: o pagamento original saiu da cadeia e nunca mais vale, e a chave da moeda já assinou
+- [ ] Raízes da taxa (`TAXA_RAIZES`), geradas na carteira dele
+- [ ] Altura de início `S`
+- [ ] Altura da regra 3 da pool, junto com `REGRA_POOL = 3` e o aviso de atualização
+
+Ordem de publicação, cada passo com aprovação:
+
+1. Revisão pública da especificação e aviso ao autor do BlunMiner.
+2. Relay.
+3. Site, minerador e nó, com `S` marcado. Sinalizar começa aqui.
+4. Regra 3 da pool.
+5. 90% dos blocos em 1.008, uma janela de espera, e a proposta fica ativa.

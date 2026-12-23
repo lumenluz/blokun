@@ -27,6 +27,9 @@ export const RELAYS = ['wss://relay.blokun.org', 'wss://relay.damus.io', 'wss://
 export const RECONNECT_WINDOW = 6 * 3600;
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
+/** Só consulta no relay da Blokun: gastos de raiz que saíram da cadeia (relay/block-index.js). */
+export const KIND_ORFAS = 4751;
+const CONSULTA_ORFAS = 'orfas-';
 // Orçamento de conferência de pagamentos alheios: entradas por segundo e rajada máxima.
 export const TX_BUDGET = { perSecond: 20, burst: 120 };
 const PARENT_BATCH_SIZE = 32;
@@ -93,6 +96,8 @@ export class NostrSync {
     this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     this.scanRequests = new Map();
     this.scanSequence = 0;
+    this.consultasOrfas = new Map();
+    this.sequenciaOrfas = 0;
     this.queue = [];
     this.blockQueue = [];
     this.queuedBlocks = new Set();
@@ -418,6 +423,46 @@ export class NostrSync {
     c.maxHeight = Math.max(c.maxHeight ?? 0, h);
   }
 
+  /**
+   * Transações que gastaram estas chaves de raiz em ramos que saíram da cadeia. pedidos = [{ marcas, chaves }], uma raiz
+   * por item (raiz.js: marcasDaRaiz). Devolve os bytes, sem conferir: quem usa confere a assinatura. Lê todas as páginas,
+   * para lixo no arquivo não esconder a verdadeira. null = nenhum relay respondeu tudo.
+   */
+  async buscarOrfas(pedidos, prazo = 5_000) {
+    const achadas = new Map(), partes = pedidos.flatMap(({ marcas, chaves }) => Array.from({ length: Math.ceil(chaves.length / 100) }, (_, i) => ({ marcas, chaves: chaves.slice(i * 100, i * 100 + 100) })));
+    const ler = async (c) => {
+      for (const { marcas, chaves } of partes) {
+        for (let depois = 0; ;) {
+          const pagina = await this._paginaOrfas(c, { kinds: [KIND_ORFAS], '#t': [this.tag], '#m': marcas, '#k': chaves.map(String), '#d': [String(depois)] }, prazo);
+          if (!pagina) return false;
+          let ultimo = depois;
+          for (const ev of pagina) {
+            const d = Number(ev?.tags?.find((t) => t?.[0] === 'd')?.[1]);
+            if (ev?.kind !== KIND_ORFAS || !Number.isSafeInteger(d) || typeof ev.content !== 'string' || ev.content.length > 90_000) continue;
+            ultimo = Math.max(ultimo, d);
+            achadas.set(ev.content, null);
+          }
+          if (ultimo === depois) break; // página vazia, ou relay que não anda
+          depois = ultimo;
+        }
+      }
+      return true;
+    };
+    const respostas = await Promise.all([...this.conns.values()].filter((c) => c.state === 'conectado').map(ler));
+    if (!respostas.some(Boolean)) return null;
+    return [...achadas.keys()].flatMap((b) => { try { return [fromBase64(b)]; } catch { return []; } });
+  }
+
+  _paginaOrfas(c, filtro, prazo) {
+    const id = CONSULTA_ORFAS + ++this.sequenciaOrfas, eventos = [];
+    return new Promise((resolve) => {
+      const fim = (completa) => { if (!this.consultasOrfas.delete(id)) return; clearTimeout(relogio); this._send(c, ['CLOSE', id]); resolve(completa ? eventos : null); };
+      const relogio = setTimeout(() => fim(false), prazo);
+      this.consultasOrfas.set(id, { c, fim, receber: (ev) => { if (eventos.length < 100) eventos.push(ev); } });
+      if (!this._send(c, ['REQ', id, filtro])) fim(false);
+    });
+  }
+
   _claimExpired(claim) { return !claim || this.chain.clock() - claim.at > (this.claimWindow ?? 3600); }
 
   /** Maior altura comprovada (ver _noteRelayClaim) entre os relays conectados, ainda dentro da janela. */
@@ -467,6 +512,13 @@ export class NostrSync {
       if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') request?.done(c);
       return;
     }
+    if (typeof msg[1] === 'string' && msg[1].startsWith(CONSULTA_ORFAS)) {
+      const consulta = this.consultasOrfas.get(msg[1]);
+      if (consulta?.c !== c) return;
+      if (msg[0] === 'EVENT') consulta.receber(msg[2]);
+      if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') consulta.fim(msg[0] === 'EOSE');
+      return;
+    }
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
       c.historyComplete = true;
       this.synced = true;
@@ -512,7 +564,7 @@ export class NostrSync {
       if (typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
       bytes = fromBase64(ev.content);
       if (ev.kind === KIND_TX) {
-        const { tx, off } = decodeTx(bytes);
+        const { tx, off } = decodeTx(bytes, 0, { raiz: !!this.chain.net.raiz });
         if (off !== bytes.length || tx.coinbase || toHex(await txidOf(tx)) !== x || !this._isCurrent(c)) return;
         remember = !!this.retainFor && tx.outputs.some(o => this.retainFor(toHex(o.addr)));
         txInputs = tx.inputs.length;

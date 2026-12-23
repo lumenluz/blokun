@@ -8,9 +8,9 @@
 
 import { toHex, fromHex, toBase64, fromBase64, concatBytes, u64be } from './bytes.js';
 import { taggedHash } from './hash.js';
-import { TIPOS_RAIZ, MATURIDADE_RAIZ, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
+import { TIPOS_RAIZ, MATURIDADE_RAIZ, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, marcasDaRaiz, mestreDaRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
-import { wotsKeygen, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
+import { wotsKeygen, wotsAddressFromSig, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 import { NET } from './params.js';
 import { addressFromText, addressToText } from './address.js';
@@ -99,6 +99,9 @@ export class KeyWallet {
   #projectBatches;
   #criandoRaiz = null;
   #trocosAte = null;
+  #orfasVistas = new Map(); // chave de raiz → altura em que o relay foi consultado
+  /** O app liga na sincronização (NostrSync.buscarOrfas). Usado antes de cada pagamento, dentro de sincronizarRaizes. */
+  buscarOrfas = null;
 
   constructor(store, { projectBatches = [] } = {}) {
     this.store = store;
@@ -475,6 +478,54 @@ export class KeyWallet {
     if (!chain.net?.raiz || !this.master) return;
     await this.#acharTrocos(chain);
     this._syncUsedFromChain(chain);
+    await this.#conferirOrfas(chain);
+  }
+
+  /**
+   * Pergunta ao relay se as chaves das minhas moedas de raiz já assinaram em ramos que ele apagou e que este aparelho
+   * não viu. Só acredita em assinatura feita pela chave certa desta carteira. Se o gasto era desta mesma moeda, o
+   * pagamento original volta para a fila: a chave não pode assinar outro. Sem resposta, segue e pergunta de novo depois.
+   */
+  async #conferirOrfas(chain) {
+    const { master, state } = this;
+    if (!this.buscarOrfas || !state.raizes?.length) return;
+    const naFila = chain._mempoolSpent(), porRaiz = new Map(), moedas = new Map();
+    for (const [k, u] of chain.utxo) {
+      if (u.chave === undefined || naFila.has(k)) continue;
+      const nome = nomeDaRaiz(u.type, u.addrHex), id = `${nome}:${u.chave}`, antes = state.chavesDeRaiz?.[id], visto = this.#orfasVistas.get(id);
+      if ((antes && antes.gasto !== k) || (visto !== undefined && chain.height - visto < 144 && chain.height >= visto)) continue;
+      const r = state.raizes.find((x) => x.tipo === u.type && x.addr === u.addrHex);
+      if (!r) continue;
+      if (!porRaiz.has(nome)) porRaiz.set(nome, { r, chaves: [] });
+      porRaiz.get(nome).chaves.push(u.chave); moedas.set(id, k);
+    }
+    if (!porRaiz.size) return;
+    const pedidos = await Promise.all([...porRaiz.values()].map(async ({ r, chaves }) => ({ marcas: await marcasDaRaiz(r), chaves })));
+    const achadas = await Promise.resolve().then(() => this.buscarOrfas(pedidos)).catch(() => null);
+    this.#checkSession(master, state);
+    if (!achadas) return;
+    const novas = {}, voltar = [];
+    for (const bytes of achadas) {
+      let tx; try { const l = decodeTx(bytes, 0, { raiz: true }); if (l.off !== bytes.length) continue; tx = l.tx; } catch { continue; }
+      const txid = await txidOf(tx);
+      for (const [i, e] of tx.inputs.entries()) {
+        if (e.chave === undefined) continue;
+        const p = e.prova ?? { txid, indice: i, gastoTxid: e.prevTxid, gastoIndice: e.prevIndex, sig: e.sigs[0] }, gasto = outKey(toHex(p.gastoTxid), p.gastoIndice);
+        for (const { r } of porRaiz.values()) {
+          const id = `${nomeDaRaiz(r.tipo, r.addr)}:${e.chave}`;
+          if (!moedas.has(id)) continue;
+          const assinou = await wotsAddressFromSig(p.sig, await sighashRaiz(p.txid, p.indice, p.gastoTxid, p.gastoIndice, r.tipo, fromHex(r.addr), e.chave));
+          if (toHex(assinou) !== toHex(await wotsLookupAddress(await mestreDaRaiz(master, r.tipo, r.conta), e.chave))) continue;
+          // havendo mais de uma, vale a de outra moeda: é ela que permite destravar
+          if (!novas[id] || novas[id].gasto === moedas.get(id)) novas[id] = { txid: toHex(p.txid), indice: p.indice, gasto };
+          if (!e.prova && gasto === moedas.get(id)) voltar.push(bytes);
+        }
+      }
+    }
+    this.#checkSession(master, state);
+    for (const id of moedas.keys()) this.#orfasVistas.set(id, chain.height);
+    if (Object.keys(novas).length) { state.chavesDeRaiz = { ...state.chavesDeRaiz, ...novas }; this.save(); }
+    for (const bytes of voltar) await chain.addTx(bytes).catch(() => {});
   }
 
   #assinadaPor(u) { return this.state.chavesDeRaiz?.[`${nomeDaRaiz(u.type, u.addrHex)}:${u.chave}`]; }

@@ -9,6 +9,9 @@ const KINDS = new Set([4747, 4748]);
 const KIND_POOL = 4749;                // partes da pool: só com POOL=1 (servidor próprio e Cloudflare no plano pago)
 const KIND_LISTA = 4750;               // lista de endereços de um minerador da pool (idem)
 const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
+// Só consulta: gastos de raiz que saíram da cadeia (block-index.js). Ninguém publica neste tipo, e o relay responde sem
+// assinar: a carteira confere a assinatura W-OTS+ de cada um antes de acreditar.
+const KIND_ORFAS = 4751;
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };
 const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
@@ -45,7 +48,8 @@ export class WindowBudget {
   }
 }
 
-async function check(ev, pool = false) {
+/** leitor: Endereço Raiz (relay/raiz.js), só para as redes cujos parâmetros já o trazem. Sem ele, tudo como antes. */
+async function check(ev, pool = false, leitor = null) {
   if (!ev || typeof ev !== 'object') return 'invalid: evento';
   if (!KINDS.has(ev.kind) && !(pool && POOL_KINDS.has(ev.kind))) return 'blocked: só blocos e pagamentos Blokun';
   if (!/^[a-f0-9]{64}$/.test(ev.id) || !/^[a-f0-9]{64}$/.test(ev.pubkey) || !/^[a-f0-9]{128}$/.test(ev.sig)) return 'invalid: campos';
@@ -60,13 +64,15 @@ async function check(ev, pool = false) {
   if (hex(id) !== ev.id) return 'invalid: id não confere';
   try { if (!nobleSchnorr.schnorr.verify(fromHex(ev.sig), id, fromHex(ev.pubkey))) return 'invalid: assinatura'; }
   catch { return 'invalid: assinatura'; }
+  const raiz = !!leitor?.redes.has(t);
   let bytes;
   try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
   if (ev.kind === KIND_LISTA) {
     // lista: versão 1 | n | n × 33 bytes; x = SHA-256 da lista (a "raiz" que as partes citam)
-    if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
+    if (raiz && bytes[0] === 2) { if (!leitor.lista(bytes)) return 'invalid: lista'; }
+    else if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
     // só os tipos que a rede conhece: com outro tipo, nenhum bloco da pool conseguiria pagar esta lista
-    for (let at = 2; at < bytes.length; at += 33) if (bytes[at] !== 1 && bytes[at] !== 2) return 'invalid: tipo de endereço';
+    if (bytes[0] === 1) for (let at = 2; at < bytes.length; at += 33) if (bytes[at] !== 1 && bytes[at] !== 2) return 'invalid: tipo de endereço';
     if (hex(await sha256(bytes)) !== x) return 'invalid: raiz da lista';
   } else if (ev.kind === KIND_POOL) {
     // parte da pool: versão 1 + cabeçalho; x = SHA-256 do cabeçalho. A validade completa quem confere é cada minerador.
@@ -81,6 +87,9 @@ async function check(ev, pool = false) {
     // O índice do relay publicado confere encadeamento e prova de trabalho depois desta checagem.
     const h = tag(ev, 'h');
     if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
+  } else if (raiz && (bytes[0] === 2 || bytes[0] === 3)) {
+    const erro = await leitor.pagamento(bytes, x);
+    if (erro) return 'invalid: ' + erro;
   } else {
     // pagamento: formato exato e id (txid = SHA-256 da transação sem as assinaturas)
     if (bytes.length < 3 || bytes[0] !== 1 || bytes[1] === 0) return 'invalid: pagamento';
@@ -96,7 +105,7 @@ async function check(ev, pool = false) {
     if (at >= bytes.length) return 'invalid: pagamento';
     const nOut = bytes[at];
     if (!nOut || bytes.length !== at + 1 + nOut * OUT) return 'invalid: tamanho do pagamento';
-    for (let i = 0; i < nOut; i++) { const type = bytes[at + 1 + i * OUT + 8]; if (type !== 1 && type !== 2) return 'invalid: tipo de endereço'; }
+    for (let i = 0; i < nOut; i++) { const type = bytes[at + 1 + i * OUT + 8]; if (type !== 1 && type !== 2 && !(raiz && type >= 3 && type <= 5)) return 'invalid: tipo de endereço'; }
     parts.push(bytes.subarray(at));
     const unsigned = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
     let o = 0; for (const p of parts) { unsigned.set(p, o); o += p.length; }
@@ -112,6 +121,7 @@ export class Relay {
     // relay próprio: confere a prova de trabalho (Argon2id) das partes antes de guardar (auditoria C3)
     this.verificarParte = typeof env?.verificarParte === 'function' ? env.verificarParte : null;
     this.blockIndex = null;
+    this.leitorRaiz = env?.leitorRaiz ?? null;
     this.rate = new WindowBudget({ limit: 30 });
     this.readBudget = new WindowBudget({ limit: env?.queriesPerOrigin ?? 600 });
     this.connectionsPerOrigin = env?.connectionsPerOrigin ?? MAX_CONNECTIONS_PER_IP;
@@ -180,7 +190,7 @@ export class Relay {
   }
 
   async store(ev, ws, { replay = false } = {}) {
-    const err = await check(ev, this.pool);
+    const err = await check(ev, this.pool, this.leitorRaiz);
     if (err) return { accepted: false, message: err };
     const x = tag(ev, 'x'), network = tag(ev, 't');
     const key = [ev.kind, network, x].join(':');
@@ -222,7 +232,7 @@ export class Relay {
       };
       if (this.ctx.storage.transactionSync) this.ctx.storage.transactionSync(persist);
       else persist();
-      if (header && !replay) this.blockIndex.prune(network);
+      if (header && !replay) await this.blockIndex.prune(network);
       if (ev.kind === 4748 && Math.random() < 0.02) this.trimKind(4748, MAX_TX_KEEP);
       if (ev.kind === KIND_POOL && Math.random() < 0.01) this.trimKind(KIND_POOL, MAX_POOL_KEEP);
       if (!replay) this.broadcast(ws, ev);
@@ -272,6 +282,10 @@ export class Relay {
     this.saveSubs(ws, subs);
     const seen = new Set();
     for (const f of filters) {
+      if (f.kinds?.includes(KIND_ORFAS)) {
+        for (const o of this.blockIndex?.orfas(f) ?? []) this.send(ws, ['EVENT', id, { kind: KIND_ORFAS, tags: [['t', o.t], ['x', o.x], ['d', String(o.cursor)]], content: o.bytes }]);
+        continue;
+      }
       const where = [], args = [];
       const list = (col, arr, fn = (v) => v) => {
         if (!Array.isArray(arr)) return;

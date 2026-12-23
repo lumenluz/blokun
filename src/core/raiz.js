@@ -66,6 +66,17 @@ export function resumirRaiz(raiz) {
   return { tipo: raiz.tipo, conta: raiz.conta, addr: toHex(raiz.endereco), nos: toBase64(concatBytes(...raiz.niveis[NIVEL_GUARDADO[raiz.tipo]])) };
 }
 
+/**
+ * Marcas públicas de uma raiz, para achar no relay os gastos dela que saíram da cadeia: o endereço (multiprova) e os
+ * dois nós logo abaixo do topo (todo caminho termina num deles). Sozinhas não provam nada: quem lê confere a assinatura.
+ */
+export async function marcasDaRaiz(resumo) {
+  const { tipo } = resumo, bytes = fromBase64(resumo.nos);
+  let nos = Array.from({ length: bytes.length / 32 }, (_, i) => bytes.slice(i * 32, i * 32 + 32));
+  for (let l = NIVEL_GUARDADO[tipo]; nos.length > 2; l++) nos = await Promise.all(Array.from({ length: nos.length / 2 }, (_, i) => noRaiz(l, i, nos[2 * i], nos[2 * i + 1])));
+  return [resumo.addr, ...nos.map(toHex)];
+}
+
 /** Reabre a raiz para gastar `chaves`: devolve { mestra, h, niveis, caminho }, pronto para multiprova(). */
 export async function abrirRaiz(semente, resumo, chaves) {
   const { tipo, conta } = resumo, h = nivelDoTipo(tipo), corte = NIVEL_GUARDADO[tipo];
