@@ -102,12 +102,16 @@ try {
   await A2.locator('.raiz-recuperar').click(); await ate(() => [...c.mempool.values()].some((m) => m.tx.version === 5), 'recuperação do segundo depósito no relay'); await minerarFila();
   fim = await ate(async () => { const y = (await total(A2)).trim(); return /^56,99/.test(y) && !/recuperar/.test(y) ? y : null; }, 'saldo com os 2 BLUN'); passo('segundo depósito num endereço já gasto: aparece, um toque recupera');
 
+  // A ganha um bloco na raiz da pool: quem restaura vê o resto na hora e esse ganho depois
+  const antesDaPool = fim.split('\n')[0]; await minerar(c, { cb: [saidaRaiz({ tipo: 5, endereco: arq.raizes[0].addr }, 50 * COIN)] }); await vazios(c, 12); fim = await ate(async () => { const y = (await total(A2)).trim(); return /^106,99/.test(y) ? y : null; }, 'ganho da pool no aparelho antigo');
+
   // só as 17 palavras
   const palavras = await ate(() => { const l = textoA.toLowerCase().match(/\b[a-zà-ÿ]{5}\b/g) ?? []; return l.length >= 17 ? l : null; }, 'palavras', 2000), D = await aparelho('D'); D.palavras = palavras;
   await D.getByRole('button', { name: 'Já tenho uma carteira' }).click(); await espera(800); const caixas = D.locator('input'); const n = await caixas.count(); const { phraseToSeed } = await import('../src/core/seed.js');
   let frase = null; for (let i = 0; i + 17 <= palavras.length && !frase; i++) { const f = palavras.slice(i, i + 17).join(' '); try { await phraseToSeed(f); frase = f; } catch { /* outra janela */ } } assert.ok(frase, 'achou as 17 palavras na tela'); assert.ok(n >= 17);
   for (const [i, w] of frase.split(' ').entries()) await caixas.nth(i).fill(w); await D.getByRole('button', { name: 'Restaurar carteira' }).last().click(); await espera(2500); for (let k = 0; k < 2; k++) { await pin(D); await espera(1500); } await espera(1500); await abrirCarteira(D);
   await ate(async () => /Procurando moedas em endereços fixos/.test(await total(D)), 'aviso de procura', 90_000); await foto(D, '09-procurando');
+  await ate(async () => { const y = await total(D); return y.trim().split('\n')[0] === antesDaPool && /Procurando ganhos da pool/.test(y); }, 'saldo comum na hora', 60_000); assert.equal(await fixoDe(D).then((x) => x.texto), a.texto); assert.match(await total(D), /A carteira já pode ser usada/); await foto(D, '09b-ja-pode-usar'); passo('17 palavras: saldo comum e endereço fixo na hora, com os ganhos da pool ainda em busca');
   await ate(async () => (await total(D)).trim().split('\n')[0] === fim.split('\n')[0] && !/Procurando/.test(await total(D)), 'mesmo saldo', 240_000); await foto(D, '10-restaurada'); assert.equal(await fixoDe(D).then((x) => x.texto), a.texto); passo('restaurada só com as 17 palavras: avisa enquanto procura, chega ao mesmo saldo e ao mesmo endereço');
   assert.deepEqual(erros, []); passo('nenhum erro nas páginas');
   console.log(`\n${ok} passos das telas do Endereço Raiz passaram · imagens em ${fotos}`);

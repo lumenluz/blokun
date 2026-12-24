@@ -6,12 +6,13 @@ import { formatPaymentAmount } from './payment-locale.js';
 import { h } from './dom.js';
 
 /**
- * Liga o cuidado em segundo plano e devolve ctx.raizes = { fase, fracao, raiz }. fase: null, 'procurando' ou 'criando'.
+ * Liga o cuidado em segundo plano e devolve ctx.raizes = { fase, fracao, raiz, busca }. fase: null, 'procurando' ou 'criando'.
+ * busca: percentual da procura por ganhos da pool depois de restaurar as 17 palavras; a carteira já funciona enquanto isso.
  * raiz: a que recebe agora, ou null (a tela usa um endereço de uso único, como sempre).
  */
 export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
   const { chain, wallet } = ctx;
-  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null, pool: null };
+  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null, pool: null, busca: null };
   let rodando = false, denovo = false, timer = null, parado = false, dono = null;
   wallet.buscarOrfas = (pedidos) => ctx.net.buscarOrfas(pedidos);
   const mudar = (novo) => {
@@ -23,16 +24,16 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
 
   async function rodada() {
     timer = null;
-    if (dono !== wallet.state) { dono = wallet.state; mudar({ fase: null, fracao: 0, raiz: null }); }
+    if (dono !== wallet.state) { dono = wallet.state; mudar({ fase: null, fracao: 0, raiz: null }); estado.busca = null; }
     if (!pode() || !chain.net.raiz || !ctx.walletChainCaughtUp()) return;
     if (chain.estadoRaiz().estado !== 'ativa') { mudar({ fase: null, raiz: null }); return; }
     if (rodando) { denovo = true; return; }
     rodando = true;
     try {
       await wallet.sincronizarRaizes(chain);
-      if (wallet.procurandoRaizes) {
+      if (wallet.procurandoComum) {
         mudar({ fase: 'procurando', fracao: 0 });
-        await wallet.recuperarRaizes(chain, { onProgress: ({ fracao }) => mudar({ fase: 'procurando', fracao }) });
+        await wallet.recuperarRaizes(chain, { etapa: 'comum', onProgress: ({ fracao }) => mudar({ fase: 'procurando', fracao }) });
       }
       const raiz = await wallet.garantirRaiz(chain, { onProgress: (fracao) => mudar({ fase: 'criando', fracao }) });
       mudar({ fase: null, fracao: 0, raiz, erro: null });
@@ -53,6 +54,16 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
 
   // As raízes da pool levam minutos: andam sozinhas, sem segurar a rodada acima. Só para quem minera.
   let naPool = false;
+  async function buscarNaPool() {
+    if (naPool || !pode() || !chain.net.raiz || !wallet.procurandoRaizes || wallet.procurandoComum || !ctx.walletChainCaughtUp()) return;
+    naPool = true;
+    const mostrar = (busca) => { if (busca !== estado.busca) { estado.busca = busca; dispatchEvent(new Event('blokun:balance')); } };
+    try {
+      mostrar(0);
+      await wallet.recuperarRaizes(chain, { onProgress: ({ fracao }) => mostrar(Math.floor(fracao * 100)), aoAchar: () => dispatchEvent(new Event('blokun:balance')) });
+    } catch (error) { if (pode()) console.warn('[Blokun] Ganhos da pool:', error.message); }
+    finally { naPool = false; mostrar(null); }
+  }
   const minera = () => !!wallet.state.pcMiningAddresses?.length || !!ctx.pool;
   async function rodadaDaPool() {
     if (naPool || !pode() || !chain.net.raiz || !minera() || wallet.procurandoRaizes || !ctx.walletChainCaughtUp()) return;
@@ -63,7 +74,7 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
     } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da pool:', error.message); }
     finally { naPool = false; mostrar(null); }
   }
-  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(rodadaDaPool); }, intervalo); }
+  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(buscarNaPool).then(rodadaDaPool); }, intervalo); }
 
   const desligar = chain.onChange(agendar);
   addEventListener('blokun:net', agendar);
@@ -115,16 +126,18 @@ export function avisoDasRaizes(ctx, cleanup) {
   function pintar() {
     const r = ctx.raizes ?? {}, presas = ctx.balanceHidden ? [] : wallet.balance(chain).coins.travadas;
     const total = presas.reduce((s, u) => s + u.value, 0), taxa = total ? wallet.taxaDasTravadas(chain) : 0;
-    const naFila = !total && !ctx.balanceHidden && enviada(), mostrar = r.fase === 'procurando' || total > 0 || naFila;
+    const naFila = !total && !ctx.balanceHidden && enviada(), procura = r.fase === 'procurando' || r.busca != null, mostrar = procura || total > 0 || naFila;
     root.hidden = !mostrar;
     if (!mostrar) return;
-    trilho.hidden = r.fase !== 'procurando';
-    barra.style.width = `${Math.round((r.fracao ?? 0) * 100)}%`;
+    const percent = r.fase === 'procurando' ? Math.round((r.fracao ?? 0) * 100) : r.busca ?? 0;
+    trilho.hidden = !procura;
+    barra.style.width = `${percent}%`;
     botao.hidden = !total; botao.disabled = ocupado;
     const mensagem = total ? falha || (presas.every((u) => u.segundo) ? t('Chegaram moedas num endereço de uso único que já fez um envio. Recupere para outro endereço seu.')
         : t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.'))
       : naFila ? t('Recuperação enviada · entra no próximo bloco')
-      : t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent: Math.round((r.fracao ?? 0) * 100) });
+      : r.fase === 'procurando' ? t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent })
+      : t('Procurando ganhos da pool · {percent}%. A carteira já pode ser usada; o saldo ainda pode aumentar.', { percent });
     if (texto.textContent !== mensagem) texto.textContent = mensagem;
     const rotulo = ocupado ? t('Recuperando…') : t('Recuperar {amount} BLUN · taxa {fee}', { amount: formatPaymentAmount(total - taxa), fee: formatPaymentAmount(taxa) });
     if (botao.textContent !== rotulo) botao.textContent = rotulo;

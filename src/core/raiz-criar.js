@@ -60,13 +60,43 @@ export function motoresEmWorkers(n) {
  * prontos: nós já conferidos, do começo. aoAvancar(nos, fracao): chamado a cada galho novo em sequência; se lançar, a
  * criação para. Os motores são fechados no fim, dê certo ou não.
  */
-export async function montarRaiz({ semente, tipo, conta, executores, prontos = [], aoAvancar = null }) {
+export async function montarRaiz({ semente, tipo, conta, executores, prontos = [], conferidos = prontos.length, aoAvancar = null, provar = null }) {
   const h = nivelDoTipo(tipo);
   if (!h) throw new Error('Tipo de raiz desconhecido');
   const corte = NIVEL_GUARDADO[tipo], total = 2 ** (h - corte), mestra = await mestreDaRaiz(semente, tipo, conta);
-  const nos = [...prontos], feitos = new Map(), conferir = [], refazer = [], motores = new Set(executores.length ? executores : [executorLento()]);
-  let proximo = nos.length, erros = 0, falha = null, acordar = [];
+  // Com provar(endereço): faz tudo uma vez e pergunta. Se a cadeia já prova a raiz, acabou; se não, outro motor confere.
+  const rascunho = provar ? [...prontos] : [], nos = prontos.slice(0, provar ? Math.min(conferidos, prontos.length) : prontos.length), feitos = new Map(), conferir = [], refazer = [], motores = new Set(executores.length ? executores : [executorLento()]);
+  const topo = async (nivel) => {
+    for (let l = corte; l < h; l++) nivel = await Promise.all(Array.from({ length: nivel.length / 2 }, (_, k) => noRaiz(l, k, nivel[2 * k], nivel[2 * k + 1])));
+    return toHex(await topoRaiz(tipo, nivel[0]));
+  };
+  const pronta = (addr, lista) => ({ tipo, conta, addr, nos: toBase64(concatBytes(...lista)) });
+  let proximo = provar ? rascunho.length : nos.length, erros = 0, falha = null, acordar = [];
+  const autores = new Map();
   const avisar = () => { const l = acordar; acordar = []; for (const f of l) f(); };
+
+  const avancou = () => provar ? aoAvancar?.([...nos, ...rascunho.slice(nos.length)], (rascunho.length + nos.length) / (2 * total), nos.length) : aoAvancar?.(nos, nos.length / total, nos.length);
+
+  /** Primeira passada: cada galho uma vez, por qualquer motor. */
+  async function rascunhar(motor) {
+    while (!falha && rascunho.length < total) {
+      const parte = refazer.length ? refazer.shift() : proximo < total ? proximo++ : null;
+      if (parte === null) { await new Promise((r) => acordar.push(r)); continue; }
+      let no;
+      try { no = await motor.galho(mestra.slice(), corte, parte); }
+      catch (error) {
+        if (error.message !== 'worker') throw error;
+        refazer.push(parte); motores.delete(motor);
+        if (!motores.size && !falha) { const lento = executorLento(); motores.add(lento); avisar(); return rascunhar(lento); }
+        avisar();
+        return;
+      }
+      if (falha) return;
+      feitos.set(parte, { no, motor }); autores.set(parte, motor);
+      while (feitos.has(rascunho.length)) { const n = rascunho.length; rascunho.push(feitos.get(n).no); feitos.delete(n); await avancou(); }
+      avisar();
+    }
+  }
 
   /** Próxima tarefa deste motor: conferir o trabalho de outro, começar um galho, ou, se só ele restou, conferir o próprio. */
   function tarefa(motor) {
@@ -94,20 +124,24 @@ export async function montarRaiz({ semente, tipo, conta, executores, prontos = [
       if (!x.no) conferir.push({ parte: x.parte, no, autor: motor });
       else if (bytesEqual(x.no, no)) {
         feitos.set(x.parte, no);
-        while (feitos.has(nos.length)) { const n = nos.length; nos.push(feitos.get(n)); feitos.delete(n); await aoAvancar?.(nos, nos.length / total); }
+        while (feitos.has(nos.length)) { const n = nos.length; nos.push(feitos.get(n)); feitos.delete(n); await avancou(); }
       } else if (++erros > MAX_ERROS) throw new Error(CONTAS_ERRADAS);
       else refazer.push(x.parte);
       avisar();
     }
   }
+  const todos = async (f) => { await Promise.all([...motores].map((m) => f(m).catch((error) => { falha ??= error; avisar(); }))); if (falha) throw falha; };
   try {
-    await Promise.all([...motores].map((m) => rodar(m).catch((error) => { falha ??= error; avisar(); })));
-    if (falha) throw falha;
+    if (provar) {
+      await todos(rascunhar);
+      const addr = await topo(rascunho);
+      if (await provar(addr)) return pronta(addr, rascunho);
+      for (let parte = nos.length; parte < total; parte++) conferir.push({ parte, no: rascunho[parte], autor: autores.get(parte) ?? null });
+    }
+    await todos(rodar);
   } finally {
     for (const m of executores) m.fechar();
     mestra.fill(0);
   }
-  let nivel = nos;
-  for (let l = corte; l < h; l++) nivel = await Promise.all(Array.from({ length: nivel.length / 2 }, (_, k) => noRaiz(l, k, nivel[2 * k], nivel[2 * k + 1])));
-  return { tipo, conta, addr: toHex(await topoRaiz(tipo, nivel[0])), nos: toBase64(concatBytes(...nos)) };
+  return pronta(await topo(nos), nos);
 }

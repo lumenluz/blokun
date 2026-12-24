@@ -311,8 +311,9 @@ Código que falta:
       idiomas (`src/ui/raizes.js`; teste em navegador: `sim/telas-raiz.mjs`)
 - [x] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`, no ZIP e no
       comando da nuvem (`tests/raiz-criacao.test.mjs`, `sim/raiz-grande.mjs`)
-- [ ] Quem restaura as 17 palavras procura também uma raiz de 65.536, mesmo sem minerar, e só depois ganha o endereço
-      fixo. São minutos de espera; medir em celular e reduzir
+- [x] Quem restaura as 17 palavras usa a carteira na hora; os ganhos da pool são procurados em segundo plano
+      (`tests/raiz-espera.test.mjs`). Decidido em 24/12/2026. Medido com 2 motores (Xeon 2,1 GHz): saldo comum em 3 s,
+      endereço fixo em 9 s; primeiro ganho da pool em 3,5 min, dois em 7 min; busca sem um segundo ganho termina em 10 min
 - [x] Nó (`blokund`), carteira quente: lê as versões 2 a 5, saca para raiz, assina devolução, recupera moedas e acha as
       devoluções pelas 17 palavras (`node/test/raiz.test.mjs`)
 - [x] Nó: endereço fixo de depósito por cliente (`node/test/deposits.test.mjs`). Decidido em 24/12/2026: até 1.000
@@ -335,7 +336,8 @@ Testes que faltam:
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
 - [ ] Escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
 - [ ] Entradas aleatórias (fuzzing) nos leitores de transação, bloco, lista e parte
-- [ ] Tempo de criar raiz medido em celular
+- [x] Tempo de criar raiz medido em celular (24/12/2026, 2 motores): iPhone 3,10 ms por chave, 6,8 min a raiz de 65.536;
+      Android de 8 núcleos 8,98 ms, 19,6 min. A de 1.024: 6 s e 12 s
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
       (igual do bloco 1 ao 1.883, em 23/12/2026, com `tools/resumo-cadeia.mjs`; repetir antes de cada publicação)
 

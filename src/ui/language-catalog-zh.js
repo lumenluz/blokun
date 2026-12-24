@@ -1212,4 +1212,5 @@ export const zhHansTranslations = [
   ["Endereço com tamanho inválido", "地址长度无效"],
   ["Checksum do endereço não confere", "地址校验和不匹配"],
   ["Tipo de endereço ainda não suportado por este app", "此应用尚不支持该地址类型"],
+  ["Procurando ganhos da pool · {percent}%. A carteira já pode ser usada; o saldo ainda pode aumentar.", "正在查找矿池收益 · {percent}%。钱包已可使用，余额仍可能增加。"],
 ];

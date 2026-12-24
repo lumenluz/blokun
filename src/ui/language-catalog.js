@@ -925,4 +925,5 @@ export const translations = [
   ["Endereço com tamanho inválido", "Address has an invalid length", "La dirección tiene un tamaño no válido"],
   ["Checksum do endereço não confere", "Address checksum does not match", "La suma de verificación de la dirección no coincide"],
   ["Tipo de endereço ainda não suportado por este app", "This app does not support this address type yet", "Esta app aún no admite este tipo de dirección"],
+  ["Procurando ganhos da pool · {percent}%. A carteira já pode ser usada; o saldo ainda pode aumentar.", "Looking for pool earnings · {percent}%. You can already use the wallet; your balance may still increase.", "Buscando ganancias de la pool · {percent}%. Ya puedes usar la cartera; tu saldo aún puede aumentar."],
 ];
