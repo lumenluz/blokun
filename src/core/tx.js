@@ -96,7 +96,8 @@ function encodeTxDestravar(tx, withSigs) {
   if (tx.inputs.length !== 1 || tx.outputs.length !== 1) throw new Error('Destravamento tem uma entrada e uma saída');
   const [i] = tx.inputs, p = i.prova;
   return concatBytes(Uint8Array.of(TX_VERSION_DESTRAVAR), i.prevTxid, Uint8Array.of(i.prevIndex), u32be(i.chave),
-    ...(withSigs ? [p.txid, Uint8Array.of(p.indice), p.gastoTxid, Uint8Array.of(p.gastoIndice), p.sig, Uint8Array.of(p.nos.length), ...p.nos.map(no32), u16be(p.morta?.length ?? 0), p.morta ?? new Uint8Array(0)] : []),
+    p.txid, Uint8Array.of(p.indice), p.gastoTxid, Uint8Array.of(p.gastoIndice),
+    ...(withSigs ? [p.sig, Uint8Array.of(p.nos.length), ...p.nos.map(no32), u16be(p.morta?.length ?? 0), p.morta ?? new Uint8Array(0)] : []),
     encodeOutputsV1(tx.outputs));
 }
 
@@ -107,8 +108,7 @@ function encodeTxDestravar(tx, withSigs) {
 function encodeTxDevolver(tx, withSigs) {
   if (!tx.inputs.length || tx.inputs.length > 255 || tx.outputs.length !== 1) throw new Error('Devolução tem de 1 a 255 entradas e uma saída');
   return concatBytes(Uint8Array.of(TX_VERSION_DEVOLVER, tx.inputs.length),
-    ...(withSigs ? [Uint8Array.from(tx.inputs, (e) => e.posicao), u16be(tx.morta.length), tx.morta, ...tx.inputs.flatMap(sigsOf)]
-      : tx.inputs.map((e) => concatBytes(e.prevTxid, Uint8Array.of(e.prevIndex)))),
+    Uint8Array.from(tx.inputs, (e) => e.posicao), u16be(tx.morta.length), tx.morta, ...(withSigs ? tx.inputs.flatMap(sigsOf) : []),
     encodeOutputsV1(tx.outputs));
 }
 
@@ -120,11 +120,15 @@ function encodeTxSegundo(tx, withSigs) {
   if (!tx.inputs.length || tx.inputs.length > 255 || tx.outputs.length !== 1) throw new Error('Segundo depósito tem de 1 a 255 entradas e uma saída');
   return concatBytes(Uint8Array.of(TX_VERSION_SEGUNDO, tx.inputs.length),
     ...tx.inputs.map((e) => concatBytes(e.prevTxid, Uint8Array.of(e.prevIndex))),
-    ...(withSigs ? [Uint8Array.of(tx.posicao), u16be(tx.morta.length), tx.morta, ...tx.sigs] : []),
+    Uint8Array.of(tx.posicao), u16be(tx.morta.length), tx.morta, ...(withSigs ? tx.sigs : []),
     encodeOutputsV1(tx.outputs));
 }
 
-/** Codifica. withSigs=false gera a forma usada no txid. */
+/**
+ * Codifica. withSigs=false gera a forma usada no txid: tudo, menos assinaturas e nós de raiz.
+ * O que a cadeia confere contra o saldo tem de estar no txid. Se ficar de fora, o mesmo bloco pode circular com dois
+ * conteúdos, um válido e um inválido, e quem recebe o inválido primeiro recusa o bloco bom (tests/raiz-prova-trocada.test.mjs).
+ */
 export function encodeTx(tx, withSigs = true) {
   if (tx.version === TX_VERSION_RAIZ) return encodeTxRaiz(tx, withSigs);
   if (tx.version === TX_VERSION_DESTRAVAR) return encodeTxDestravar(tx, withSigs);

@@ -111,7 +111,8 @@ TX v3 = versão u8 (=3) | txid da moeda(32) | índice u8 | chave u32 |
         nSaídas u8 (=1) | saída (valor u64, tipo u8, endereço 32)
 ```
 
-- A transação diz qual moeda consome e qual cria. O txid não leva a prova. Assim a fila de pagamentos, a carteira e
+- A transação diz qual moeda consome e qual cria. O txid leva as referências da prova (txid, índice, txid gasto e
+  índice gasto), mas não a assinatura nem os nós (seção 7-C). Assim a fila de pagamentos, a carteira e
   a transparência tratam o destravamento como um pagamento comum.
 - **Válida se:**
   - a moeda existe, é de raiz e está na chave informada;
@@ -146,7 +147,7 @@ leva ao endereço que o dono já tinha assinado naquele pagamento.
 ```
 TX v4 = versão u8 (=4) | nEntradas u8 | posições (u8 cada) | nCorpo u16 | corpo do pagamento antigo |
         assinaturas (1.120 cada; duas por moeda 2FA) | nSaídas u8 (=1) | saída
-forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | saída
+forma do txid = tudo, menos as assinaturas
 ```
 
 - As entradas são posições no corpo, em ordem crescente e sem repetir. As assinaturas são as do pagamento antigo:
@@ -177,7 +178,7 @@ para o endereço de devolução que o dono assinou naquele pagamento, tenha ele 
 ```
 TX v5 = versão u8 (=5) | nEntradas u8 | (txid(32) | índice u8) cada | posição u8 | nCorpo u16 | corpo do pagamento |
         assinatura dele nessa posição (1.120; duas se 2FA) | nSaídas u8 (=1) | saída
-forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | saída
+forma do txid = tudo, menos as assinaturas
 ```
 
 - **Válida se:**
@@ -192,6 +193,16 @@ forma do txid = versão | nEntradas | (txid(32) | índice u8) cada | nSaídas | 
   - pagamento de versão 1, ou de versão 2 sem o campo, não tem devolução: o segundo depósito fica preso, como hoje;
   - quem tiver os bytes do pagamento pode enviar a recuperação no lugar do dono, inteira ou por partes. O valor só vai
     para a devolução; por partes, custa ao dono mais recuperações de 0,01%.
+
+## 7-C. O que entra no txid
+
+Tudo o que a cadeia confere contra o saldo entra no txid. De fora ficam só assinaturas e nós de raiz, que ou conferem ou
+não, seja qual for o ponto da cadeia.
+
+Até 24/12/2026 a prova das versões 3, 4 e 5 ficava de fora. O dono de uma chave podia assinar dois pagamentos, um morto e
+um vivo, e espalhar uma cópia do bloco com a prova errada: mesmo hash, conteúdo inválido. Quem recebesse a cópia primeiro
+marcava aquele hash como inválido e recusava o bloco verdadeiro, e a rede se dividia. É a mesma família da falha
+CVE-2012-2459 do Bitcoin. Corrigido antes de existir em qualquer rede (`tests/raiz-prova-trocada.test.mjs`).
 
 ## 8. Estado dos nós
 
@@ -333,7 +344,9 @@ Testes que faltam:
 - [x] Rede inteira simulada passando pela ativação, com a versão publicada e a nova juntas: dois relays, `blokund`
       dos dois lados, carteiras, mineração sozinha e pela pool. Inclui contagem que não alcança, rede partida na hora
       da ativação, relays fora do ar, quem atualiza antes e depois, e as 17 palavras (`sim/rede-raiz/simular.mjs`)
-- [ ] Rede simulada sob ataque
+- [x] Falhas históricas de outras moedas refeitas contra a cadeia (`tests/ataques-historicos.test.mjs`): estouro de
+      soma, moeda repetida, raiz de Merkle repetida, bloco copiado, número de pagamento trocado, recompensa antecipada
+- [ ] Rede simulada sob ataque: relay que mente, aparelho isolado, maioria da mineração, inundação
 - [ ] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
       (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
