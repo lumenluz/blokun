@@ -43,6 +43,7 @@ export const OPTIONS = {
   mintxfee: 'Minimum fee per transaction in BLUN (default 0)',
   maxtxinputs: 'Maximum inputs per transaction (default 40, maximum 50)',
   keypool: 'Addresses derived ahead of time (default 1000)',
+  fixedpool: 'Fixed deposit addresses kept ready, once the Root Address proposal is active and one was requested (default 20)',
   verifythreads: 'Signature verification threads (default: cores - 1, max 8)',
   bootstrap: 'Verified bootstrap file of blocks (same format as the PC miner)',
   publishgap: 'Milliseconds between relay publications (default 600)',
@@ -178,6 +179,7 @@ export function loadConfig(argv) {
       spendMinConf: num(o.spendminconf, 10, 'spendminconf', 1, 10_000),
       maxInputs: num(o.maxtxinputs, 40, 'maxtxinputs', 1, 50),
       feeRate, minFee,
+      fixedPool: num(o.fixedpool, 20, 'fixedpool', 1, 1000),
       keypool: num(o.keypool, 1000, 'keypool', 10, 1_000_000),
     },
     rpc: {

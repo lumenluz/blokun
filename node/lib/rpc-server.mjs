@@ -88,7 +88,7 @@ export const READ_METHODS = new Set([
   'help', 'uptime', 'ping', 'getblockchaininfo', 'getblockcount', 'getbestblockhash', 'getblockhash', 'getblockheader',
   'getblock', 'getchaintips', 'getdifficulty', 'getmempoolinfo', 'getrawmempool', 'getmempoolentry', 'gettxout',
   'getrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'validateaddress', 'getconnectioncount', 'getpeerinfo',
-  'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'getaddressinfo', 'getbalance',
+  'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'blokun_getdepositaddress', 'getaddressinfo', 'getbalance',
   'getunconfirmedbalance', 'getbalances', 'listunspent', 'listtransactions', 'listsinceblock', 'gettransaction',
   'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth', 'blokun_walletrestore', 'blokun_signerreservations',
 ]);

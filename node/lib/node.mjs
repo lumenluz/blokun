@@ -43,7 +43,8 @@ export class BlokunNode {
     if (!cfg.disablewallet) {
       const { DerivePool } = await import('./derive-pool.mjs');
       this.derivePool = cfg.watchonly ? null : new DerivePool(Math.max(1, cfg.verifyThreads));
-      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool });
+      if (net.raiz && !cfg.watchonly) { const { RootWorkers } = await import('./root-workers.mjs'); this.rootWorkers = new RootWorkers(cfg.verifyThreads); }
+      this.wallet = new ExchangeWallet({ net, file: join(cfg.datadir, 'wallet', 'wallet.log'), chain: this.chain, seenAddresses: this.seen, policy: cfg.walletPolicy, log: this.log, derivePool: this.derivePool, rootWorkers: this.rootWorkers, findOrphans: (p) => this.sync?.buscarOrfas(p) ?? null });
       await this.wallet.journal.acquireWriter();
     }
     // Blocks this node validated before (signatures included) are not re-verified at load (see verified.mjs).
@@ -138,6 +139,19 @@ export class BlokunNode {
           const r = await this.wallet.reconcileRestore();
           if (r.done) { this.restore.reason = null; this.log('info', `Restore reconciled at height ${this.chain.height}: signing and addresses enabled`); }
           else if (this.restore.reason !== r.reason) { this.restore.reason = r.reason; this.log('warn', `Restore: ${r.reason}`); }
+        });
+      }
+      // Fixed deposit addresses: finish the search of a restored wallet, then keep some ready once they are in use.
+      if (net.raiz) {
+        let busy = false;
+        this.#every(5_000, async () => {
+          const w = this.wallet;
+          if (busy || !this.synced || w.restorePending || w.locked || w.watchOnly) return;
+          busy = true;
+          try {
+            if (w.rootSearch) await w.searchRoots({ onProgress: ({ checked }) => { this.rootsChecked = checked; } });
+            else if (w.roots.size) await w.fillRoots();
+          } finally { busy = false; }
         });
       }
       // Keys spent by another holder of the same seed (e.g. the phrase also open in the app):
@@ -322,6 +336,7 @@ export class BlokunNode {
     try { if (this.chain && this.verified) this.verified.save(this.chain); } catch (e) { this.log('warn', `verified.json: ${e.message}`); }
     this.wallet?.close();
     await this.derivePool?.close().catch(() => {});
+    await this.rootWorkers?.close().catch(() => {});
     this.blocks?.close();
   }
 }

@@ -376,6 +376,11 @@ export function buildMethods(node, { stop }) {
     };
   });
   def('getnewaddress', ['label', 'address_type'], async (l) => (await wallet().newAddress(str(l, 'label', ''))).text);
+  def('blokun_getdepositaddress', ['label'], (l) => wallet().depositAddress(str(l, 'label')), 'Current deposit address of a customer. label identifies the customer. Repeat it before showing the address: it returns the same one until it should change. fixed=true: many deposits. fixed=false: one deposit only, with the reason.');
+  def('blokun_assignfixed', ['owners', 'release'], (owners, release) => {
+    if (!owners || typeof owners !== 'object' || Array.isArray(owners)) fail(RPC.TYPE_ERROR, 'owners must be an object of address → label');
+    return wallet().assignFixed(owners, { release: bool(release, 'release', false) });
+  }, 'After a restore from the phrase: which customer owns each fixed address. release=true reuses the ones after the last assigned or used; set it only if owners lists every address ever given to a customer.');
   def('getrawchangeaddress', ['address_type'], async () => (await wallet().newAddress('', 'change')).text);
   def('setlabel', ['address', 'label'], async (a, l) => {
     const x = address(a);
@@ -389,11 +394,13 @@ export function buildMethods(node, { stop }) {
     const key = w.keys.get(x.hex);
     const imp = w.imported.get(x.hex);
     const coins = w.coins().filter((c) => c.addrHex === x.hex);
+    const root = w.roots.get(x.hex);
     return {
-      address: x.text, scriptPubKey: x.hex, ismine: !!key, iswatchonly: !!imp, solvable: !!key || imp?.index != null,
+      address: x.text, scriptPubKey: x.hex, ismine: !!key || !!root, iswatchonly: !!imp, solvable: !!key || !!root || imp?.index != null,
       isscript: false, ischange: key?.kind === 'change' || key?.kind === 'consolidation', iswitness: false,
       labels: [w.label(x.hex)].filter(Boolean),
       ...(key ? { hdkeypath: key.code ? `wots/${key.kind}/${key.code}` : `wots/${key.index}` } : imp?.index != null ? { hdkeypath: `wots/${imp.index}` } : {}),
+      ...(root ? { hdkeypath: `root/${root.conta}`, blokun_fixed: true, blokun_deposits: chain().raizes.get(`${root.tipo}:${x.hex}`)?.comum ?? 0, blokun_room: w.roomAt(root.tipo, x.hex) } : {}),
       blokun_received: node.seen.has(x.hex),
       blokun_key_used: w.used.has(x.hex),
       blokun_outputs: coins.map((c) => ({ txid: c.txid, vout: c.vout, amount: amountJSON(c.value), status: c.status })),
@@ -499,7 +506,8 @@ export function buildMethods(node, { stop }) {
   def('backupwallet', ['destination'], async (d) => { await wallet().backupTo(str(d, 'destination')); return null; }, 'Copies the wallet journal (keys, labels, own transactions) atomically, under the wallet lock.');
   def('blokun_walletrestore', [], () => {
     const w = wallet();
-    return { restored: w.restorePending || w.reconciledAt != null, pending: !!w.restorePending, reconciled_height: w.reconciledAt ?? null, status: w.restorePending ? (node.restore?.reason ?? 'waiting') : 'ready' };
+    return { restored: w.restorePending || w.reconciledAt != null, pending: !!w.restorePending, reconciled_height: w.reconciledAt ?? null, status: w.restorePending ? (node.restore?.reason ?? 'waiting') : 'ready',
+      ...(net.raiz ? { fixed_addresses: w.rootSearch ? (w.locked ? 'locked: walletpassphrase needed to search' : `searching: ${node.rootsChecked ?? w.nextRoot} checked`) : 'ready' } : {}) };
   }, 'Progress of a restore from the phrase: signing and addresses wait until it is reconciled with the synced chain.');
   def('blokun_signerreservations', [], () => wallet().signerReservations(), 'Key indexes already bound to a transaction (watch-only). After restoring blokun-signer from its phrase, load this with blokun-signer reconcile before signing.');
   def('blokun_backupphrase', [], async () => ({ phrase: await wallet().backupPhrase(), words: 17, note: 'Compatible with the Blokun app. Store offline. Anyone with these words can spend the wallet.' }));

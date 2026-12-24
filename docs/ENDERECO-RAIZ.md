@@ -315,8 +315,9 @@ Código que falta:
       fixo. São minutos de espera; medir em celular e reduzir
 - [x] Nó (`blokund`), carteira quente: lê as versões 2 a 5, saca para raiz, assina devolução, recupera moedas e acha as
       devoluções pelas 17 palavras (`node/test/raiz.test.mjs`)
-- [ ] Nó: endereço fixo de depósito por cliente. Falta decidir o limite de endereços sem uso, porque a recuperação só
-      pelas 17 palavras para de procurar depois deles. Medido: 11 s de um núcleo por raiz de 1.024, já em dobro
+- [x] Nó: endereço fixo de depósito por cliente (`node/test/deposits.test.mjs`). Decidido em 24/12/2026: até 1.000
+      endereços seguidos sem depósito, 512 depósitos por endereço, endereço novo na metade e, acima do limite, um de uso
+      único. A recuperação pelas 17 palavras procura exatamente esses 1.000. Medido: 11 s de um núcleo por endereço
 - [ ] Assinador frio (`blokun-signer`): pagar para raiz, devolução e moedas de raiz
 - [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
 - [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)

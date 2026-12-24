@@ -7,6 +7,8 @@ Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has 
 * Reads transaction versions 2 to 5 and fixed addresses; `testmempoolaccept` asks the consensus code for them.
 * Withdrawals to fixed addresses, a signed return address on every withdrawal, and `blokun_recover`.
 * A wallet restored from its phrase finds returned coins and the change made by the app after the upgrade.
+* `blokun_getdepositaddress <customer>`: one fixed deposit address per customer, 512 deposits each, at most 1,000 in a row
+  without a deposit; a one-time address when none is available. `blokun_assignfixed` after a restore. `-fixedpool`.
 * `-regtestraiz=start,window,threshold` enables the proposal on regtest.
 
 ## 0.8.0 — 19 Dec 2026

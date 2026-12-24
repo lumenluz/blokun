@@ -90,13 +90,16 @@ export function nucleoRaiz() {
     return hash(ADDR, pubSeed, pontas);
   }
 
+  /** Folha da chave i. */
+  const folha = (mestra, i) => hash(FOLHA, u32(i), endereco(mestra, i));
+
   /** Nó do nível `corte` na posição `parte`: resume as chaves parte·2^corte até a última antes da parte seguinte. */
   function galho(mestra, corte, parte) {
     const base = parte * 2 ** corte;
-    let nos = Array.from({ length: 2 ** corte }, (_, k) => hash(FOLHA, u32(base + k), endereco(mestra, base + k)));
+    let nos = Array.from({ length: 2 ** corte }, (_, k) => folha(mestra, base + k));
     for (let l = 0; l < corte; l++) nos = Array.from({ length: nos.length / 2 }, (_, k) => hash(NO, Uint8Array.of(l), u32((base >> (l + 1)) + k), nos[2 * k], nos[2 * k + 1]));
     bloco.fill(0); W.fill(0); palavras.fill(0); // não deixa segredo para trás
     return nos[0];
   }
-  return { galho, endereco };
+  return { galho, folha, endereco };
 }

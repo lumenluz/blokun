@@ -77,8 +77,11 @@ export async function marcasDaRaiz(resumo) {
   return [resumo.addr, ...nos.map(toHex)];
 }
 
-/** Reabre a raiz para gastar `chaves`: devolve { mestra, h, niveis, caminho }, pronto para multiprova(). */
-export async function abrirRaiz(semente, resumo, chaves) {
+/**
+ * Reabre a raiz para gastar `chaves`: devolve { mestra, h, niveis, caminho }, pronto para multiprova().
+ * folhas(mestra, base, n): quem calcula as folhas em outro lugar (o nó, em threads).
+ */
+export async function abrirRaiz(semente, resumo, chaves, { folhas = null } = {}) {
   const { tipo, conta } = resumo, h = nivelDoTipo(tipo), corte = NIVEL_GUARDADO[tipo];
   if (!h) throw new Error('Tipo de raiz desconhecido');
   const mestra = await mestreDaRaiz(semente, tipo, conta), bytes = fromBase64(resumo.nos);
@@ -89,7 +92,8 @@ export async function abrirRaiz(semente, resumo, chaves) {
   for (const parte of new Set(chaves.map((c) => c >> corte))) {
     if (!certo) break;
     const base = parte << corte;
-    for (let i = base; i < base + 2 ** corte; i++) niveis[0][i] = await folhaRaiz(i, await wotsLookupAddress(mestra, i));
+    if (folhas) (await folhas(mestra, base, 2 ** corte)).forEach((f, k) => { niveis[0][base + k] = f; });
+    else for (let i = base; i < base + 2 ** corte; i++) niveis[0][i] = await folhaRaiz(i, await wotsLookupAddress(mestra, i));
     await new Promise((r) => setTimeout(r, 0));
     for (let l = 0; l < corte; l++) for (let i = base >> l; i < (base + 2 ** corte) >> l; i += 2) {
       const no = await noRaiz(l, i >> 1, niveis[l][i], niveis[l][i + 1]);

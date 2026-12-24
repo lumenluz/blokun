@@ -68,7 +68,25 @@ activate it, the rules above apply and the node behaves exactly as described. On
   Do not pay the customer again on `dead` alone: a reorganisation can still revive it. Run `blokun_recover`, wait for that
   transaction to reach your confirmation policy, then create a withdrawal with a **new** `request_id`.
 
-Not available yet: fixed **deposit** addresses from this node, and fixed addresses with the offline signer.
+* **gives each customer a fixed deposit address.** `blokun_getdepositaddress "<user id>"` returns
+  `{ address, fixed, deposits_left }`. Call it every time you show the address: it returns the same one until it should
+  change. Store **every** address it returned and keep crediting all of them. `getnewaddress` does not change.
+  * Each address receives 512 deposits. At half, the customer gets a new one and the old one keeps working.
+  * At most 1,000 addresses in a row may be waiting for a first deposit. Past that, or while new ones are being
+    prepared, the answer is `fixed: false` with a `reason`: a one-time address, **one deposit only**, as today.
+  * Creating one costs about 11 seconds of one CPU core, in the background; `-fixedpool` (default 20) are kept ready.
+    An encrypted wallet creates them only while unlocked; one already created can be handed out while locked.
+  * Deposits to a fixed address can be spent after 12 confirmations. Credit them by `txid` + `vout`, as always.
+  * Hand out addresses from **one** node only. Two nodes with the same phrase would give the same address to two customers.
+* **After a restore from the phrase** the node searches 1,000 addresses past the last one used (hours of one core;
+  `blokun_walletrestore` → `fixed_addresses`) and gives one-time addresses meanwhile. The phrase does not know your
+  customers. Send your records with `blokun_assignfixed '{"<address>": "<user id>", …}' true`. The second argument reuses
+  the ones after the last assigned: use it only if the list has every address you ever gave out. Until then no new fixed
+  address may be available. After putting back an **old copy** of `wallet.log`, restore from the phrase in a new data
+  directory instead: the old copy does not know which addresses were given out after it was made.
+* Restore a node phrase in the node, not in the app: the app stops at the first unused fixed address.
+
+Not available yet: fixed addresses with the offline signer.
 
 ## 3. Running the node
 
