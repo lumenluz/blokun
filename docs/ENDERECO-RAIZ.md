@@ -320,8 +320,10 @@ Código que falta:
       único. A recuperação pelas 17 palavras procura exatamente esses 1.000. Medido: 11 s de um núcleo por endereço
 - [x] Assinador frio (`blokun-signer`): cria endereços fixos fora da internet, paga para raiz, confere a devolução e gasta
       moedas de raiz. O nó sem chaves recupera moedas repetindo a assinatura que guardou (`node/test/cold.test.mjs`)
-- [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
-- [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)
+- [x] Explorador e transparência: endereço com o tipo certo, uso de cada raiz, versões 2 a 5 e contagem da ativação
+      (`tests/scan-raiz.test.mjs`, `sim/telas-explorador.mjs`)
+- [x] Textos nos quatro idiomas das telas que faltavam (minerador no app e explorador). As mensagens do programa minerador
+      no computador continuam só em português, como hoje
 
 Testes que faltam:
 

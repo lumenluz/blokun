@@ -1506,7 +1506,11 @@ body.single-return .top .net{font-size:10px}
 .tp-conf i{width:16px;height:5px;border-radius:3px;background:#ffffff14}
 .tp-conf i.on{background:#3fcf8e;box-shadow:0 0 8px #3fcf8e66}
 .tp-io-row{align-items:center}
-.tp-io-who{display:grid;gap:2px;min-width:0}
+.tp-io-who{display:grid;gap:2px;min-width:0;justify-items:start}
+.nw-marcos .tp-stat:nth-child(5){grid-column:1/-1}
+.tp-fixo{margin-left:8px;padding:2px 7px;border-radius:9px;background:#e6b25f1f;color:#e6b25f;font:500 10px/1.4 var(--sans);font-style:normal;letter-spacing:.04em}
+.tp-explica{margin:0;color:#c9c3b6;font:400 13px/1.5 var(--sans)}
+.tp-cheio{display:block;margin-top:3px;color:#e6b25f;font-size:11.5px}
 .tp-io-who small,.tp-io-who .tp-link{font-size:11px;color:#8e8f8c}
 .tp-arrow{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#e6b25f14;color:#e6b25f;box-shadow:inset 0 0 0 1px #e6b25f33}
 .donate{display:grid;gap:14px;align-items:center;margin-top:10px;padding:20px;border-radius:20px;background:radial-gradient(90% 160% at 100% 0%,#e6b25f14,transparent 60%),#14171bb8;box-shadow:inset 0 1px 0 #ffffff0d}

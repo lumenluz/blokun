@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { compactToTarget, workOf } from '../core/block.js';
 import { blockReward } from '../core/params.js';
 import { addressToText } from '../core/address.js';
+import { ativacaoRaiz, eFixo } from './scan-raiz.js';
 
 const COR = '#e7c27f';          // linha da série (marca; contraste ≥ 3:1 no fundo escuro)
 const GUIA = '#7d8186';         // referência (alvo), tracejada e rotulada
@@ -144,6 +145,19 @@ export function distribuicao(chain) {
   return { total, lista, enderecos: lista.length, top1: parte(1), top10: parte(10), top100: parte(100) };
 }
 
+/** Ativação do endereço fixo, contada pelos blocos. Nada aparece numa rede sem a proposta. */
+function celulaDaAtivacao(chain, cel) {
+  const a = ativacaoRaiz(chain);
+  if (!a) return [];
+  const rotulo = t('endereço fixo');
+  if (a.estado === 'ativa') return [cel(t('Ativo'), rotulo, h('small', {}, t('desde o bloco #{height}', { height: n(a.ativaEm) })))];
+  if (a.estado === 'travada') return [cel(t('Aprovado'), rotulo, h('small', {}, t('começa no bloco #{height}', { height: n(a.ativaEm) })))];
+  if (a.estado === 'antes') return [cel(t('Em breve'), rotulo, h('small', {}, t('a contagem começa no bloco #{height}', { height: n(a.inicio) })))];
+  return [cel(`${n(a.sinais)} / ${n(a.limiar)}`, t('blocos a favor do endereço fixo'), h('div', {},
+    h('i', { class: 'tp-bar' }, h('i', { style: `width:${Math.max(0.6, Math.min(100, (a.sinais / a.limiar) * 100)).toFixed(1)}%` })),
+    h('small', {}, t('contagem de {total} blocos · faltam {left}', { total: n(a.janela), left: n(a.janela - a.vistos) }))))];
+}
+
 export function networkPanel(ctx, abrirEndereco) {
   const { chain } = ctx;
   let faixa = 144, alturaPintada = -1, faixaPintada = -1, ultimo = 0, adiado = 0;
@@ -186,7 +200,8 @@ export function networkPanel(ctx, abrirEndereco) {
         h('small', {}, t('~{date} no ritmo atual · recompensa {a} → {b} BLUN', { date: quando.toLocaleDateString(language(), { month: 'short', year: 'numeric' }), a: n(hv.agora / 1e8, 8), b: n(hv.depois / 1e8, 8) }))),
       cel(segundos(ritmo), t('por bloco, média dos últimos 144 blocos · alvo {v}', { v: segundos(alvo) })),
       cel(recentes?.forca ? forca(recentes.forca) : '—', t('força média de mineração, últimos 144 blocos')),
-      cel(tentativas(prox), t('dificuldade do próximo bloco'), h('small', {}, t('ajuste a cada bloco (LWMA, 60 blocos)'))));
+      cel(tentativas(prox), t('dificuldade do próximo bloco'), h('small', {}, t('ajuste a cada bloco (LWMA, 60 blocos)'))),
+      ...celulaDaAtivacao(chain, cel));
 
     const d = distribuicao(chain);
     const pct = (x) => `${n(x * 100, 2)}%`;
@@ -196,7 +211,7 @@ export function networkPanel(ctx, abrirEndereco) {
         cel(n(d.enderecos), t('endereços com saldo')), cel(pct(d.top1), t('com o maior endereço')),
         cel(pct(d.top10), t('com os 10 maiores')), cel(pct(d.top100), t('com os 100 maiores'))),
       linhas,
-      h('p', { class: 'tp-note' }, t('Cada endereço do Blokun recebe uma vez (segurança pós-quântica), então uma pessoa costuma ter vários: endereço não é pessoa. Inclui recompensas ainda em maturação.')));
+      h('p', { class: 'tp-note' }, ativacaoRaiz(chain)?.estado === 'ativa' ? t('Uma pessoa costuma ter vários endereços: endereço não é pessoa. Inclui recompensas ainda em maturação.') : t('Cada endereço do Blokun recebe uma vez (segurança pós-quântica), então uma pessoa costuma ter vários: endereço não é pessoa. Inclui recompensas ainda em maturação.')));
     (async () => {
       const top = d.lista.slice(0, 10);
       const textos = await Promise.all(top.map((x) => addressToText(x.addr, x.tipo ?? undefined).catch(() => null)));
@@ -204,7 +219,7 @@ export function networkPanel(ctx, abrirEndereco) {
       const maior = top[0]?.valor || 1;
       linhas.replaceChildren(...top.map((x, i) => h('button', { type: 'button', class: 'nw-rich-row', disabled: !textos[i], onclick: () => textos[i] && abrirEndereco(textos[i]) },
         h('em', {}, `${i + 1}`),
-        h('code', {}, textos[i] ? `${textos[i].slice(0, 10)}…${textos[i].slice(-6)}` : '—'),
+        h('code', {}, textos[i] ? `${textos[i].slice(0, 10)}…${textos[i].slice(-6)}` : '—', eFixo(x.tipo) ? h('i', { class: 'tp-fixo' }, t('fixo')) : null),
         h('i', { class: 'nw-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, (x.valor / maior) * 100).toFixed(2)}%` })),
         h('b', {}, `${n(x.valor / 1e8, 2)} BLUN`),
         h('small', {}, pct(d.total ? x.valor / d.total : 0)))));

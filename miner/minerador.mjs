@@ -302,7 +302,7 @@ async function mine({ enderecos: addresses, raizes }) {
     avisarEnderecos({ ...statusEnderecos, pausada });
     return (statusEnderecos.unidade === 'recebimentos' ? 'Recebimentos' : 'Endereços') + ' restantes: ' + statusEnderecos.restantes;
   }
-  log((usarGpu ? 'Placa de vídeo NVIDIA' : threads + ' tarefas de CPU') + ' · ' + addresses.size + ' endereços carregados' + (raizes.length ? ' · ' + raizes.length + ' raízes' : ''));
+  log((usarGpu ? 'Placa de vídeo NVIDIA' : threads + ' tarefas de CPU') + ' · ' + addresses.size + ' endereços carregados' + (raizes.length ? ' · ' + raizes.length + ' endereços fixos' : ''));
   log(conferirEnderecos());
 
   // Placa de vídeo: o motor só procura o nonce. Cada resultado volta para cá e é conferido com o
@@ -422,7 +422,7 @@ try {
   const lidos = await readAddresses();
   if (checking) {
     await loadBootstrap(await new Chain().init());
-    log('Argon2id conferido · ' + lidos.enderecos.size + ' endereços válidos' + (lidos.raizes.length ? ' · ' + lidos.raizes.length + ' raízes' : ''));
+    log('Argon2id conferido · ' + lidos.enderecos.size + ' endereços válidos' + (lidos.raizes.length ? ' · ' + lidos.raizes.length + ' endereços fixos' : ''));
   } else await mine(lidos);
 } catch (error) {
   console.error(error.message);
