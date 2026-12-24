@@ -330,7 +330,10 @@ Testes que faltam:
 
 - [ ] Vetores de teste em bytes neste documento
 - [ ] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois
-- [ ] Rede simulada com relay, carteira, pool e minerador reais, versões misturadas e ataques
+- [x] Rede inteira simulada passando pela ativação, com a versão publicada e a nova juntas: dois relays, `blokund`
+      dos dois lados, carteiras, mineração sozinha e pela pool. Inclui contagem que não alcança, rede partida na hora
+      da ativação, relays fora do ar, quem atualiza antes e depois, e as 17 palavras (`sim/rede-raiz/simular.mjs`)
+- [ ] Rede simulada sob ataque
 - [ ] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
       (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
