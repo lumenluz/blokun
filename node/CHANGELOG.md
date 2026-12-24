@@ -1,5 +1,14 @@
 # blokund changelog
 
+## Unreleased
+
+Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has it in its parameters.
+
+* Reads transaction versions 2 to 5 and fixed addresses; `testmempoolaccept` asks the consensus code for them.
+* Withdrawals to fixed addresses, a signed return address on every withdrawal, and `blokun_recover`.
+* A wallet restored from its phrase finds returned coins and the change made by the app after the upgrade.
+* `-regtestraiz=start,window,threshold` enables the proposal on regtest.
+
 ## 0.8.0 — 19 Dec 2026
 
 Reorganisation cost. The protocol and consensus rules are unchanged.

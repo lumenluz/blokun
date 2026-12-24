@@ -68,14 +68,14 @@ const nomeDaRaiz = (tipo, addrHex) => `${tipo}:${addrHex}`;
  * pedido em dois aparelhos dá o mesmo troco, e a recuperação o acha na cadeia, sem lista de endereços.
  * A carteira grava só este código do pagamento, que é público. A mestra é secreta: nunca vai para o armazenamento.
  */
-function codigoDoTroco(tx, valorDoTroco, uso = 'troco') {
+export function codigoDoTroco(tx, valorDoTroco, uso = 'troco') {
   const [o] = tx.outputs;
   return taggedHash(`blokun/${uso}/v1/pagamento`, Uint8Array.of(tx.inputs.length), ...tx.inputs.map((e) => concatBytes(e.prevTxid, Uint8Array.of(e.prevIndex))),
     u64be(o.value), Uint8Array.of(o.type ?? 1), o.addr, u64be(valorDoTroco));
 }
-const mestraDoTroco = (master, codigo, uso = 'troco') => taggedHash(`blokun/${uso}/v1/mestra`, master, codigo);
+export const mestraDoTroco = (master, codigo, uso = 'troco') => taggedHash(`blokun/${uso}/v1/mestra`, master, codigo);
 /** A chave da devolução sai do mesmo jeito, com outro nome: nunca é a do troco. `corpo` = o pagamento original. */
-const codigoDaDevolucao = (corpo) => codigoDoTroco(corpo, corpo.outputs[1]?.value ?? 0, 'devolucao');
+export const codigoDaDevolucao = (corpo) => codigoDoTroco(corpo, corpo.outputs[1]?.value ?? 0, 'devolucao');
 const enderecoDaDevolucao = async (master, codigo) => toHex(await wotsLookupAddress(await mestraDoTroco(master, codigo, 'devolucao'), 0));
 
 // ---- senha (PIN): a frase e a chave-mestra ficam CIFRADAS no aparelho (AES-GCM 256, chave

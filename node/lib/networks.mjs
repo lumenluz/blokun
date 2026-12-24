@@ -28,7 +28,7 @@ const clone = (n) => ({ ...n, pow: { ...n.pow } });
 /**
  * Builds the parameter object for a network.
  * @param {'mainnet'|'testnet'|'regtest'} name
- * @param {{ genesisTime?: number, maturity?: number, blockTime?: number }} [regtest]
+ * @param {{ genesisTime?: number, maturity?: number, blockTime?: number, raiz?: object|null }} [regtest]
  */
 export function networkParams(name, regtest = {}) {
   if (name === 'mainnet') return Object.freeze({ ...clone(NETWORKS.principal), name, label: 'Blokun mainnet' });
@@ -50,6 +50,7 @@ export function networkParams(name, regtest = {}) {
       maxFutureSeconds: 10 * 365 * 86400,
       genesisTime,
       genesisText: 'Blokun regtest',
+      raiz: regtest.raiz ?? null,
     });
   }
   throw new Error(`Unknown network "${name}" (use mainnet, testnet or regtest)`);

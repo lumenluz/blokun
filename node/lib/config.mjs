@@ -48,6 +48,7 @@ export const OPTIONS = {
   publishgap: 'Milliseconds between relay publications (default 600)',
   regtestgenesis: 'regtest genesis unix time (default: set on first start)',
   regtestmaturity: 'regtest coinbase maturity (default 100)',
+  regtestraiz: 'regtest: enable the Root Address proposal as start,window,threshold (for example 1,4,4)',
   debug: 'Verbose logs',
 };
 
@@ -111,7 +112,13 @@ export function loadConfig(argv) {
     const genesisTime = o.regtestgenesis !== undefined ? num(o.regtestgenesis, 0, 'regtestgenesis', 1) : saved?.genesisTime ?? Math.floor(Date.now() / 1000) - 3600;
     if (saved && saved.genesisTime !== genesisTime) throw new Error(`regtest data in ${datadir} was created with genesis ${saved.genesisTime}`);
     if (!saved) { saved = { genesisTime }; writeFileAtomic(f, JSON.stringify(saved)); }
-    regtest = { genesisTime, maturity: num(o.regtestmaturity, 100, 'regtestmaturity', 1, 1000) };
+    let raiz = null;
+    if (o.regtestraiz !== undefined) {
+      const v = String(o.regtestraiz).split(',').map(Number);
+      if (v.length !== 3 || v.some((x) => !Number.isSafeInteger(x) || x < 1) || v[2] > v[1]) throw new Error('-regtestraiz must be start,window,threshold');
+      raiz = { inicio: v[0], janela: v[1], limiar: v[2] };
+    }
+    regtest = { raiz, genesisTime, maturity: num(o.regtestmaturity, 100, 'regtestmaturity', 1, 1000) };
   }
   const net = networkParams(name, regtest);
 

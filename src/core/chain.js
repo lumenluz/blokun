@@ -740,7 +740,8 @@ export class Chain {
     return error;
   }
 
-  async _addTx(bytes, { quiet = false, noRetry = false, remember = false } = {}) {
+  /** simular: só confere, sem pôr na fila nem guardar. */
+  async _addTx(bytes, { quiet = false, noRetry = false, remember = false, simular = false } = {}) {
     let tx, signedBytes;
     try {
       const decoded = decodeTx(bytes, 0, { raiz: !!this.net.raiz });
@@ -804,6 +805,7 @@ export class Chain {
       if (sumOutBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de saídas fora do limite' };
     }
     if (waiting) {
+      if (simular) return { status: 'pendente', txidHex, reason: 'Faltam dados para validar as moedas deste pagamento' };
       if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
         return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
       }
@@ -824,6 +826,7 @@ export class Chain {
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
     const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs, tipos);
     if (err) return { status: 'inválida', txidHex, reason: err };
+    if (simular) return { status: 'aceita', txidHex, fee: sumIn - sumOut };
     const entry = { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() };
     // Só depois da assinatura conferida: um pagamento falso nunca tira ninguém da fila.
     if ((this.mempool.size >= MAX_MEMPOOL_TXS || this._mempoolBytes() + bytes.length > MAX_MEMPOOL_BYTES)

@@ -313,7 +313,11 @@ Código que falta:
       comando da nuvem (`tests/raiz-criacao.test.mjs`, `sim/raiz-grande.mjs`)
 - [ ] Quem restaura as 17 palavras procura também uma raiz de 65.536, mesmo sem minerar, e só depois ganha o endereço
       fixo. São minutos de espera; medir em celular e reduzir
-- [ ] Nó (`blokund`): receber, sacar e conferir com raiz
+- [x] Nó (`blokund`), carteira quente: lê as versões 2 a 5, saca para raiz, assina devolução, recupera moedas e acha as
+      devoluções pelas 17 palavras (`node/test/raiz.test.mjs`)
+- [ ] Nó: endereço fixo de depósito por cliente. Falta decidir o limite de endereços sem uso, porque a recuperação só
+      pelas 17 palavras para de procurar depois deles. Medido: 11 s de um núcleo por raiz de 1.024, já em dobro
+- [ ] Assinador frio (`blokun-signer`): pagar para raiz, devolução e moedas de raiz
 - [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
 - [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)
 

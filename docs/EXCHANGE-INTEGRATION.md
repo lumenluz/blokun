@@ -52,8 +52,23 @@ private key for an attacker to forge signatures. Consequences for an exchange:
 How the wallet guarantees that its keys never sign twice, even across crashes, is described in
 [§7](#7-durability-and-crash-safety).
 
-A protocol upgrade that lets one signature authorise every output of an address is planned; until it
-is activated, the rules above apply.
+### Planned upgrade: Root Address (not active on any public network)
+
+The proposal in [ENDERECO-RAIZ.md](ENDERECO-RAIZ.md) adds fixed addresses, which receive many payments. Until miners
+activate it, the rules above apply and the node behaves exactly as described. Once active, this node:
+
+* **pays fixed addresses.** `validateaddress` returns `blokun_fixed: true`, `blokun_room` (payments it can still
+  receive) and `blokun_active`. The minimum is 0.00001 BLUN. Paying the same fixed address again is allowed;
+* **signs a return address on every withdrawal** (34 bytes more). If the withdrawal can never confirm, for example
+  because the fixed address filled first, the coins can only go back to this wallet;
+* **reports `blokun_status: "recoverable"`** (`getbalances` → `blokun_recoverable`) for coins of a dead withdrawal, and
+  for a second deposit to an address that already paid. `blokun_recover` returns them to the wallet; the miner receives
+  0.01%. It is safe to repeat;
+* **reports a withdrawal that cannot confirm as `dead`** (`gettransaction` → `blokun_state`, `blokun_send` → `state`).
+  Do not pay the customer again on `dead` alone: a reorganisation can still revive it. Run `blokun_recover`, wait for that
+  transaction to reach your confirmation policy, then create a withdrawal with a **new** `request_id`.
+
+Not available yet: fixed **deposit** addresses from this node, and fixed addresses with the offline signer.
 
 ## 3. Running the node
 
@@ -163,6 +178,7 @@ point) and returns them as JSON numbers with 8 decimals.
 | --- | --- |
 | `blokun_send outputs request_id [subtract_fee_from]` | **Idempotent withdrawal.** Retry the original request to recover its txid after a crash or restart. `outputs` is `{address: amount}` or `[{address, amount}]`. Use this for exchange withdrawals. |
 | `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
+| `blokun_recover` | After the Root Address upgrade: moves `recoverable` coins to this wallet's return addresses (see §2). |
 | `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
 | `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
 | `blokun_importprojectkeys keys` | Watch-only import of public project addresses, reserved against general receiving and change allocation. |
@@ -177,7 +193,7 @@ Differences from Bitcoin Core worth knowing:
 * `getbalance` returns what can be **spent now** (respects `-spendminconf` and coinbase maturity,
   excludes stranded outputs). `getbalances.mine` breaks the rest down.
 * `listunspent` adds `blokun_status`: `spendable`, `pending-confirmations`, `immature`,
-  `unconfirmed`, `unconfirmed-own`, `stranded`, `key-used`, `watch-only`.
+  `unconfirmed`, `unconfirmed-own`, `stranded`, `key-used`, `recoverable`, `watch-only`.
 * `gettransaction` adds `blokun_state`: `confirmed`, `mempool`, `not-in-mempool`, `reorged-out`
   (with `walletconflicts` and `confirmations: -1` when a double spend replaced it).
 * There is no RBF and no fee market yet: miners include transactions in arrival order.

@@ -6,7 +6,8 @@ import { txidOf, verifyTxSigs, outKey, ADDR_TYPE_WOTS } from '../../src/core/tx.
 import { encodeHeader, compactToTarget, workOf } from '../../src/core/block.js';
 import { blockReward } from '../../src/core/params.js';
 import { RawNumber, amountJSON, parseAmount, amountText } from './amount.mjs';
-import { encodeAddress, decodeAddress, ADDRESS_TYPES } from './addr.mjs';
+import { encodeAddress, decodeAddress, isFixed, ADDRESS_TYPES } from './addr.mjs';
+import { inicioFilaCoinbase, TIPOS_RAIZ } from '../../src/core/raiz.js';
 import { RpcError, RPC, fail } from './errors.mjs';
 import { prevOutput, forkPoint, chainWork } from './chainview.mjs';
 import { VERSION } from './version.mjs';
@@ -71,14 +72,16 @@ export function buildMethods(node, { stop }) {
 
   function txJSON(t, ctx = {}) {
     const bytes = t.bytes;
-    const o = { txid: t.txidHex, hash: t.txidHex, version: 1, size: bytes.length, vsize: bytes.length, weight: bytes.length * 4, locktime: 0 };
+    const o = { txid: t.txidHex, hash: t.txidHex, version: t.tx.version ?? 1, size: bytes.length, vsize: bytes.length, weight: bytes.length * 4, locktime: 0 };
+    if (t.tx.version) o.blokun_kind = { 2: 'payment', 3: 'unlock', 4: 'return', 5: 'second-deposit' }[t.tx.version];
+    if (t.tx.devolucao) o.blokun_return = addrText(toHex(t.tx.devolucao.addr), t.tx.devolucao.type);
     if (t.tx.coinbase) {
       o.vin = [{ coinbase: toHex(t.tx.coinbase.extra), height: t.tx.coinbase.height, sequence: 4294967295 }];
     } else {
       o.vin = t.tx.inputs.map((inp) => {
         const prev = prevOutput(chain(), inp);
         return {
-          txid: toHex(inp.prevTxid), vout: inp.prevIndex, signatures: (inp.sigs ?? [inp.sig]).length, sequence: 4294967295,
+          txid: toHex(inp.prevTxid), vout: inp.prevIndex, ...(inp.chave !== undefined ? { blokun_key: inp.chave } : {}), signatures: (inp.sigs ?? [inp.sig]).length, sequence: 4294967295,
           ...(prev ? { prevout: { value: amountJSON(prev.value), address: addrText(toHex(prev.addr), prev.type) } } : {}),
         };
       });
@@ -302,6 +305,12 @@ export function buildMethods(node, { stop }) {
     if (tx.coinbase) return reject('coinbase');
     if (c.txLoc.has(txid)) return reject('txn-already-known');
     if (c.mempool.has(txid)) return reject('txn-already-in-mempool');
+    if (tx.version || tx.outputs.some((o) => TIPOS_RAIZ.has(o.type))) {
+      // New formats depend on the order of the chain: ask the consensus code itself, without storing anything.
+      const r = await c.addTx(bytes, { simular: true });
+      return r.status === 'aceita' ? [{ ...res, allowed: true, vsize: bytes.length, fees: { base: amountJSON(r.fee) } }]
+        : reject(r.status === 'pendente' ? 'missing-inputs' : r.status === 'conflito' ? 'txn-mempool-conflict' : r.reason);
+    }
     const spent = c._mempoolSpent();
     const addrs = []; let sumIn = 0n; const keys = new Set();
     for (const inp of tx.inputs) {
@@ -323,6 +332,12 @@ export function buildMethods(node, { stop }) {
   def('validateaddress', ['address'], (v) => {
     const a = decodeAddress(net, typeof v === 'string' ? v : '');
     if (a.error) return { isvalid: false, error: a.error };
+    if (isFixed(a.type)) {
+      const active = chain().estadoRaiz().estado === 'ativa', waiting = [...chain().mempool.values()].reduce((s, x) => s + x.tx.outputs.filter((o) => o.type === a.type && toHex(o.addr) === a.hex).length, 0);
+      const room = Math.max(0, inicioFilaCoinbase(a.type) - (chain().raizes.get(`${a.type}:${a.hex}`)?.comum ?? 0) - waiting);
+      const warning = !active ? 'Fixed addresses are not active on this network yet: a payment would be refused.' : room ? null : 'This fixed address is full: ask the owner for a new address.';
+      return { isvalid: true, address: a.text, scriptPubKey: a.hex, type: ADDRESS_TYPES[a.type], isscript: false, iswitness: false, blokun_fixed: true, blokun_active: active, blokun_room: room, blokun_used: room === 0, ...(warning ? { blokun_warning: warning } : {}) };
+    }
     const used = node.seen.has(a.hex);
     return { isvalid: true, address: a.text, scriptPubKey: a.hex, type: ADDRESS_TYPES[a.type], isscript: false, iswitness: false, blokun_used: used, ...(used ? { blokun_warning: 'This address already received a payment. Blokun addresses are one-time keys: ask the owner for a new address.' } : {}) };
   });
@@ -378,7 +393,7 @@ export function buildMethods(node, { stop }) {
       address: x.text, scriptPubKey: x.hex, ismine: !!key, iswatchonly: !!imp, solvable: !!key || imp?.index != null,
       isscript: false, ischange: key?.kind === 'change' || key?.kind === 'consolidation', iswitness: false,
       labels: [w.label(x.hex)].filter(Boolean),
-      ...(key ? { hdkeypath: `wots/${key.index}` } : imp?.index != null ? { hdkeypath: `wots/${imp.index}` } : {}),
+      ...(key ? { hdkeypath: key.code ? `wots/${key.kind}/${key.code}` : `wots/${key.index}` } : imp?.index != null ? { hdkeypath: `wots/${imp.index}` } : {}),
       blokun_received: node.seen.has(x.hex),
       blokun_key_used: w.used.has(x.hex),
       blokun_outputs: coins.map((c) => ({ txid: c.txid, vout: c.vout, amount: amountJSON(c.value), status: c.status })),
@@ -399,7 +414,7 @@ export function buildMethods(node, { stop }) {
       mine: {
         trusted: amountJSON(b.spendable), untrusted_pending: amountJSON(b.unconfirmed), immature: amountJSON(b.immature),
         blokun_pending_confirmations: amountJSON(b.pendingConfirmations), blokun_unconfirmed_change: amountJSON(b.unconfirmedOwn),
-        blokun_stranded: amountJSON(b.stranded), blokun_key_used: amountJSON(b.keyUsed),
+        blokun_stranded: amountJSON(b.stranded), blokun_key_used: amountJSON(b.keyUsed), blokun_recoverable: amountJSON(b.recoverable),
       },
       watchonly: { trusted: amountJSON(b.watchOnly), untrusted_pending: amountJSON(b.watchOnlyPending), immature: amountJSON(0) },
       lastprocessedblock: { hash: chain().tipHex, height: chain().height },
@@ -458,7 +473,7 @@ export function buildMethods(node, { stop }) {
     const subtract = Array.isArray(sub) ? sub.map((i) => int(i, 'subtract_fee_from[]', { min: 0, max: outs.length - 1 })) : [];
     const r = await doSend(outs, { requestId, subtractFeeFrom: subtract });
     const intent = wallet().intents.get(r.txid);
-    return { txid: r.txid, fee: amountJSON(intent?.fee ?? r.fee ?? 0), duplicate: !!r.duplicate, state: chain().mempool.has(r.txid) ? 'mempool' : chain().txLoc.has(r.txid) ? 'confirmed' : 'pending-broadcast' };
+    return { txid: r.txid, fee: amountJSON(intent?.fee ?? r.fee ?? 0), duplicate: !!r.duplicate, state: wallet().isDead(r.txid) ? 'dead' : chain().mempool.has(r.txid) ? 'mempool' : chain().txLoc.has(r.txid) ? 'confirmed' : 'pending-broadcast' };
   }, 'Idempotent withdrawal: replay the same request_id and withdrawal details to recover the original txid. outputs: {address: amount} or [{address, amount}].');
   def('blokun_consolidate', ['max_inputs'], async (mi) => {
     requireSynced();
@@ -467,6 +482,11 @@ export function buildMethods(node, { stop }) {
     const r = await w.send({ outputs: [], kind: 'consolidate', maxInputs: max }, (bytes) => node.broadcast(bytes).catch((e) => ({ error: e.message })));
     return { txid: r.txid, fee: amountJSON(r.fee) };
   }, 'Merges up to max_inputs small spendable outputs into one, to keep withdrawals small and fast.');
+  def('blokun_recover', [], async () => {
+    requireSynced();
+    const list = await wallet().recover((bytes) => node.broadcast(bytes).catch((e) => ({ error: e.message })));
+    return { recovered: list.map((r) => ({ ...r, amount: amountJSON(r.amount), fee: amountJSON(r.fee) })) };
+  }, 'Moves coins with status "recoverable" to the return address signed in the payment that used their one-time key. The miner receives 0.01%. Safe to repeat.');
   def('estimatesmartfee', ['conf_target', 'estimate_mode'], (t) => ({
     feerate: amountJSON(wallet().policy.feeRate), blocks: int(t, 'conf_target', { def: 6, min: 1, max: 1008 }),
     errors: ['Blokun miners currently take transactions in arrival order; the fee does not change confirmation time. The value is this node\'s paytxfee.'],
