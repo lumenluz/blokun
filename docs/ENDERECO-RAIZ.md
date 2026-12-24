@@ -318,7 +318,8 @@ Código que falta:
 - [x] Nó: endereço fixo de depósito por cliente (`node/test/deposits.test.mjs`). Decidido em 24/12/2026: até 1.000
       endereços seguidos sem depósito, 512 depósitos por endereço, endereço novo na metade e, acima do limite, um de uso
       único. A recuperação pelas 17 palavras procura exatamente esses 1.000. Medido: 11 s de um núcleo por endereço
-- [ ] Assinador frio (`blokun-signer`): pagar para raiz, devolução e moedas de raiz
+- [x] Assinador frio (`blokun-signer`): cria endereços fixos fora da internet, paga para raiz, confere a devolução e gasta
+      moedas de raiz. O nó sem chaves recupera moedas repetindo a assinatura que guardou (`node/test/cold.test.mjs`)
 - [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
 - [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)
 

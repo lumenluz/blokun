@@ -396,7 +396,7 @@ export function buildMethods(node, { stop }) {
     const coins = w.coins().filter((c) => c.addrHex === x.hex);
     const root = w.roots.get(x.hex);
     return {
-      address: x.text, scriptPubKey: x.hex, ismine: !!key || !!root, iswatchonly: !!imp, solvable: !!key || !!root || imp?.index != null,
+      address: x.text, scriptPubKey: x.hex, ismine: !!key || (!!root && !w.watchOnly), iswatchonly: !!imp || (!!root && w.watchOnly), solvable: !!key || !!root || imp?.index != null,
       isscript: false, ischange: key?.kind === 'change' || key?.kind === 'consolidation', iswitness: false,
       labels: [w.label(x.hex)].filter(Boolean),
       ...(key ? { hdkeypath: key.code ? `wots/${key.kind}/${key.code}` : `wots/${key.index}` } : imp?.index != null ? { hdkeypath: `wots/${imp.index}` } : {}),
@@ -517,14 +517,13 @@ export function buildMethods(node, { stop }) {
     return null;
   });
   def('blokun_importsignerkeys', ['keys'], async (keys) => {
-    if (!Array.isArray(keys)) fail(RPC.TYPE_ERROR, 'keys must be an array of {address, index}');
-    let added = 0;
-    for (const k of keys) {
-      const x = address(k?.address);
-      if (await wallet().importAddress(x.hex, { index: int(k.index, 'index', { min: 0, max: 0xffffffff }), label: typeof k.label === 'string' ? k.label : '' })) added++;
-    }
-    return { imported: added };
-  }, 'Watch-only import of addresses exported by blokun-signer (with their key index, for offline signing).');
+    if (!Array.isArray(keys)) fail(RPC.TYPE_ERROR, 'keys must be the array exported by blokun-signer');
+    return { imported: await wallet().importSigner(keys.map((k) => {
+      const x = address(k?.address), index = { min: 0, max: 0xffffffff };
+      return isFixed(x.type) ? { address: x.text, account: int(k.account, 'account', index), nodes: str(k.nodes, 'nodes'), held: bool(k.held, 'held', false) }
+        : { address: x.text, index: int(k.index, 'index', index), label: typeof k.label === 'string' ? k.label : '' };
+    })) };
+  }, 'Watch-only import of the addresses exported by blokun-signer: one-time (export) and fixed (export-fixed).');
   def('blokun_importprojectkeys', ['keys'], async (keys) => {
     const w = wallet();
     if (!w.watchOnly) fail(RPC.INVALID_PARAMETER, 'Project keys require a watch-only wallet');
@@ -542,6 +541,7 @@ export function buildMethods(node, { stop }) {
     requireSynced();
     return wallet().createUnsigned({ outputs: outputsParam(outputs), requestId: req == null ? null : str(req, 'request_id') });
   }, 'Watch-only wallets: builds an unsigned withdrawal for blokun-signer. Its input keys are reserved for this txid.');
+  def('blokun_getunsigned', ['txid'], (t) => wallet().unsignedPackage(hash(t, 'txid')), 'Package of a withdrawal already created with blokun_createunsigned, to sign it again.');
   def('blokun_submitsigned', ['txid', 'hexstring'], async (t, h) => {
     const id = hash(t, 'txid');
     const bytes = hexBytes(h, 'hexstring');

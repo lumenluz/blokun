@@ -93,7 +93,7 @@ export const READ_METHODS = new Set([
   'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth', 'blokun_walletrestore', 'blokun_signerreservations',
 ]);
 export const SEND_METHODS = new Set([
-  'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_recover', 'blokun_createunsigned', 'blokun_submitsigned',
+  'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_recover', 'blokun_createunsigned', 'blokun_getunsigned', 'blokun_submitsigned',
   'sendrawtransaction', 'getrawchangeaddress', 'setlabel',
 ]);
 export function roleAllows(role, method) {

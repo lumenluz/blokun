@@ -21,13 +21,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { toHex, fromHex } from '../../src/core/bytes.js';
 import { deriveMaster, seedToPhrase, phraseToSeed } from '../../src/core/seed.js';
-import { encodeTx, txidOf, sighash, decodeTx, decodeCorpoRaiz, ADDR_TYPE_WOTS, outKey } from '../../src/core/tx.js';
+import { encodeTx, txidOf, sighash, decodeTx, decodeCorpoRaiz, verifyTxSigs, ADDR_TYPE_WOTS, outKey } from '../../src/core/tx.js';
 import { sha256 } from '../../src/core/hash.js';
-import { abrirRaiz, inicioFilaCoinbase, marcasDaRaiz, MATURIDADE_RAIZ, mestreDaRaiz, MIN_RAIZ_NOS, multiprova, sighashRaiz, taxaDestravar } from '../../src/core/raiz.js';
+import { abrirRaiz, inicioFilaCoinbase, marcasDaRaiz, MATURIDADE_RAIZ, MIN_RAIZ_NOS, sighashRaiz, taxaDestravar } from '../../src/core/raiz.js';
 import { montarRaiz } from '../../src/core/raiz-criar.js';
 import { codigoDoTroco, codigoDaDevolucao, mestraDoTroco } from '../../src/core/keys.js';
 import { SIG_BYTES, wotsAddressFromSig } from '../../src/core/wots.js';
 import { deriveAddress, sign as wotsSign } from './wots-native.mjs';
+import { attachRootProofs, oneTimeProof, rootProof } from './root-proofs.mjs';
 import { seal, open as openBox } from './secretbox.mjs';
 import { Journal } from './storage.mjs';
 import { encodeAddress, decodeAddress, isFixed } from './addr.mjs';
@@ -88,6 +89,7 @@ export class ExchangeWallet {
     this.rootSeen = null;
     this.rootUsed = new Map();   // 'type:addr:key' → { txid, indice, gasto }: what each root key signed
     this.bodies = new Map();     // txid → body of a payment signed elsewhere that is not on the best chain
+    this.proofs = new Map();     // watch-only: txid → signed transaction (hex) that used one of our keys without this node
     this.customers = new Map();  // deposit label → { root, one }: current fixed and one-time address
     this.rootSearch = false;     // restored from the phrase: fixed addresses still being searched
     this.fillingRoots = null;
@@ -185,11 +187,12 @@ export class ExchangeWallet {
         break;
       case 'root': // fixed address created (or found by a restore: taken, because it may belong to a customer)
         this.roots.set(r.a, { conta: r.n, tipo: r.ty, nos: r.nos, addr: r.a, taken: !!r.r, restored: !!r.r, owner: null });
-        this.nextRoot = Math.max(this.nextRoot, r.n + 1);
         if (r.r) this.version++; else this.freeRoots.add(r.a);
+        if (this.watchOnly) { this.version++; this.rootSeen = null; if (r.n < this.nextRoot) this.#sortFree(); }
+        this.nextRoot = Math.max(this.nextRoot, r.n + 1);
         break;
       case 'taker': { const x = this.roots.get(r.a); x.taken = true; x.owner = r.l; this.freeRoots.delete(r.a); this.labels.set(r.a, r.l); if (!(this.roots.get(this.#customer(r.l).root)?.conta > x.conta)) this.#customer(r.l).root = r.a; break; }
-      case 'rootfree': for (const a of r.list) Object.assign(this.roots.get(a), { taken: false, restored: false }); this.freeRoots = new Set([...r.list, ...this.freeRoots].sort((a, b) => this.roots.get(a).conta - this.roots.get(b).conta)); break;
+      case 'rootfree': for (const a of r.list) Object.assign(this.roots.get(a), { taken: false, restored: false }); for (const a of r.list) this.freeRoots.add(a); this.#sortFree(); break;
       case 'rootheld': for (const a of r.list) { Object.assign(this.roots.get(a), { taken: true, restored: true }); this.freeRoots.delete(a); } break;
       case 'rootsdone': this.rootSearch = false; this.rootSeen = null; break;
       case 'codekey': // key derived from one of our payments: its return address, or change made by the app
@@ -197,7 +200,7 @@ export class ExchangeWallet {
         this.keys.set(r.a, { index: 0, code: r.code, use: r.u, label: '', kind: r.u === 'devolucao' ? 'return' : 'change', created: r.c });
         break;
       case 'import': this.version++; this.imported.set(r.a, { label: r.l ?? '', type: r.ty ?? ADDR_TYPE_WOTS, index: r.i ?? null, reserved: r.k }); if (r.l) this.labels.set(r.a, r.l); break;
-      case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.l) this.labels.set(r.a, r.l); break; }
+      case 'reserve': { const v = this.imported.get(r.a); if (v) { v.reserved = r.k; } if (r.k === 'deposit') this.#customer(r.l).one = r.a; if (r.l) this.labels.set(r.a, r.l); break; }
       case 'label': this.labels.set(r.a, r.l); { const k = this.keys.get(r.a); if (k) k.label = r.l; } break;
       case 'pick': this.picks.set(r.a, r.k); break;
       case 'spend':
@@ -206,7 +209,7 @@ export class ExchangeWallet {
         r.inputs.forEach(([key, addrHex, , chave, tipo], indice) => (chave === undefined ? this.used.set(addrHex, r.txid) : this.rootUsed.set(rootId(tipo, addrHex, chave), { txid: r.txid, indice, gasto: key })));
         break;
       case 'signed': { const i = this.intents.get(r.txid); if (i) i.signedHex = r.hex; break; }
-      case 'spentelsewhere': if (r.p) this.rootUsed.set(r.a, r.p); else this.used.set(r.a, r.txid ?? 'external'); if (r.b) this.bodies.set(r.p?.txid ?? r.txid, r.b); break;
+      case 'spentelsewhere': if (r.p) this.rootUsed.set(r.a, r.p); else this.used.set(r.a, r.txid ?? 'external'); if (r.b) this.bodies.set(r.p?.txid ?? r.txid, r.b); if (r.s) this.proofs.set(r.p?.txid ?? r.txid, r.s); break;
       case 'restore': this.restorePending = true; this.rootSearch = true; break; // restored from the phrase: no signing or addresses until reconciled
       case 'reconciled': this.restorePending = false; this.reconciledAt = r.h; break;
       default: throw new Error(`journal: unknown record type ${r.t}`);
@@ -310,7 +313,9 @@ export class ExchangeWallet {
   // ---------------------------------------------------------------- addresses
 
   isMine(addrHex) { return this.keys.has(addrHex) || this.roots.has(addrHex) || this.imported.has(addrHex); }
-  ownsKey(addrHex) { return this.keys.has(addrHex) || this.roots.has(addrHex); }
+  ownsKey(addrHex) { return this.keys.has(addrHex) || (!this.watchOnly && this.roots.has(addrHex)); }
+  /** One-time address whose key is here, or in the offline signer. */
+  #signable(addrHex) { return this.keys.has(addrHex) || this.imported.get(addrHex)?.index != null; }
   label(addrHex) { return this.labels.get(addrHex) ?? ''; }
 
   backgroundTopUp() {
@@ -387,6 +392,7 @@ export class ExchangeWallet {
   // ---------------------------------------------------------------- fixed deposit addresses (Root Address proposal)
 
   #customer(label) { if (!this.customers.has(label)) this.customers.set(label, { root: null, one: null }); return this.customers.get(label); }
+  #sortFree() { this.freeRoots = new Set([...this.freeRoots].sort((a, b) => this.roots.get(a).conta - this.roots.get(b).conta)); }
   #folhas = (mestra, base, n) => this.rootWorkers.folhas(mestra, base, n);
 
   /** Index of the last fixed address with a deposit confirmed `spendMinConf` times, or -1. Reads each block once. */
@@ -429,7 +435,7 @@ export class ExchangeWallet {
   /**
    * Current deposit address of a customer. Asking again returns the same one until it should change: a fixed address
    * at half its deposits, a one-time address after it received. When no fixed address can be given, a one-time one:
-   * reason = not-active | searching | limit | preparing | watch-only.
+   * reason = not-active | searching | limit | preparing | import-needed (watch-only: export more with blokun-signer).
    */
   async depositAddress(label) {
     if (typeof label !== 'string' || !label) throw werr(RPC.INVALID_PARAMETER, 'A label that identifies the customer is required');
@@ -441,7 +447,7 @@ export class ExchangeWallet {
       };
       const room = now_.root ? this.roomAt(this.roots.get(now_.root).tipo, now_.root) : 0;
       if (this.#raizActive && room > inicioFilaCoinbase(ROOT_TYPE) / 2) return answer(now_.root);
-      let reason = this.watchOnly ? 'watch-only' : !this.#raizActive ? 'not-active' : this.rootSearch ? 'searching' : null;
+      let reason = !this.#raizActive ? 'not-active' : this.rootSearch ? 'searching' : null;
       if (!reason) {
         // Already received without being handed out here: an old copy of this file was put back, or another copy is
         // running. It belongs to somebody; blokun_assignfixed says to whom.
@@ -454,7 +460,7 @@ export class ExchangeWallet {
           this.#fillInBackground();
           return answer(next.addr);
         }
-        reason = this.#insideGap(next?.conta ?? this.nextRoot) ? 'preparing' : 'limit';
+        reason = this.#insideGap(next?.conta ?? this.nextRoot) ? (this.watchOnly ? 'import-needed' : 'preparing') : 'limit';
         this.#fillInBackground();
       }
       if (this.#raizActive && room > 0) return answer(now_.root); // past half, but nothing better yet
@@ -510,6 +516,38 @@ export class ExchangeWallet {
   }
 
   setLabel(addrHex, label) { return this.exclusive(() => this.#commitSync({ t: 'label', a: addrHex, l: label, c: now() })); }
+
+  /**
+   * Imports what blokun-signer exported: one-time addresses { address, index, label? } and fixed ones { address, account,
+   * nodes, held? }. held: the signer may have exported it before, so it may belong to a customer of an older node; it is
+   * watched and not handed out until blokun_assignfixed. Returns how many were new.
+   */
+  async importSigner(list) {
+    let added = 0;
+    const accounts = new Set([...this.roots.values()].map((r) => r.conta));
+    for (const k of list) {
+      const x = decodeAddress(this.net, k?.address), bad = (m) => werr(RPC.INVALID_PARAMETER, `${m}: ${k?.address}`);
+      if (x.error) throw werr(RPC.INVALID_ADDRESS_OR_KEY, `Invalid address: ${x.error}`);
+      if (!isFixed(x.type)) {
+        if (!Number.isSafeInteger(k.index) || k.index < 0 || k.index > 0xffffffff) throw bad('index must be a key index');
+        if (await this.importAddress(x.hex, { index: k.index, label: typeof k.label === 'string' ? k.label : '' })) added++;
+        continue;
+      }
+      if (!this.watchOnly) throw bad('Fixed addresses are imported only by a watch-only wallet');
+      if (x.type !== ROOT_TYPE || !Number.isSafeInteger(k.account) || k.account < 0 || k.account > 0xffffffff || typeof k.nodes !== 'string') throw bad('Not a fixed address exported by blokun-signer');
+      // Public data only: the nodes must lead to the address (no key is involved).
+      try { await abrirRaiz(new Uint8Array(32), { tipo: x.type, conta: k.account, addr: x.hex, nos: k.nodes }, []); } catch { throw bad('The file is damaged: its data does not match the address'); }
+      if (await this.exclusive(() => {
+        if (this.roots.has(x.hex)) return false;
+        if (accounts.has(k.account)) throw bad(`Account ${k.account} already has another address: this file is from another signer`);
+        this.#commitSync({ t: 'root', n: k.account, ty: x.type, a: x.hex, nos: k.nodes, ...(k.held ? { r: 1 } : {}), c: now() });
+        accounts.add(k.account);
+        return true;
+      })) added++;
+    }
+    if (added && this.net.raiz) await this.syncUsed(); // keys already used on this chain, by an older node
+    return added;
+  }
 
   /** Watch-only import. `index` lets blokun-signer sign for this address offline. */
   importAddress(addrHex, { label = '', type = ADDR_TYPE_WOTS, index = null, project = false } = {}) {
@@ -636,7 +674,7 @@ export class ExchangeWallet {
       try { body = this.#signedBody(p.txid); return body && this.chain.pagamentoMorreu(decodeCorpoRaiz(body), coin.key) ? { kind: 'unlock', of: p.txid, p, body } : null; } catch { return null; }
     }
     const of = this.used.get(coin.addrHex);
-    if (!of || !this.keys.has(coin.addrHex) || !this.#raizActive) return null;
+    if (!of || !this.#signable(coin.addrHex) || !this.#raizActive) return null;
     let body, corpo;
     try { body = this.#signedBody(of); corpo = body && decodeCorpoRaiz(body); } catch { return null; }
     if (!corpo?.devolucao || toHex(corpo.devolucao.addr) === coin.addrHex) return null;
@@ -659,9 +697,10 @@ export class ExchangeWallet {
   /**
    * Moves every recoverable coin to the return address signed in the payment that used its key. Costs 0.01% to the
    * miner (consensus rule). Signs nothing new: it repeats the signature of that payment. Safe to call again.
+   * Watch-only: takes that signature from the signed payment, so the offline signer is not needed.
    */
   async recover(broadcast) {
-    this.#needKeys();
+    if (!this.watchOnly) this.#needKeys();
     this.#needReconciled();
     return this.exclusive(async () => {
       const master = this.master, mature = (c) => !c.coinbase || this.chain.height + 1 - c.height >= this.chain.net.coinbaseMaturity;
@@ -674,20 +713,28 @@ export class ExchangeWallet {
         if (!jobs.has(id)) jobs.set(id, { ...r, coins: [] });
         jobs.get(id).coins.push({ ...c, position: r.position });
       }
-      const sign = async (addrHex, body, position) => {
+      const saved = (txid) => { const hex = this.intents.get(txid)?.signedHex ?? this.proofs.get(txid); return hex ? this.#decode(fromHex(hex)).tx : null; };
+      const sign = async (addrHex, body, position, of) => {
+        if (this.watchOnly) { const tx = saved(of); return tx && oneTimeProof(tx, body, position, addrHex); }
         const [key, index] = await this.#signingKey(addrHex, master), digest = await sighash(await sha256(body), position);
         if (this.master !== master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Wallet was locked during the recovery');
         return wotsSign(key, index, digest);
       };
-      const out = [];
+      const out = [], missing = (kind, of, coins) => out.push({ txid: null, kind, of, amount: coins.reduce((s, c) => s + c.value, 0), fee: 0, inputs: coins.length, error: this.intents.has(of) && !this.intents.get(of).signedHex ? `payment ${of} was never signed: sign it (blokun_getunsigned), send it with blokun_submitsigned and recover again` : `the signature of payment ${of} is not available` });
       for (const { kind, of, body, corpo, position, p, coins } of jobs.values()) {
         if (kind === 'unlock') {
           // Version 3: the coin returns to its own fixed address with a new key. The proof repeats the old signature.
           const [c] = coins, root = this.roots.get(c.addrHex), addr = fromHex(c.addrHex), [gasto, idx] = p.gasto.split(':');
           if (!mature(c)) continue;
-          const raiz = await abrirRaiz(master, root, [c.chave], { folhas: this.rootWorkers && this.#folhas }), digest = await sighashRaiz(fromHex(p.txid), p.indice, fromHex(gasto), +idx, c.type, addr, c.chave);
-          if (this.master !== master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Wallet was locked during the recovery');
-          const fee = taxaDestravar(c.value), tx = { version: 3, coinbase: null, inputs: [{ prevTxid: fromHex(c.txid), prevIndex: c.vout, chave: c.chave, prova: { txid: fromHex(p.txid), indice: p.indice, gastoTxid: fromHex(gasto), gastoIndice: +idx, sig: wotsSign(raiz.mestra, c.chave, digest), nos: raiz.caminho(c.chave), morta: body } }], outputs: [{ value: c.value - fee, type: c.type, addr }] };
+          let proof;
+          if (this.watchOnly) { const tx = saved(p.txid); proof = tx && await rootProof(tx, p, c, this.#ownerOf); }
+          else {
+            const raiz = await abrirRaiz(master, root, [c.chave], { folhas: this.rootWorkers && this.#folhas }), digest = await sighashRaiz(fromHex(p.txid), p.indice, fromHex(gasto), +idx, c.type, addr, c.chave);
+            if (this.master !== master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Wallet was locked during the recovery');
+            proof = { sig: wotsSign(raiz.mestra, c.chave, digest), nos: raiz.caminho(c.chave) };
+          }
+          if (!proof) { missing(kind, of, coins); continue; }
+          const fee = taxaDestravar(c.value), tx = { version: 3, coinbase: null, inputs: [{ prevTxid: fromHex(c.txid), prevIndex: c.vout, chave: c.chave, prova: { txid: fromHex(p.txid), indice: p.indice, gastoTxid: fromHex(gasto), gastoIndice: +idx, ...proof, morta: body } }], outputs: [{ value: c.value - fee, type: c.type, addr }] };
           const result = await broadcast(encodeTx(tx));
           this.coinsCache = null;
           out.push({ txid: toHex(await txidOf(tx)), kind, of, amount: c.value - fee, fee, inputs: 1, ...(result?.error ? { error: result.error } : {}) });
@@ -696,7 +743,8 @@ export class ExchangeWallet {
         // The key may only repeat what it already signed: a body of ours must hash to the txid the key is bound to.
         if (this.intents.has(of) && toHex(await sha256(body)) !== of) throw new Error(`journal: payment ${of} does not hash to its id`);
         const to = toHex(corpo.devolucao.addr);
-        if (!this.keys.has(to)) {
+        if (this.watchOnly && !this.#signable(to)) { this.log('warn', `recover: the return address signed in ${of} is not imported here; left untouched`); out.push({ txid: null, kind, of, amount: coins.reduce((s, c) => s + c.value, 0), fee: 0, inputs: coins.length, error: `the return address signed in ${of} is not imported here: import more signer addresses (blokun-signer export)` }); continue; }
+        if (!this.watchOnly && !this.keys.has(to)) {
           // The payment was made by another copy of this wallet (the app): prove that the return address is ours first.
           const code = await codigoDaDevolucao(corpo), key = await mestraDoTroco(master, code, 'devolucao');
           if (this.master !== master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Wallet was locked during the recovery');
@@ -712,9 +760,12 @@ export class ExchangeWallet {
         for (const g of groups) {
           const total = g.reduce((s, c) => s + c.value, 0), fee = taxaDestravar(total), outputs = [{ value: total - fee, ...corpo.devolucao }];
           const ref = (c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout });
+          const sigs = [];
+          for (const c of kind === 'return' ? g : g.slice(0, 1)) sigs.push(await sign(c.addrHex, body, kind === 'return' ? c.position : position, of));
+          if (sigs.some((s) => !s)) { missing(kind, of, g); continue; }
           const tx = kind === 'return'
-            ? { version: 4, coinbase: null, morta: body, corpo, outputs, inputs: await Promise.all(g.map(async (c) => ({ ...ref(c), posicao: c.position, sigs: [await sign(c.addrHex, body, c.position)] }))) }
-            : { version: 5, coinbase: null, morta: body, corpo, outputs, posicao: position, sigs: [await sign(g[0].addrHex, body, position)], inputs: g.map(ref) };
+            ? { version: 4, coinbase: null, morta: body, corpo, outputs, inputs: g.map((c, i) => ({ ...ref(c), posicao: c.position, sigs: [sigs[i]] })) }
+            : { version: 5, coinbase: null, morta: body, corpo, outputs, posicao: position, sigs, inputs: g.map(ref) };
           const bytes = encodeTx(tx), result = await broadcast(bytes);
           this.coinsCache = null;
           out.push({ txid: toHex(await txidOf(tx)), kind, of, amount: total - fee, fee, inputs: g.length, ...(result?.error ? { error: result.error } : {}) });
@@ -724,12 +775,18 @@ export class ExchangeWallet {
     });
   }
 
+  #ownerOf = (input) => { const o = prevOutput(this.chain, input); return o ? toHex(o.addr) : null; };
+
   /** Marks keys whose outputs were spent by transactions this wallet did not sign (shared seed). Call with the lock held. */
   syncUsedFromChain(fromHeight = 0) {
     const marks = [];
+    // Watch-only: the return address signed by an older node is not free, even if nothing arrived there yet.
+    const keepReturn = (tx) => { const a = tx.devolucao && toHex(tx.devolucao.addr), v = a && this.imported.get(a); if (v && !v.reserved && !marks.some((m) => m.t === 'reserve' && m.a === a)) marks.push({ t: 'reserve', a, k: 'return', c: now() }); };
     const check = (t, stale = false) => {
       if (t.tx.coinbase) return;
-      const body = () => (stale && t.tx.version === 2 ? { b: toHex(encodeTx(t.tx, false)) } : {});
+      let kept = !this.watchOnly;
+      // Watch-only: keeps the signed transaction once, because repeating its signature is the only way to recover later.
+      const extra = () => { const s = kept || !this.net.raiz ? {} : { s: toHex(encodeTx(t.tx)) }; kept = true; return { ...(stale && t.tx.version === 2 ? { b: toHex(encodeTx(t.tx, false)) } : {}), ...s }; };
       for (const [indice, inp] of t.tx.inputs.entries()) {
         const o = prevOutput(this.chain, inp);
         if (!o) continue;
@@ -737,10 +794,11 @@ export class ExchangeWallet {
         if (inp.chave !== undefined) {
           const id = rootId(o.type, a, inp.chave), v = inp.prova;
           if (!this.roots.has(a) || this.rootUsed.has(id) || marks.some((m) => m.a === id)) continue;
-          marks.push({ t: 'spentelsewhere', a: id, p: v ? { txid: toHex(v.txid), indice: v.indice, gasto: outKey(toHex(v.gastoTxid), v.gastoIndice) } : { txid: t.txidHex, indice, gasto: outKey(toHex(inp.prevTxid), inp.prevIndex) }, ...body(), c: now() });
+          marks.push({ t: 'spentelsewhere', a: id, p: v ? { txid: toHex(v.txid), indice: v.indice, gasto: outKey(toHex(v.gastoTxid), v.gastoIndice) } : { txid: t.txidHex, indice, gasto: outKey(toHex(inp.prevTxid), inp.prevIndex) }, ...extra(), c: now() });
+          keepReturn(t.tx);
           continue;
         }
-        if (this.keys.has(a) && !this.used.has(a) && !marks.some((m) => m.a === a)) marks.push({ t: 'spentelsewhere', a, txid: t.txidHex, ...body(), c: now() });
+        if (this.#signable(a) && !this.used.has(a) && !marks.some((m) => m.a === a)) { marks.push({ t: 'spentelsewhere', a, txid: t.txidHex, ...extra(), c: now() }); keepReturn(t.tx); }
       }
     };
     for (let h = Math.max(0, fromHeight); h < this.chain.best.length; h++) for (const t of this.chain.entries.get(this.chain.best[h]).txs) check(t);
@@ -826,8 +884,9 @@ export class ExchangeWallet {
       if (spent.has(r.key)) r.status = 'spending';
       else if (isFixed(r.type)) {
         if (!this.roots.has(r.addrHex)) r.status = 'watch-only';
+        else if (r.confirmations > 0 && this.rootUsed.has(rootId(r.type, r.addrHex, r.chave))) r.status = this.#recovery(r) ? 'recoverable' : 'key-used';
+        else if (this.watchOnly) r.status = 'watch-only';
         else if (r.confirmations === 0) r.status = 'unconfirmed';
-        else if (this.rootUsed.has(rootId(r.type, r.addrHex, r.chave))) r.status = this.#recovery(r) ? 'recoverable' : 'key-used';
         else if (r.coinbase && tip + 1 - r.height < chain.net.coinbaseMaturity) r.status = 'immature';
         else if (tip + 1 - r.height < MATURIDADE_RAIZ || r.confirmations < this.policy.spendMinConf) r.status = 'pending-confirmations';
         else r.status = 'spendable';
@@ -1041,10 +1100,10 @@ export class ExchangeWallet {
         for (const c of ask) {
           if (c.chave !== e.chave) continue;
           const signer = await wotsAddressFromSig(v.sig, await sighashRaiz(v.txid, v.indice, v.gastoTxid, v.gastoIndice, c.type, fromHex(c.addrHex), c.chave));
-          if (toHex(signer) !== toHex(deriveAddress(open.get(c.addrHex).mestra, c.chave))) continue;
+          if (this.watchOnly ? !(await rootProof(tx, { txid: toHex(v.txid), indice: v.indice, gasto }, c, this.#ownerOf)) : toHex(signer) !== toHex(deriveAddress(open.get(c.addrHex).mestra, c.chave))) continue;
           const key = rootId(c.type, c.addrHex, c.chave), same = gasto === c.key && !e.prova;
           // With more than one, keep the one of another coin: that is the one that unlocks.
-          if (!marks.has(key) || marks.get(key).p.gasto === c.key) marks.set(key, { t: 'spentelsewhere', a: key, p: { txid: toHex(v.txid), indice: v.indice, gasto }, ...(same ? { b: toHex(encodeTx(tx, false)) } : {}), c: now() });
+          if (!marks.has(key) || marks.get(key).p.gasto === c.key) marks.set(key, { t: 'spentelsewhere', a: key, p: { txid: toHex(v.txid), indice: v.indice, gasto }, ...(same ? { b: toHex(encodeTx(tx, false)) } : {}), ...(this.watchOnly ? { s: toHex(bytes) } : {}), c: now() });
           if (same) again.push(bytes);
         }
       }
@@ -1124,13 +1183,9 @@ export class ExchangeWallet {
     const { tx } = this.#decode(fromHex(intent.unsignedHex));
     const id = await txidOf(tx);
     if (toHex(id) !== txid) throw new Error(`journal: intent ${txid} does not hash to its id`);
-    const roots = intent.inputs.flatMap(([, addrHex, , chave, type]) => (chave === undefined ? [] : [{ addrHex, chave, type }]));
+    const roots = intent.inputs.flatMap(([, addrHex, , chave, type], i) => (chave === undefined ? [] : [{ i, addrHex, chave, type }]));
     open ??= await this.#openRoots(roots, master);
-    for (const [a, raiz] of open) {
-      const keys = roots.filter((r) => r.addrHex === a);
-      if (keys.length > 1) tx.grupos.push({ tipo: keys[0].type, addr: fromHex(a), nos: multiprova(raiz, keys.map((r) => r.chave)) });
-      else tx.inputs[intent.inputs.findIndex((x) => x[1] === a)].nos = raiz.caminho(keys[0].chave);
-    }
+    attachRootProofs(tx, roots, open);
     for (let i = 0; i < tx.inputs.length; i++) {
       const [, addrHex, , chave, type] = intent.inputs[i], inp = tx.inputs[i];
       if (chave !== undefined) {
@@ -1177,24 +1232,29 @@ export class ExchangeWallet {
       const requestDigest = requestId == null ? undefined : this.#requestDigest('offline', outputs, []);
       const existing = this.#priorRequest(requestId, requestDigest, 'offline');
       if (existing) return this.#unsignedPackage(existing.txid);
-      if (outputs.some((o) => isFixed(o.type))) throw werr(RPC.INVALID_ADDRESS_OR_KEY, 'The offline signer cannot pay fixed addresses yet');
       this.checkDestinations(outputs);
-      const coins = this.coins().filter((c) => c.status === 'watch-only' && c.confirmations > 0 && !c.reused
-        && (this.intents.has(c.txid) || c.confirmations >= this.policy.spendMinConf)
-        && this.imported.get(c.addrHex)?.index != null && !this.used.has(c.addrHex));
+      const next = this.chain.height + 1, active = this.#raizActive;
+      const coins = this.coins().filter((c) => c.status === 'watch-only' && c.confirmations > 0 && !c.reused && !this.#signedBefore(c)
+        && (!c.coinbase || next - c.height >= this.chain.net.coinbaseMaturity)
+        && (c.chave !== undefined ? active && this.roots.has(c.addrHex) && next - c.height >= MATURIDADE_RAIZ && c.confirmations >= this.policy.spendMinConf
+          : this.imported.get(c.addrHex)?.index != null && (this.intents.has(c.txid) || c.confirmations >= this.policy.spendMinConf)));
       const plan = this.#select(coins, outputs, [], 'send');
       // Same checks as the hot path (#commitAndSign): live inputs, keys not bound, size limit.
       this.#liveCheck(plan.picked);
-      for (const c of plan.picked) if (this.used.has(c.addrHex)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
+      await this.#askOrphans(plan.picked, null);
+      for (const c of plan.picked) if (this.#signedBefore(c)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
       const outs = plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) }));
-      const sizeCheck = encodeTx({ coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.change > 0n ? [...outs, { value: Number(plan.change), type: ADDR_TYPE_WOTS, addr: new Uint8Array(32) }] : outs });
+      const inputs = plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, ...(c.chave !== undefined ? { chave: c.chave, nos: null } : {}), sig: new Uint8Array(SIG_BYTES) }));
+      // Version 2 also signs where one-time coins go if the payment dies: another signer address, which the signer proves.
+      const returns = active && plan.picked.some((c) => c.chave === undefined), extra = (addr) => (active ? { version: 2, grupos: [], devolucao: returns ? { type: ADDR_TYPE_WOTS, addr } : null } : {});
+      const sizeCheck = encodeTx({ coinbase: null, inputs, ...extra(new Uint8Array(32)), outputs: plan.change > 0n ? [...outs, { value: Number(plan.change), type: ADDR_TYPE_WOTS, addr: new Uint8Array(32) }] : outs });
       if (sizeCheck.length > MAX_TX_BYTES) throw werr(RPC.WALLET_ERROR, `Transaction too large (${sizeCheck.length} bytes)`);
-      if (plan.change > 0n) plan.outs.push({ addrHex: this.#reserveImported('change'), type: ADDR_TYPE_WOTS, value: plan.change });
-      const tx = { coinbase: null, inputs: plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, sig: new Uint8Array(SIG_BYTES) })), outputs: plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) })) };
+      if (plan.change > 0n) outs.push({ value: Number(plan.change), type: ADDR_TYPE_WOTS, addr: fromHex(this.#reserveImported('change')) });
+      const tx = { coinbase: null, inputs, outputs: outs, ...extra(returns ? fromHex(this.#reserveImported('return')) : null) };
       const unsigned = encodeTx(tx);
       const txid = toHex(await txidOf(tx));
       this.#recheckKeys(plan.picked);
-      this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind: 'offline', fee: Number(plan.fee), c: now(), tx: toHex(unsigned), inputs: plan.picked.map((c) => [c.key, c.addrHex, this.imported.get(c.addrHex).index]) });
+      this.#commitSync({ t: 'spend', txid, req: requestId ?? undefined, requestDigest, kind: 'offline', fee: Number(plan.fee), c: now(), tx: toHex(unsigned), inputs: plan.picked.map((c) => (c.chave !== undefined ? [c.key, c.addrHex, null, c.chave, c.type] : [c.key, c.addrHex, this.imported.get(c.addrHex).index])) });
       return this.#unsignedPackage(txid);
     });
   }
@@ -1203,8 +1263,17 @@ export class ExchangeWallet {
     return this.#decode(fromHex(unsignedHex)).tx.outputs.map((o) => this.imported.get(toHex(o.addr))).filter((v) => v?.reserved === 'change' && v.index != null).map((v) => v.index);
   }
 
+  /** Package of a withdrawal already created, to sign it again. */
+  unsignedPackage(txid) {
+    if (this.intents.get(txid)?.kind !== 'offline') throw werr(RPC.INVALID_PARAMETER, 'Unknown offline transaction');
+    return this.#unsignedPackage(txid);
+  }
+
   #unsignedPackage(txid) {
-    const i = this.intents.get(txid);
+    const i = this.intents.get(txid), v2 = i.unsignedHex.startsWith('02'), back = v2 ? this.#decode(fromHex(i.unsignedHex)).tx.devolucao : null;
+    // Public data of each fixed address: the signer proves with its own seed that they are its own.
+    const fixed = {};
+    for (const [, a, , chave, type] of i.inputs) if (chave !== undefined) fixed[encodeAddress(this.net, fromHex(a), type)] = { account: this.roots.get(a).conta, nodes: this.roots.get(a).nos };
     // prevtxs: the full transactions that created the inputs. The offline signer hashes each one, checks it is the
     // outpoint's txid and reads the value and address from it, so the fee it shows is computed, not trusted.
     const prevtxs = {};
@@ -1213,28 +1282,33 @@ export class ExchangeWallet {
       if (t?.bytes) prevtxs[key.slice(0, 64)] = toHex(t.bytes);
     }
     return {
-      format: 'blokun-unsigned-v1', network: this.net.id, txid, fee: i.fee,
+      format: v2 ? 'blokun-unsigned-v2' : 'blokun-unsigned-v1', network: this.net.id, txid, fee: i.fee,
       unsigned: i.unsignedHex,
-      inputs: i.inputs.map(([key, addrHex, index]) => {
+      inputs: i.inputs.map(([key, addrHex, index, chave, type]) => {
         const out = this.chain.allOutputs.get(key.slice(0, 64))?.[Number(key.slice(65))];
-        return { outpoint: key, address: encodeAddress(this.net, fromHex(addrHex)), index, value: out?.value ?? null };
+        return { outpoint: key, address: encodeAddress(this.net, fromHex(addrHex), type), ...(chave !== undefined ? { key: chave } : { index }), value: out?.value ?? null };
       }),
       prevtxs,
       // Key index of the change output. The signer derives that key and compares: a wrong or missing index just means
       // the output is shown as a payment.
       change: this.#changeIndexes(i.unsignedHex),
+      ...(v2 ? { return: back ? this.imported.get(toHex(back.addr))?.index ?? null : null, fixed } : {}),
     };
   }
 
   /** Key indexes bound to a transaction, for blokun-signer reconcile after the signer is restored from its phrase. */
-  signerReservations() {
-    const entries = [];
+  async signerReservations() {
+    const entries = [], fixed = [];
     for (const [a, txid] of this.used) {
       const index = this.imported.get(a)?.index;
-      if (index != null) entries.push({ index, txid });
+      if (index == null) continue;
+      // A returned coin repeats the signature of an older payment: the key is bound to that one.
+      const body = this.proofs.has(txid) ? this.#decode(fromHex(this.proofs.get(txid))).tx.morta : null;
+      entries.push({ index, txid: body ? toHex(await sha256(body)) : txid });
     }
+    for (const [id, p] of this.rootUsed) { const [type, a, key] = id.split(':'); if (this.roots.has(a)) fixed.push({ account: this.roots.get(a).conta, type: Number(type), key: Number(key), txid: p.txid }); }
     entries.sort((x, y) => x.index - y.index);
-    return { format: 'blokun-signer-reservations-v1', network: this.net.id, height: this.chain.height, entries };
+    return { format: 'blokun-signer-reservations-v1', network: this.net.id, height: this.chain.height, entries, ...(this.net.raiz ? { fixed: fixed.sort((x, y) => x.account - y.account || x.key - y.key) } : {}) };
   }
 
   /** Atomic, consistent copy of the journal (taken under the wallet lock, written to a temp file and renamed). */
@@ -1254,6 +1328,11 @@ export class ExchangeWallet {
       if (!intent) throw werr(RPC.INVALID_PARAMETER, 'Unknown offline transaction');
       const { tx, off } = this.#decode(bytes);
       if (off !== bytes.length || toHex(await txidOf(tx)) !== txid) throw werr(RPC.DESERIALIZATION_ERROR, 'Signed transaction does not match the unsigned one');
+      // A damaged file must not take the place of the good one: recovering coins depends on these signatures.
+      const prev = tx.inputs.map((e) => prevOutput(this.chain, e));
+      if (prev.some((o) => !o)) throw werr(RPC.VERIFY_ERROR, 'A coin spent by this transaction is not known to the node: try again when it is synced');
+      const bad = await verifyTxSigs(tx, await txidOf(tx), prev.map((o) => o.addr), prev.map((o) => o.type ?? ADDR_TYPE_WOTS));
+      if (bad) throw werr(RPC.VERIFY_ERROR, `Invalid signature in the signed transaction (${bad})`);
       if (!intent.signedHex) this.#commitSync({ t: 'signed', txid, hex: toHex(bytes), c: now() });
     });
   }

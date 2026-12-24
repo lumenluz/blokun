@@ -9,6 +9,11 @@ Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has 
 * A wallet restored from its phrase finds returned coins and the change made by the app after the upgrade.
 * `blokun_getdepositaddress <customer>`: one fixed deposit address per customer, 512 deposits each, at most 1,000 in a row
   without a deposit; a one-time address when none is available. `blokun_assignfixed` after a restore. `-fixedpool`.
+* Cold storage: `blokun-signer export-fixed`, withdrawals from and to fixed addresses, return address proven by the signer,
+  and `blokun_recover` on a watch-only node without the signer. New `blokun_getunsigned`.
+* `blokun_submitsigned` verifies every signature before keeping the file (all networks).
+* A watch-only node marks imported signer keys spent on chain by another copy, and reports them in
+  `blokun_signerreservations` (all networks).
 * `-regtestraiz=start,window,threshold` enables the proposal on regtest.
 
 ## 0.8.0 — 19 Dec 2026

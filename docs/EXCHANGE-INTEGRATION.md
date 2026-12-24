@@ -86,7 +86,28 @@ activate it, the rules above apply and the node behaves exactly as described. On
   directory instead: the old copy does not know which addresses were given out after it was made.
 * Restore a node phrase in the node, not in the app: the app stops at the first unused fixed address.
 
-Not available yet: fixed addresses with the offline signer.
+**With cold storage** (`-watchonly` and `blokun-signer`) all of this works with no key online:
+
+```
+offline: blokun-signer export-fixed -count=1000 -out=fixed.json    about 11 s of one core each; a stop resumes
+online:  blokun_importsignerkeys  ◄── fixed.json                   then blokun_getdepositaddress "<user id>"
+online:  blokun_createunsigned  ── unsigned.json ─► blokun-signer sign ── signed.json ─► blokun_submitsigned
+```
+
+* Import one-time addresses too (`export`): each withdrawal uses up to two, for the change and for the return address.
+  The signer proves both with its own seed and refuses a withdrawal without its return address.
+* When imported fixed addresses run out, `blokun_getdepositaddress` answers `reason: "import-needed"` with a one-time
+  address. Export and import more.
+* **`blokun_recover` does not need the signer**: it repeats signatures the node keeps. If a withdrawal died before being
+  signed, it returns `error` with its `txid`: get the package with `blokun_getunsigned`, sign, submit and recover again.
+* `blokun_submitsigned` checks every signature before keeping the file.
+* **Node rebuilt, or signer restored from its phrase:** export the same ranges again with
+  `blokun-signer` (`-from=0`) and import those files. **Never import the old files into a new node**: addresses exported
+  again are marked `held`, so they are watched and not handed out until `blokun_assignfixed` says who owns them; the old
+  files lack that mark, and an address could go to a second customer. The node finds on the chain the keys that were
+  already used, and `blokun-signer reconcile` loads them. For one-time addresses the node cannot
+  tell which ones you gave to customers: import a **new** range (`export -from=<next index>`) before handing out any.
+* Update the signer together with the node: withdrawals use the `blokun-unsigned-v2` format after activation.
 
 ## 3. Running the node
 
