@@ -226,6 +226,8 @@ export class CadeiaDePartes {
       bytes,
     };
     if (opts.publicarLocal && !await opts.publicarLocal(hex)) return { status: 'pausada', hex };
+    // enquanto esta era conferida, a mesma parte pode ter entrado por outro relay (ou de volta, se é deste aparelho)
+    if (this.partes.has(hex)) return { status: opts.publicarLocal ? 'aceita' : 'duplicada', hex };
     this.partes.set(hex, entrada);
     const naAltura = this.porAltura.get(entrada.altura) || [];
     naAltura.push(hex); this.porAltura.set(entrada.altura, naAltura);
