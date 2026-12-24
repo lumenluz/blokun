@@ -11,7 +11,7 @@ import { h } from './dom.js';
  */
 export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
   const { chain, wallet } = ctx;
-  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null };
+  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null, pool: null };
   let rodando = false, denovo = false, timer = null, parado = false, dono = null;
   wallet.buscarOrfas = (pedidos) => ctx.net.buscarOrfas(pedidos);
   const mudar = (novo) => {
@@ -50,12 +50,34 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
       if (denovo) { denovo = false; agendar(); }
     }
   }
-  function agendar() { if (timer === null && !parado) timer = setTimeout(rodada, intervalo); }
+
+  // As raízes da pool levam minutos: andam sozinhas, sem segurar a rodada acima. Só para quem minera.
+  let naPool = false;
+  const minera = () => !!wallet.state.pcMiningAddresses?.length || !!ctx.pool;
+  async function rodadaDaPool() {
+    if (naPool || !pode() || !chain.net.raiz || !minera() || wallet.procurandoRaizes || !ctx.walletChainCaughtUp()) return;
+    naPool = true;
+    const mostrar = (pool) => { if (JSON.stringify(pool) !== JSON.stringify(estado.pool)) { estado.pool = pool; dispatchEvent(new Event('blokun:balance')); } };
+    try {
+      await wallet.garantirRaizesDaPool(chain, { onProgress: ({ numero, fracao }) => mostrar({ numero, percent: Math.floor(fracao * 100) }) });
+    } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da pool:', error.message); }
+    finally { naPool = false; mostrar(null); }
+  }
+  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(rodadaDaPool); }, intervalo); }
 
   const desligar = chain.onChange(agendar);
   addEventListener('blokun:net', agendar);
   agendar();
   return () => { parado = true; clearTimeout(timer); desligar(); removeEventListener('blokun:net', agendar); };
+}
+
+/** Andamento das raízes da pool para quem minera: criando, ou prontas e ainda fora do último arquivo baixado. */
+export function avisoDaPool(ctx) {
+  const p = ctx.raizes?.pool, { wallet } = ctx;
+  if (wallet.locked) return { texto: '', pronto: false };
+  if (p) return { texto: t('Criando o endereço fixo {n} da pool · {percent}%. Pode continuar usando o app.', { n: p.numero, percent: p.percent }), pronto: false };
+  const n = wallet.raizesDaPool().length, pronto = n >= 2 && !!wallet.state.pcMiningAddresses?.length && (wallet.state.pcMinerRaizes ?? 0) < n;
+  return { texto: pronto ? t('Endereços fixos da pool prontos. Baixe de novo o minerador ou os endereços.') : '', pronto };
 }
 
 /** Valores que a carteira tem, mas não pode gastar agora. Entram na linha abaixo do saldo. */

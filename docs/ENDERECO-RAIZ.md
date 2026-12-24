@@ -251,6 +251,12 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 - **Carteira** (`src/core/keys.js`; só age com a proposta ativa):
   - raiz de 1.024 chaves; cria a seguinte quando metade da fila comum foi usada, e a antiga continua gastável;
   - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
+  - **criação da raiz** (`src/core/raiz-criar.js`): em workers, por galhos de 32 ou 64 chaves. Cada galho é calculado duas
+    vezes, por motores diferentes, e só entra se os dois baterem. Um nó errado prenderia para sempre as moedas daquele
+    trecho. Quem erra mais de 8 vezes não cria raiz nenhuma;
+  - **raízes da pool:** duas de 65.536 com menos da metade da fila da coinbase usada. Só para quem minera, a partir da
+    trava, uma janela antes de valer. O progresso vai para o aparelho a cada 10 segundos, com uma marca de conferência;
+    se o app fechar, retoma. Medido em 23/12/2026: 7,7 minutos por raiz com 2 workers num Xeon de 2,1 GHz;
   - pagamento determinístico: o mesmo pedido dá sempre os mesmos bytes. Junta as moedas maduras da menor para a maior,
     empate pela referência. Se 40 moedas pequenas não bastam, começa pelas maiores;
   - usa um tipo de moeda só, sempre que basta: primeiro as de uso único, depois as de raiz, e só então misturadas. Se um
@@ -303,7 +309,10 @@ Código que falta:
 - [x] Segundo depósito num endereço de uso único cuja chave já assinou: versão 5 (`tests/raiz-segundo.test.mjs`)
 - [x] Telas da carteira: endereço fixo, pagar para raiz, aviso "ainda procurando", moedas para recuperar, nos quatro
       idiomas (`src/ui/raizes.js`; teste em navegador: `sim/telas-raiz.mjs`)
-- [ ] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`
+- [x] Criar as raízes de 65.536 em segundo plano, com vários núcleos e retomada, e incluir no `enderecos.txt`, no ZIP e no
+      comando da nuvem (`tests/raiz-criacao.test.mjs`, `sim/raiz-grande.mjs`)
+- [ ] Quem restaura as 17 palavras procura também uma raiz de 65.536, mesmo sem minerar, e só depois ganha o endereço
+      fixo. São minutos de espera; medir em celular e reduzir
 - [ ] Nó (`blokund`): receber, sacar e conferir com raiz
 - [ ] Explorador e transparência: mostrar raízes, versões 2 a 5
 - [ ] Textos nos quatro idiomas das telas que faltam (minerador e explorador)

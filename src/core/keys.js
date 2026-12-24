@@ -8,7 +8,8 @@
 
 import { toHex, fromHex, toBase64, fromBase64, concatBytes, u64be } from './bytes.js';
 import { sha256, taggedHash } from './hash.js';
-import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, inicioFilaCoinbase, criarRaiz, resumirRaiz, abrirRaiz, marcasDaRaiz, mestreDaRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
+import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, inicioFilaCoinbase, NIVEL_GUARDADO, nivelDoTipo, abrirRaiz, marcasDaRaiz, mestreDaRaiz, multiprova, sighashRaiz, taxaDestravar } from './raiz.js';
+import { montarRaiz, motoresEmWorkers } from './raiz-criar.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
 import { wotsKeygen, wotsAddressFromSig, wotsLookupAddress, wotsSign, SIG_BYTES } from './wots.js';
 import { decodeCorpoRaiz, decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
@@ -49,10 +50,17 @@ function paymentTransaction(payment) {
 
 // ---- Endereço Raiz (docs/ENDERECO-RAIZ.md, seção 10). Nada aqui age enquanto a proposta não estiver ativa na rede.
 const TIPO_RAIZ_CARTEIRA = 3;          // 1.024 chaves (decisão de 23/12/2026)
+const TIPO_RAIZ_POOL = 5;              // 65.536 chaves, para a pool
 const TIPOS_RECUPERADOS = [3, 5];      // carteira comum e pool, nesta ordem: a de 1.024 leva segundos, a outra, minutos
 const MAX_BYTES_PAGAMENTO = 64_000;    // a transação cabe em 65.535 bytes dentro do bloco
 const bytesDaEntrada = (u) => 1_160 + (u.chave === undefined ? 0 : 32 * 16);
 const raizAtiva = (chain) => !!chain?.net?.raiz && chain.estadoRaiz().estado === 'ativa';
+// Quantos motores criam a raiz. A comum tem pressa: metade dos núcleos. A da pool leva minutos em segundo plano: um
+// quarto, para não esquentar o aparelho nem atrapalhar a mineração. Sempre dois ou mais: um confere o outro.
+const nucleos = () => globalThis.navigator?.hardwareConcurrency || 2;
+const motoresPadrao = (tipo) => motoresEmWorkers(tipo === TIPO_RAIZ_POOL ? Math.max(2, Math.min(4, nucleos() >> 2)) : Math.max(2, Math.min(6, nucleos() >> 1)));
+/** Confere que o progresso guardado de uma raiz não foi estragado. Um nó errado nela prenderia moedas. */
+const marcaParcial = async (tipo, conta, nos) => toHex(await taggedHash('blokun/raiz/parcial', Uint8Array.of(tipo), u64be(conta), nos));
 const nomeDaRaiz = (tipo, addrHex) => `${tipo}:${addrHex}`;
 
 /**
@@ -102,6 +110,9 @@ export class KeyWallet {
   #derivedAddresses = new Map();
   #projectBatches;
   #criandoRaiz = null;
+  #criandoRaizPool = null;
+  motoresDeRaiz = motoresPadrao; // os testes trocam
+  guardarRaizACada = 10_000;      // ms entre gravações do progresso
   #trocosAte = null;
   #orfasVistas = new Map(); // chave de raiz → altura em que o relay foi consultado
   /** O app liga na sincronização (NostrSync.buscarOrfas). Usado antes de cada pagamento, dentro de sincronizarRaizes. */
@@ -405,9 +416,70 @@ export class KeyWallet {
   async #novaRaiz(tipo, conta, onProgress) {
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
-    const raiz = await criarRaiz(master, tipo, conta, { onProgress: async (f) => { this.#checkSession(master, state); await onProgress?.(f); } });
+    const guarda = tipo === TIPO_RAIZ_POOL, prontos = guarda ? await this.#progressoDaRaiz(state, tipo, conta) : [];
     this.#checkSession(master, state);
-    return resumirRaiz(raiz);
+    let gravado = Date.now();
+    const r = await montarRaiz({
+      semente: master, tipo, conta, prontos, executores: this.motoresDeRaiz(tipo),
+      aoAvancar: async (nos, fracao) => {
+        this.#checkSession(master, state);
+        if (guarda && fracao < 1 && Date.now() - gravado >= this.guardarRaizACada) {
+          const bytes = concatBytes(...nos), marca = await marcaParcial(tipo, conta, bytes);
+          this.#checkSession(master, state);
+          state.raizParcial = { tipo, conta, nos: toBase64(bytes), marca };
+          this.save();
+          gravado = Date.now();
+        }
+        await onProgress?.(fracao);
+      },
+    });
+    this.#checkSession(master, state);
+    return r;
+  }
+
+  /** Galhos já conferidos desta raiz, se o app fechou no meio; [] se não há ou se o guardado não confere. */
+  async #progressoDaRaiz(state, tipo, conta) {
+    const p = state.raizParcial;
+    if (p?.tipo !== tipo || p.conta !== conta) return [];
+    try {
+      const nos = fromBase64(p.nos), n = nos.length / 32;
+      if (!Number.isInteger(n) || n >= 2 ** (nivelDoTipo(tipo) - NIVEL_GUARDADO[tipo]) || await marcaParcial(tipo, conta, nos) !== p.marca) return [];
+      return Array.from({ length: n }, (_, i) => nos.slice(32 * i, 32 * i + 32));
+    } catch { return []; }
+  }
+
+  /** Raízes de 65.536 desta carteira, na ordem de criação: [{ tipo, addr }]. */
+  raizesDaPool() {
+    return (this.state?.raizes ?? []).filter((r) => r.tipo === TIPO_RAIZ_POOL).sort((a, b) => a.conta - b.conta).map(({ tipo, addr }) => ({ tipo, addr: fromHex(addr) }));
+  }
+  /** Linhas para o enderecos.txt. O minerador precisa da principal e da reserva: sem as duas, nenhuma. */
+  async linhasDasRaizesDaPool() {
+    const minhas = this.raizesDaPool();
+    return minhas.length < 2 ? [] : Promise.all(minhas.map(async (r) => `# raiz ${await addressToText(r.addr, r.tipo)}`));
+  }
+
+  /**
+   * Mantém duas raízes da pool com menos da metade da fila da coinbase usada: a principal e a reserva. Começa quando a
+   * proposta trava, uma janela antes de valer. Leva minutos e retoma se o app fechar: chame em segundo plano.
+   * onProgress({ numero, fracao }). Devolve raizesDaPool(), ou null antes da trava.
+   */
+  async garantirRaizesDaPool(chain, { onProgress = null } = {}) {
+    if (!chain?.net?.raiz || chain.estadoRaiz().estado === 'esperando') return null;
+    this.#criandoRaizPool ??= this.#completarRaizesDaPool(chain, onProgress).finally(() => { this.#criandoRaizPool = null; });
+    return this.#criandoRaizPool;
+  }
+  async #completarRaizesDaPool(chain, onProgress) {
+    const { state } = this, gastas = (r) => chain.raizes.get(nomeDaRaiz(r.tipo, r.addr))?.coinbase ?? 0;
+    for (;;) {
+      const minhas = (state.raizes ?? []).filter((r) => r.tipo === TIPO_RAIZ_POOL);
+      if (minhas.filter((r) => gastas(r) < inicioFilaCoinbase(r.tipo) / 2).length >= 2) return this.raizesDaPool();
+      if (this.procurandoRaizes) throw new Error('A carteira ainda procura as raízes das 17 palavras');
+      const conta = minhas.reduce((m, r) => Math.max(m, r.conta + 1), 0);
+      const r = await this.#novaRaiz(TIPO_RAIZ_POOL, conta, (fracao) => onProgress?.({ numero: minhas.length + 1, fracao }));
+      state.raizes = [...(state.raizes ?? []), r];
+      delete state.raizParcial;
+      this.save();
+    }
   }
 
   /**
@@ -443,8 +515,10 @@ export class KeyWallet {
         const conta = state.buscaRaizes[tipo]?.conta ?? 0;
         const r = await this.#novaRaiz(tipo, conta, (fracao) => onProgress?.({ tipo, conta, fracao }));
         const usada = recebeu.has(nomeDaRaiz(tipo, r.addr));
-        if (usada && !state.raizes?.some((x) => x.addr === r.addr)) state.raizes = [...(state.raizes ?? []), r];
+        // A da pool leva minutos: mesmo sem uso ela fica, e vira a próxima.
+        if ((usada || tipo === TIPO_RAIZ_POOL) && !state.raizes?.some((x) => x.addr === r.addr)) state.raizes = [...(state.raizes ?? []), r];
         state.buscaRaizes[tipo] = { conta: conta + 1, pronto: !usada };
+        if (tipo === TIPO_RAIZ_POOL) delete state.raizParcial;
         this.save();
       }
     }

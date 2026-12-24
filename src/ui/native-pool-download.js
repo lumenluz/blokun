@@ -86,13 +86,14 @@ export function linuxMinerChecksum() {
  * publicado no site, grava só os endereços PÚBLICOS desta carteira e começa a minerar com a placa.
  * Nenhuma chave ou palavra vai junto. Pode ser colado de novo: mantém o estado salvo do minerador.
  */
-export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org') {
+export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org', raizes = []) {
   if (!/^[a-f0-9]{64}$/.test(checksum ?? '')) throw new Error('Pacote do minerador indisponível.');
   const addresses = lines.filter((line) => line.startsWith('blk1') || line.startsWith('tblk1'));
   if (addresses.length < SERVER_MINING_ADDRESS_COUNT || addresses.length > MINING_ADDRESS_COUNT || new Set(addresses).size !== addresses.length
     || addresses.some((a) => !/^t?blk1[a-z0-9]+$/.test(a))) {
     throw new Error('Endereços de mineração inválidos.');
   }
+  if (raizes.some((l) => !/^# raiz t?blk1[a-z0-9]+$/.test(l))) throw new Error('Endereços de mineração inválidos.');
   if (!/^https?:\/\/[a-z0-9.:-]+$/i.test(origin)) throw new Error('Endereço do site inválido.');
   const url = `${origin}/${LINUX_PACKAGE}`;
   const install = [
@@ -103,7 +104,7 @@ export function serverMinerCommand(lines, checksum, origin = 'https://blokun.org
     `rm -f "$T"`,
     `cd "$HOME/blokun-official-miner"`,
     `A="$(mktemp miner/.enderecos.XXXXXXXX)"`,
-    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${addresses.slice(0, SERVER_MINING_ADDRESS_COUNT).join(' ')} > "$A"`,
+    `printf '%s\\n' '# Blokun - enderecos publicos de mineracao' ${raizes.map((l) => `'${l}' `).join('')}${addresses.slice(0, SERVER_MINING_ADDRESS_COUNT).join(' ')} > "$A"`,
     // colar de novo não troca um enderecos.txt maior (ex.: os 2.000 do arquivo baixado) pelos 100 do comando
     `if [ -f miner/enderecos.txt ] && [ "$(grep -cE '^t?blk1' miner/enderecos.txt || true)" -gt ${SERVER_MINING_ADDRESS_COUNT} ]; then rm -f "$A"; else mv -f "$A" miner/enderecos.txt; fi`,
     `./minerar-gpu.sh`,

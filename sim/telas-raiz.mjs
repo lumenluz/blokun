@@ -11,13 +11,15 @@ const { chromium } = await import('playwright');
 const { startRelay } = await import('./relay-local.mjs'), { buildSim } = await import('./build-sim.mjs'), { leitorRaiz } = await import('../relay/raiz.js');
 const { Chain, memoryChainStore } = await import('../src/core/chain.js'), { NostrSync } = await import('../src/transport/nostr.js'), { lerEndereco, addressToText } = await import('../src/core/address.js');
 const { criarRaiz } = await import('../src/core/raiz.js'), { minerar, vazios, moedaSimples, pagar, saidaRaiz, chave, COIN } = await import('../tests/raiz-util.mjs');
-const { toHex } = await import('../src/core/bytes.js');
+const { toHex } = await import('../src/core/bytes.js'), { lerArquivoEnderecos } = await import('../src/pool/enderecos.js');
 
 const PIN = '123456', PORTA = 7800 + Math.floor(Math.random() * 90), fotos = process.argv[2] ?? '/tmp/telas-raiz'; mkdirSync(fotos, { recursive: true });
 const relay = await startRelay(PORTA, { livre: true, leitorRaiz: leitorRaiz() }), www = fileURLToPath(buildSim(relay.url));
 { // só no simulador: o teste consegue fazer uma recuperação falhar, para conferir que o motivo aparece
   const f = join(www, 'index.html'), s = readFileSync(f, 'utf8'), alvo = 'await wallet.destravarPresas(chain)'; assert.equal(s.split(alvo).length, 2);
-  writeFileSync(f, s.replace(alvo, "await (globalThis.recusarEnvios ? Promise.reject(new Error('motivo do teste')) : wallet.destravarPresas(chain))"));
+  // e a raiz de 65.536 usa 1 chave por galho em vez de 64: segundos, não minutos (a de verdade: sim/raiz-grande.mjs)
+  const galho = 'nucleo.galho(mestra, corte, parte)'; assert.equal(s.split(galho).length, 2);
+  writeFileSync(f, s.replace(galho, 'nucleo.galho(mestra, corte === 6 ? 0 : corte, parte)').replace(alvo, "await (globalThis.recusarEnvios ? Promise.reject(new Error('motivo do teste')) : wallet.destravarPresas(chain))"));
 }
 const server = http.createServer((q, r) => { const p = join(www, q.url === '/' ? 'index.html' : decodeURIComponent(q.url.split('?')[0])); if (!existsSync(p) || statSync(p).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml' }[extname(p)] || 'application/octet-stream' }); r.end(readFileSync(p)); }).listen(PORTA + 100);
@@ -32,7 +34,7 @@ const minerarFila = async () => { const t = await c.template((await chave(900)).
 const browser = await chromium.launch(), erros = [];
 async function aparelho(nome, viewport = { width: 390, height: 844 }) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
-  await ctx.addInitScript(() => { Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: 3, BLOKUN_TEST_RAIZ: '1,4,4' }); globalThis.Worker = class { constructor() { throw new Error('quem minera é o teste'); } }; });
+  await ctx.addInitScript(() => { Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: 3, BLOKUN_TEST_RAIZ: '1,4,4' }); const Real = Worker; /* só os motores de criar raiz são de verdade */ globalThis.Worker = class { constructor(u) { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (!x.responseText.includes('blokun/raiz/folha')) throw new Error('quem minera é o teste'); globalThis.motoresCriados = (globalThis.motoresCriados ?? 0) + 1; return new Real(u); } }; });
   const p = await ctx.newPage(); p.nome = nome; p.on('pageerror', (e) => { if (e.message !== 'quem minera é o teste') erros.push(`${nome}: ${e.message}`); }); /* o app minera sozinho para confirmar o próprio envio: aqui é o teste que minera */ p.on('console', (m) => { if (m.text().includes('Endereço fixo')) erros.push(`${nome}: ${m.text()}`); });
   await p.goto(`http://localhost:${PORTA + 100}/`); await espera(1200); return p;
 }
@@ -83,6 +85,15 @@ try {
   await A2.evaluate(() => { globalThis.recusarEnvios = false; });
   await A2.locator('.raiz-recuperar').click(); await ate(() => [3, 4].every((v) => [...c.mempool.values()].some((m) => m.tx.version === v)), 'as duas recuperações no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
   await minerarFila(); await vazios(c, 12); let fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+
+  // quem minera ganha as duas raízes da pool, criadas em segundo plano
+  const minerador = async (p) => { await abrirCarteira(p); await p.locator('.universe-wallet').getByRole('button', { name: 'Menu' }).click(); await p.getByRole('button', { name: 'Minerador do computador' }).click(); }, estadoPool = (p) => p.locator('.wallet-miner .mining-address-status').innerText();
+  const baixar = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 120_000 }), p.getByRole('button', { name: 'Baixar endereços (enderecos.txt)' }).click()]); return lerArquivoEnderecos(readFileSync(await d.path(), 'utf8')); };
+  await minerador(A2); assert.equal((await baixar(A2)).raizes.length, 0, 'quem nunca minerou ainda não tem as raízes');
+  await vazios(c, 1); const andou = await ate(async () => { const m = /endereço fixo 1 da pool · (\d+)%/.exec(await estadoPool(A2)); return m && +m[1] >= 60 ? +m[1] : null; }, 'progresso da raiz da pool', 120_000); await foto(A2, '08c-pool-criando');
+  passo(`raiz da pool em segundo plano: a tela mostra o andamento (${andou}%)`);
+  await ate(async () => /fixos da pool prontos/.test(await estadoPool(A2)), 'as duas prontas', 180_000); assert.ok(await A2.evaluate(() => globalThis.motoresCriados > 0), 'saiu dos workers'); await foto(A2, '08d-pool-prontas'); const arq = await baixar(A2); assert.equal(arq.raizes.length, 2); assert.ok(arq.enderecos.size >= 20); await ate(async () => !/fixos da pool/.test(await estadoPool(A2)), 'aviso some depois de baixar'); passo('duas raízes prontas: avisa, vão no arquivo do minerador, e o aviso some');
+  await A2.locator('.wallet-close').click(); await abrirCarteira(A2);
 
   // alguém manda 2 BLUN para um endereço de uso único que A já gastou
   const v4 = c.best.flatMap((x) => c.entries.get(x).txs).find((y) => y.tx.version === 4), [eV4] = v4.tx.inputs, velho = c.allOutputs.get(toHex(eV4.prevTxid))[eV4.prevIndex].addr;

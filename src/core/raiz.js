@@ -56,7 +56,7 @@ export async function criarRaiz(semente, tipo, conta = 0, { onProgress } = {}) {
 }
 
 // Nível guardado no resumo: a carteira recalcula 2^nível chaves para assinar (32 na raiz de 1.024) em vez de todas.
-const NIVEL_GUARDADO = { 3: 5, 4: 5, 5: 6 };
+export const NIVEL_GUARDADO = { 3: 5, 4: 5, 5: 6 };
 
 /**
  * O que a carteira guarda de uma raiz: endereço e os nós de um nível do meio, tudo público. Cerca de 1 KB na raiz de

@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
-import { avisoDasRaizes, notasDoSaldo } from './raizes.js';
+import { avisoDaPool, avisoDasRaizes, notasDoSaldo } from './raizes.js';
 import { projectAddressesPanel, projectRecipients } from './project-addresses.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
@@ -132,7 +132,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(ctx.pool&&(reiniciar||semPonta)){ctx.pool.parar();ctx.pool=null;}
     if(ctx.pool)return ctx.pool;
     const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
-    const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
+    const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},raizesDaCarteira:()=>wallet.raizesDaPool(),
       novosEnderecos:n=>derivarListaDaPool(wallet,chain,n)});
     await s.iniciar();
     ctx.pool=s;return s;
@@ -241,9 +241,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       el.hidden = !conteudo;
       el.classList.toggle('warning', !!alerta);
     };
-    const modoPool = !!(miner.pool || problemaEnderecos);
-    paint(mainAddressStatus, [modoPool && poolText, modoPool && estadoPool, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
-    paint(walletAddressStatus, [poolText, estadoPool, pcText, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+    const modoPool = !!(miner.pool || problemaEnderecos), fixos = avisoDaPool(ctx);
+    paint(mainAddressStatus, [modoPool && poolText, modoPool && estadoPool, fixos.pronto && fixos.texto, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+    paint(walletAddressStatus, [poolText, estadoPool, pcText, fixos.texto, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
   }
 
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
@@ -465,7 +465,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       const lines = await exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; else if (!withProgram) button.textContent = msg; } });
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      const file = ['# Blokun · endereços públicos de mineração', ...lines];
+      const raizes = await wallet.linhasDasRaizesDaPool();
+      if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+      const file = ['# Blokun · endereços públicos de mineração', ...raizes, ...lines];
       if (base) {
         downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
         owner.pcMinerRegra = REGRA_POOL;
@@ -474,6 +476,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         else toast(nextStep, 'ok');
       } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
       owner.pcMiningExportSize = lines.length;
+      owner.pcMinerRaizes = raizes.length;
       wallet.save();
       paintAddressStatus();
     } catch (error) {
@@ -550,10 +553,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     pcMinerBusy = true;
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
+    let raizes = [];
     try {
-      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { quantidade: SERVER_BATCH_COUNT, onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { quantidade: SERVER_BATCH_COUNT, onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(async lines => {
+        raizes = await wallet.linhasDasRaizesDaPool();
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
+        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin, raizes);
       });
       // WebKit requires a user gesture for clipboard.write, before address generation yields.
       let clipboard;
@@ -568,6 +573,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const copied = !download && (await clipboard || await copyText(text, { notify: false }));
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
+      owner.pcMinerRaizes = raizes.length;
       owner.pcMinerRegra = REGRA_POOL;
       wallet.save();
       paintAddressStatus();
