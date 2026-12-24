@@ -3,14 +3,18 @@
 // Rode com: node --no-warnings tests/relay-religa.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NETWORKS } from '../src/core/params.js';
 import { NostrSync } from '../src/transport/nostr.js';
-import { startRelay } from '../sim/relay-local.mjs';
 
 globalThis.nobleSchnorr = new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
-const relay = await startRelay(7981, { livre: true });
+// Relay mínimo: responde a toda consulta. A biblioteca é a do próprio relay (npm ci --prefix relay).
+const { WebSocketServer } = createRequire(new URL('../relay/package.json', import.meta.url))('ws');
+const relay = new WebSocketServer({ port: 7981 });
+await new Promise((r) => relay.on('listening', r));
+relay.on('connection', (ws) => ws.on('message', (m) => { const [tipo, id] = JSON.parse(m); if (tipo === 'REQ') ws.send(JSON.stringify(['EOSE', id])); else if (tipo === 'EVENT') ws.send(JSON.stringify(['OK', id.id, true, ''])); }));
 // caminho até o relay: 'aberto', 'recusa' (derruba quem chega), 'mudo' (aceita e nunca responde; quem estava ligado também para de ouvir)
 let modo = 'aberto', chegadas = 0; const vivos = new Set();
 const s = net.createServer((a) => {
