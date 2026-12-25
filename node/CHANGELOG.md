@@ -1,5 +1,12 @@
 # blokund changelog
 
+## 0.9.1 — 25 Dec 2026
+
+**Recommended for everyone.** No consensus change.
+
+* **Relays.** Each relay now has to confirm a block or payment by itself; one relay's receipt no longer counts for the
+  others. Heights announced by relays are checked before the node relies on them, and recovery reads less history.
+
 ## 0.9.0 — 24 Dec 2026
 
 **Recommended before mainnet block 2,200.** Consensus rule tightened from that height; every block valid under the new
