@@ -136,6 +136,8 @@ export class Chain {
 
   get tip() { return this.entries.get(this.tipHex); }
   get height() { return this.tip.height; }
+  /** A cadeia daqui já tem o trabalho que a rede sabidamente fez? Não é consenso: só diz se dá para confiar nela. */
+  get trabalhoSuficiente() { return !this.net.trabalhoMinimo || this.tip.work >= this.net.trabalhoMinimo; }
   entryAt(height) { const hex = this.best[height]; return hex ? this.entries.get(hex) : null; }
 
   ancestors(entry, n) {

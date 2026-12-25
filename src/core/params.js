@@ -18,6 +18,7 @@ export const NETWORKS = {
     maxBlockBytes: 262_144,      // 256 KB: assinaturas nível 5 têm 1,1 KB por entrada
     maxFutureSeconds: 2 * 3600,
     horarioDoPai: null,          // só na rede oficial
+    trabalhoMinimo: null,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
@@ -37,6 +38,9 @@ export const NETWORKS = {
     maxFutureSeconds: 2 * 3600,
     // Decisão do Batista em 24/12/2026: a partir do bloco 2.200, horário nunca menor que o do anterior e até 30 min à frente.
     horarioDoPai: { inicio: 2_200, futuro: 1_800 },
+    // Trabalho já feito pela rede até o bloco 2.000. Não é consenso: abaixo dele o aparelho sabe que ainda não viu a
+    // rede verdadeira inteira, e por isso não confirma, não paga e não minera.
+    trabalhoMinimo: 1_242_276_970_091n,
     coinbaseMaturity: 100,
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     // Bloco 979.621 do Bitcoin (hash 00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3),
@@ -55,7 +59,7 @@ export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.en
   const horario = String(globalThis.BLOKUN_TEST_HORARIO ?? globalThis.process?.env?.BLOKUN_TEST_HORARIO ?? '').split(',').map(Number);
   for (const n of Object.values(NETWORKS)) {
     if (t > 0 && horario.length === 2 && horario.every((v) => v > 0)) n.horarioDoPai = { inicio: horario[0], futuro: horario[1] };
-    if (t > 0) n.genesisTime = t;
+    if (t > 0) { n.genesisTime = t; n.trabalhoMinimo = null; }
     if (sha) { n.pow = { algo: 'sha256' }; n.powLimitBits = 16; }
     if (maturity > 0) n.coinbaseMaturity = maturity;
   } }

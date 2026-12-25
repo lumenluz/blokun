@@ -367,7 +367,7 @@ async function boot() {
     onStatus: st => { ctx.netStatus = st; ctx.balanceSync?.resume(); updateHeader(); dispatchEvent(new CustomEvent('blokun:net', { detail: st })); },
   });
   ctx.walletChainCaughtUp = () => ctx.net.hasSyncedRelay && !ctx.net.applyingBlocks
-    && !ctx.net.blockQueue.length && chain.height >= ctx.net.reportedHeight;
+    && !ctx.net.blockQueue.length && chain.height >= ctx.net.reportedHeight && chain.trabalhoSuficiente;
   ctx.balanceSync = watchWalletBalance(wallet, chain, {
     isActive: () => !pageLeaving && !locking,
     isCaughtUp: ctx.walletChainCaughtUp,

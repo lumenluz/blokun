@@ -200,7 +200,7 @@ async function mine(addresses) {
     if (Date.now() - lastStatus >= 5000) { log(text); lastStatus = Date.now(); }
   }
   function ready() {
-    return sync.connected > 0 && sync.synced && chain.height >= sync.reportedHeight;
+    return sync.connected > 0 && sync.synced && chain.height >= sync.reportedHeight && chain.trabalhoSuficiente;
   }
 
   let lastHeight = chain.height;
