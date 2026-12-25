@@ -1,5 +1,12 @@
 # blokund changelog
 
+## 0.9.4 — 25 Dec 2026
+
+**Recommended for everyone.** No consensus change.
+
+- **Payments.** Fairer queue for payments waiting to be verified, shared between relays, and less CPU when many are waiting.
+  A node that reconnects also looks for older unconfirmed payments.
+
 ## 0.9.3 — 25 Dec 2026
 
 - Known minimum work. Until the local chain has at least the work the network had done by block 2,000, the node reports
