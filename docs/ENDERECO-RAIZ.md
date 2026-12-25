@@ -37,6 +37,14 @@ Todas as funções usam SHA-256 com etiqueta: `H(e, …) = SHA-256(e ‖ …)`, 
   de uma vez, como no XMSS.
 - **Endereço:** `R = H("blokun/raiz/v1", tipo u8, h u8, nó do topo)`.
 
+**Multiprova:** sobe um nível de cada vez, das folhas ao topo, e em cada nível da esquerda para a direita. Se o irmão de um
+nó não é conhecido, ele é o próximo nó do grupo.
+
+**Assinatura W-OTS+** (igual à de hoje, 1.120 bytes): `semente pública(32) ‖ 34 elos de 32`. O dígito `c` é o byte `c` da
+mensagem; os dois últimos são a soma `Σ(255 − byte)`, em 2 bytes. Cada elo sobe do dígito até 255 com
+`SHA-256(0x01 ‖ semente pública ‖ c u8 ‖ passo u8 ‖ elo)`, e `A_i = H("blokun/addr", semente pública, 34 pontas)`. A semente
+pública é `H("blokun/pubseed", M, i u32)` e o começo de cada elo é `H("blokun/sk", M, i u32, c u8)`.
+
 A carteira gera as `2^h` chaves uma vez. Tempo medido num núcleo de servidor: cerca de 11 s para 1.024 chaves e
 45 s para 4.096. Para 65.536, a estimativa é de 12 minutos.
 
@@ -339,7 +347,8 @@ Código que falta:
 
 Testes que faltam:
 
-- [ ] Vetores de teste em bytes neste documento
+- [x] Exemplos em bytes (`docs/vetores/endereco-raiz.json`): versões 1 a 5, caminho, multiprova, devolução e lista da pool.
+      `tools/conferir-vetores.py` refaz e confere tudo sem usar código da Blokun, só com SHA-256 e este documento
 - [ ] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois
 - [x] Rede inteira simulada passando pela ativação, com a versão publicada e a nova juntas: dois relays, `blokund`
       dos dois lados, carteiras, mineração sozinha e pela pool. Inclui contagem que não alcança, rede partida na hora
@@ -351,7 +360,9 @@ Testes que faltam:
       (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
 - [ ] Escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
-- [ ] Entradas aleatórias (fuzzing) nos leitores de transação, bloco, lista e parte
+- [x] Entradas estragadas nos leitores de transação, bloco, lista, parte e meta (`tests/raiz-vetores.test.mjs`): erro limpo,
+      ou lidas e escritas de um jeito só. Em 25/12/2026, 9,0 milhões de blocos reais estragados deram o mesmo resultado no
+      código publicado e no novo com a proposta desligada
 - [x] Tempo de criar raiz medido em celular (24/12/2026, 2 motores): iPhone 3,10 ms por chave, 6,8 min a raiz de 65.536;
       Android de 8 núcleos 8,98 ms, 19,6 min. A de 1.024: 6 s e 12 s
 - [ ] Refazer a cadeia oficial inteira com o código novo: cada moeda e cada saldo iguais aos de hoje
