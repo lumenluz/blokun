@@ -4,7 +4,7 @@ import { addressFromText, addressToText } from '../core/address.js';
 import { fromHex, toHex } from '../core/bytes.js';
 import { NET } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
-import { addressAlreadyReceived, ENDERECO_USADO } from '../core/keys.js';
+import { addressAlreadyReceived, BAIXANDO_CADEIA, ENDERECO_USADO } from '../core/keys.js';
 import { CameraReceiver, drawQR } from '../transport/optical.js';
 import { copyText, downloadBlob, h, svgIcon } from './dom.js';
 import { buildAddressCardBlob } from './card.js';
@@ -85,16 +85,17 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
       try { outputs = decodeTx(chain.pendingTx.get(txid)).tx.outputs; } catch { /* aguarda dados válidos */ }
     }
     value = outputs?.filter(o => toHex(o.addr) === address).reduce((sum, o) => sum + o.value, 0) || 0;
-    const message = height !== undefined || chain.mempool.has(txid)
+    const baixando = chain.trabalhoSuficiente === false; // só mostra como recebido depois de ver a rede inteira
+    const message = baixando ? t('Aguardando validação') : height !== undefined || chain.mempool.has(txid)
       ? `+${formatPaymentAmount(value)} BLUN · ${confirmationLabel(chain, txid)}`
       : chain.pendingTx.has(txid) ? t('Aguardando validação') : t('Fora da cadeia local atual');
     if (status.textContent !== message) status.textContent = message;
     copy.disabled = showQR.disabled = true;
     setQR(false);
     next.hidden = false;
-    receipt.hidden = !(openRecord && value);
+    receipt.hidden = !(openRecord && value) || baixando;
     // Quem recebe vê a mesma tela de sucesso de quem envia, assim que o pagamento é validado.
-    if (openRecord && value && celebrated !== txid && (height !== undefined || chain.mempool.has(txid))) {
+    if (openRecord && value && !baixando && celebrated !== txid && (height !== undefined || chain.mempool.has(txid))) {
       celebrated = txid;
       openRecord({ txid, value, kind: 'recebido', receipt: 'internet' });
     }
@@ -288,6 +289,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
       if (addressAlreadyReceived(chain, toHex(dest))) throw Error(ENDERECO_USADO);
       const value = parsePaymentInput(amount.value, { internet: true });
       if (!Number.isSafeInteger(value + fee) || value <= 0) throw Error(t('Confira o valor.'));
+      if (chain.trabalhoSuficiente === false) throw Error(t(BAIXANDO_CADEIA));
       if (value + fee > wallet.balance(chain).spendable) throw Error(t('Saldo confirmado insuficiente.'));
       await showReview(dest, value, fee);
     } catch (e) { error.textContent = t(e.message); }

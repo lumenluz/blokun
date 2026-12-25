@@ -55,11 +55,12 @@ export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.en
   // Testes de lógica (milhares de blocos) usam SHA-256 para rodar rápido; o Argon2id tem teste próprio (tests/pow.test.mjs).
   const sha = (globalThis.BLOKUN_TEST_POW ?? globalThis.process?.env?.BLOKUN_TEST_POW) === 'sha256';
   const maturity = Number(globalThis.BLOKUN_TEST_MATURITY ?? globalThis.process?.env?.BLOKUN_TEST_MATURITY);
+  const minimo = Number(globalThis.BLOKUN_TEST_TRABALHO ?? globalThis.process?.env?.BLOKUN_TEST_TRABALHO); // só junto com BLOKUN_TEST_GENESIS
   // BLOKUN_TEST_HORARIO='inicio,futuro': liga a regra de horário só em testes, junto com BLOKUN_TEST_GENESIS.
   const horario = String(globalThis.BLOKUN_TEST_HORARIO ?? globalThis.process?.env?.BLOKUN_TEST_HORARIO ?? '').split(',').map(Number);
   for (const n of Object.values(NETWORKS)) {
     if (t > 0 && horario.length === 2 && horario.every((v) => v > 0)) n.horarioDoPai = { inicio: horario[0], futuro: horario[1] };
-    if (t > 0) { n.genesisTime = t; n.trabalhoMinimo = null; }
+    if (t > 0) { n.genesisTime = t; n.trabalhoMinimo = minimo > 0 ? BigInt(minimo) : null; }
     if (sha) { n.pow = { algo: 'sha256' }; n.powLimitBits = 16; }
     if (maturity > 0) n.coinbaseMaturity = maturity;
   } }

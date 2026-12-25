@@ -22,6 +22,7 @@ export const RECOVERY_GAP = 3000;
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
+export const BAIXANDO_CADEIA = 'O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.';
 const PAYMENT_MISMATCH = 'Não foi possível conferir o pagamento guardado.';
 const PAYMENT_INPUTS_UNAVAILABLE = 'As moedas deste pagamento ainda não estão disponíveis na cadeia deste aparelho.';
 const HEX_ADDRESS = /^[a-f0-9]{64}$/;
@@ -477,7 +478,7 @@ export class KeyWallet {
   async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
-    if (chain.trabalhoSuficiente === false) throw new Error('O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.');
+    if (chain.trabalhoSuficiente === false) throw new Error(BAIXANDO_CADEIA);
     const to = toHex(toAddr);
     if (this.isMine(to)) throw new Error('Esse endereço é da sua própria carteira');
     if (state.paymentIntents?.some(payment => payment.to === to)) throw new Error(PAYMENT_RESERVED);

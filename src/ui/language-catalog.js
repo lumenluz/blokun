@@ -104,6 +104,7 @@ export const translations = [
   ['Confira o endereço Blokun ({prefix}…).', 'Check the Blokun address ({prefix}…).', 'Comprueba la dirección de Blokun ({prefix}…).'],
   ['Este endereço é da sua carteira.', 'This address belongs to your wallet.', 'Esta dirección pertenece a tu cartera.'],
   ['Confira o valor.', 'Check the amount.', 'Comprueba el importe.'],
+  ['O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.', 'This device is still downloading the chain. Try again when it finishes.', 'El dispositivo aún está descargando la cadena. Inténtalo de nuevo cuando termine.'],
   ['Saldo confirmado insuficiente.', 'Not enough confirmed funds.', 'Saldo confirmado insuficiente.'],
   ['Fechar câmera', 'Close camera', 'Cerrar la cámara'],
   ['Câmera indisponível. Digite ou cole o endereço.', 'Camera unavailable. Type or paste the address.', 'Cámara no disponible. Escribe o pega la dirección.'],

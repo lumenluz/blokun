@@ -393,7 +393,7 @@ async function boot() {
   const pendingSeen = new Map();
   let primed = false;
   const watchWallet = () => {
-    if (pageLeaving || locking || !wallet.ready) return;
+    if (pageLeaving || locking || !wallet.ready || !chain.trabalhoSuficiente) return;
     const announce = primed && !activeTransfer && true;
     const items = wallet.history(chain, 25);
     for (const it of items) {

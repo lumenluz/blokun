@@ -6,6 +6,7 @@ import { NETWORKS } from '../src/core/params.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { createHash } from 'node:crypto';
+import { confirmacoes, describePaymentRecord } from '../src/ui/payment-record.js';
 
 const base = { ...NETWORKS.teste, pow: { algo: 'sha256' }, powLimitBits: 6, coinbaseMaturity: 3, genesisTime: 1_796_860_800 };
 let ok = 0; const t = async (n, f) => { await f(); ok++; console.log(`  ✓ ${n}`); };
@@ -35,6 +36,11 @@ await t('abaixo do mínimo: o dinheiro aparece inteiro como pendente, nada confi
 await t('abaixo do mínimo: não paga, e nenhuma chave é gasta', async () => {
   const usadas = () => Object.values(d.wallet.state.keys).filter((k) => k.used).length, antes = usadas();
   await assert.rejects(d.wallet.pay(d.chain, destino, 1e8), /baixando a cadeia/i); assert.equal(usadas(), antes); assert.equal(d.chain.mempool.size, 0);
+});
+await t('abaixo do mínimo: nem o recibo nem o explorador falam em recebido ou confirmado', async () => {
+  const txid = d.chain.entryAt(2).txs[0].txidHex, r = () => describePaymentRecord({ txid, value: 5e9, kind: 'recebido', receipt: 'internet' }, d.chain);
+  assert.equal(confirmacoes(d.chain, 2), 0); assert.equal(r().status, 'review');
+  d.chain.net.trabalhoMinimo = cheio; assert.equal(confirmacoes(d.chain, 2), d.chain.height - 1); assert.equal(r().status, 'included');
 });
 await t('exatamente no mínimo: volta tudo sozinho, kostab por kostab, e paga', async () => {
   d.chain.net.trabalhoMinimo = cheio; const b = d.wallet.balance(d.chain);

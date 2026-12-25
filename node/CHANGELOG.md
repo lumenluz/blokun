@@ -1,5 +1,10 @@
 # blokund changelog
 
+## 0.9.3 — 25 Dec 2026
+
+- Known minimum work. Until the local chain has at least the work the network had done by block 2,000, the node reports
+  itself as not synced (`initialblockdownload: true`, `credit_safe: false`) and refuses to pay. Not a consensus rule: the same blocks are valid.
+
 ## 0.9.2 — 25 Dec 2026
 
 - A node that spent a long time (about 500 blocks or more) on another branch now finds where the two chains split and returns to the chain with the most work by itself. Consensus, wallets and RPC are unchanged.
