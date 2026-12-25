@@ -1,6 +1,6 @@
 {
   "name": "blokund",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Blokun full node with Bitcoin Core-compatible JSON-RPC and an exchange wallet (post-quantum W-OTS+ chain).",
   "type": "module",
   "license": "MIT",
