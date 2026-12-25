@@ -1,5 +1,15 @@
 # blokund changelog
 
+## 0.9.0 — 24 Dec 2026
+
+**Recommended before mainnet block 2,200.** Consensus rule tightened from that height; every block valid under the new
+rule is also valid for older versions.
+
+* **Block time.** From block 2,200 a block's time is never lower than its parent's (equal is allowed) and at most 30
+  minutes ahead of the local clock (before: two hours). The median-time rule is unchanged. Keep the clock in sync (NTP).
+* **Relay reconnection.** On Node 22.23 and older, a failed connection attempt made the node give up on that relay until
+  restart; relays that accept and never answer, or go silent, are now dropped and retried.
+
 ## 0.8.0 — 19 Dec 2026
 
 Reorganisation cost. The protocol and consensus rules are unchanged.
