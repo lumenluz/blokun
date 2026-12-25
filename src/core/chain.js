@@ -8,6 +8,7 @@
 //     Recompensas só podem ser gastas após `coinbaseMaturity` blocos.
 //  5. Vale a cadeia válida com MAIS TRABALHO acumulado. Empate: a que chegou primeiro.
 
+import { FilasDeRaiz } from './filas-raiz.js';
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
 import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR, TX_VERSION_DEVOLVER, TX_VERSION_SEGUNDO } from './tx.js';
@@ -79,7 +80,7 @@ export class Chain {
     this.mempool = new MapaContado(); // txid hex → { tx, bytes, txid, fee, t }
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
     this.savedPayments = new Map(); // txid hex → pagamento fora de bloco, preservado no armazenamento
-    this.raizes = new Map();    // 'tipo:endereço' → { comum, coinbase }: chaves já usadas em cada fila da raiz
+    this.raizes = new FilasDeRaiz(); // 'tipo:endereço' → { comum, coinbase }: chaves já usadas em cada fila da raiz
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
@@ -616,7 +617,7 @@ export class Chain {
         if (!cand || e.work > cand.work || (e.work === cand.work && e.seq < cand.seq)) cand = e;
       }
       const path = this.ancestors(cand, cand.height + 1);
-      const utxo = new Map(), raizes = new Map();
+      const utxo = new Map(), raizes = new FilasDeRaiz();
       let mined = 0;
       let bad = null;
       for (const e of path) {

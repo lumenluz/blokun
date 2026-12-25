@@ -214,8 +214,11 @@ CVE-2012-2459 do Bitcoin. Corrigido antes de existir em qualquer rede (`tests/ra
 
 ## 8. Estado dos nós
 
-- **Por endereço de raiz:** dois contadores u32, cerca de 45 bytes com a chave do índice. 100 milhões de raízes
-  ocupam cerca de 4,5 GB. Uma raiz cheia nunca sai do estado, porque precisa continuar recusando saídas.
+- **Por endereço de raiz:** dois contadores, 90 bytes na memória (medido com 20 milhões de raízes em 25/12/2026;
+  `tests/filas-raiz.test.mjs`). 100 milhões de raízes dariam cerca de 9 GB; em disco, com chave de 33 bytes, uns 4,5 GB
+  (conta). Uma raiz cheia nunca sai do estado, porque precisa continuar recusando saídas.
+- **Sem teto na tabela:** um `Map` do JavaScript para em 16.777.216 itens. `src/core/filas-raiz.js` abre outra parte
+  quando uma enche. Quem escrever outro nó também não pode ter limite de quantidade de raízes.
 - **Por moeda de raiz:** mais 4 bytes no UTXO.
 - **Conferência:** um caminho custa `h` hashes, contra cerca de 8.700 da assinatura. O custo de conferir um bloco
   praticamente não muda, e segue dividido entre núcleos pelo `verify-pool.js`.
@@ -359,7 +362,11 @@ Testes que faltam:
 - [ ] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
       (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
-- [ ] Escala: milhões de raízes, blocos cheios seguidos, relay sob carga e pool com milhares de partes
+- [ ] Escala (25/12/2026, 2 núcleos, 8 GB). Feito: 180 blocos cheios seguidos (956 mil pagamentos, 861 mil raízes), cada
+      chave igual à de um modelo escrito à parte; 40 blocos cheios desfeitos e refeitos, mesmo resultado
+      (`sim/raiz-escala.mjs`); 20 milhões de raízes na tabela; pool com 720 mineradores e 3.000 partes
+      (`sim/raiz-escala-pool.mjs`): conferir uma parte leva 5,7 ms com duas raízes e 13,0 ms com 200 endereços de uso único.
+      Estado em memória: a proposta acrescenta cerca de 9% ao que um bloco cheio já ocupa hoje. Falta: relay sob carga
 - [x] Entradas estragadas nos leitores de transação, bloco, lista, parte e meta (`tests/raiz-vetores.test.mjs`): erro limpo,
       ou lidas e escritas de um jeito só. Em 25/12/2026, 9,0 milhões de blocos reais estragados deram o mesmo resultado no
       código publicado e no novo com a proposta desligada
