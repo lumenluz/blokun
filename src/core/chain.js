@@ -49,6 +49,14 @@ export function motivoHorario(net, altura, time, timePai, agora = null) {
   return null;
 }
 
+/** Map que conta as mudanças, para o índice das moedas gastas na fila só ser refeito quando algo mudou. */
+class MapaContado extends Map {
+  mudancas = 0;
+  set(k, v) { this.mudancas++; return super.set(k, v); }
+  delete(k) { this.mudancas++; return super.delete(k); }
+  clear() { this.mudancas++; super.clear(); }
+}
+
 export class Chain {
   #paymentSignatures = new WeakMap();
 
@@ -62,7 +70,7 @@ export class Chain {
     this.orphanHashes = new Set(); // hex dos blocos atualmente guardados em this.orphans
     this._orphanHex = new WeakMap();
     this.allOutputs = new Map(); // txid hex → saídas (de qualquer bloco válido ou da mempool)
-    this.mempool = new Map();   // txid hex → { tx, bytes, txid, fee, t }
+    this.mempool = new MapaContado(); // txid hex → { tx, bytes, txid, fee, t }
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
     this.savedPayments = new Map(); // txid hex → pagamento fora de bloco, preservado no armazenamento
     this.listeners = new Set();
@@ -552,6 +560,12 @@ export class Chain {
     return out;
   }
 
+  /** O mesmo que _mempoolSpent, guardado até a fila mudar. Só para consulta. */
+  _gastasNaFila() {
+    if (this._gastas?.versao !== this.mempool.mudancas) this._gastas = { versao: this.mempool.mudancas, moedas: this._mempoolSpent() };
+    return this._gastas.moedas;
+  }
+
   _mempoolSpent() {
     const spent = new Map();
     for (const m of this.mempool.values()) {
@@ -561,6 +575,18 @@ export class Chain {
   }
 
   /** Saída disponível para a próxima transação: confirmada (UTXO) ou criada na mempool. */
+  /** As moedas que um pagamento gasta: 'existe', 'gasta' (na cadeia ou por outro da fila) ou 'desconhecida'. Não confere assinatura. */
+  moedasDe(entradas) {
+    let nova = false;
+    for (const k of entradas) {
+      if (this._gastasNaFila().has(k)) return 'gasta';
+      if (this._findOutput(k)) continue;
+      if (this.txLoc.has(k.slice(0, 64))) return 'gasta';
+      nova = true;
+    }
+    return nova ? 'desconhecida' : 'existe';
+  }
+
   _findOutput(k) {
     const u = this.utxo.get(k);
     if (u) return u;
@@ -628,7 +654,7 @@ export class Chain {
       if (remember) await this._savePayment(txidHex, this.mempool.get(txidHex).bytes, true);
       return { status: 'duplicada', txidHex };
     }
-    const spent = this._mempoolSpent();
+    const spent = this._gastasNaFila();
     const mayWait = remember || this.savedPayments.has(txidHex);
     const maxSupBig = BigInt(this.net.maxSupply);
     let sumInBig = 0n, waiting = false;
@@ -662,7 +688,10 @@ export class Chain {
     }
     if (waiting) {
       if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
-        return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
+        // Cheia: sai um sorteado que não esteja guardado.
+        const soltos = [...this.pendingTx.keys()].filter((h) => !this.savedPayments.has(h));
+        if (!soltos.length) return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
+        this.pendingTx.delete(soltos[Math.floor(Math.random() * soltos.length)]);
       }
       const stored = remember && await this._savePayment(txidHex, bytes, false);
       this.pendingTx.set(txidHex, this.savedPayments.get(txidHex)?.bytes ?? bytes);
@@ -679,7 +708,8 @@ export class Chain {
       && !abrirEspaco(this, entry, MAX_MEMPOOL_TXS, MAX_MEMPOOL_BYTES)) {
       return { status: 'inválida', txidHex, reason: 'Fila de pagamentos cheia · tente de novo depois do próximo bloco' };
     }
-    if (mayWait) await this._savePayment(txidHex, bytes, true);
+    // Pagamento já conferido vale mesmo sem espaço para guardar a cópia.
+    if (mayWait) await this._savePayment(txidHex, bytes, true).catch(() => null);
     this.pendingTx.delete(txidHex);
     this.mempool.set(txidHex, entry);
     this.allOutputs.set(txidHex, tx.outputs);

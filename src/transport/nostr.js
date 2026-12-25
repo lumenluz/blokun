@@ -13,6 +13,7 @@
 // chave aleatória deste aparelho, sem ligação com a sua carteira. As moedas continuam protegidas só
 // pelas assinaturas W-OTS+ pós-quânticas.
 
+import { FilaPagamentos } from './fila-pagamentos.js';
 import { toHex, fromHex, toBase64, fromBase64, textEncoder, randomBytes, bytesEqual } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { HEADER_BYTES, compactToTarget, decodeBlock, hashMeetsTarget, headerHash, merkleRoot, powHash } from '../core/block.js';
@@ -48,7 +49,11 @@ const RUINS_DEMAIS = 20;
 // Bloco ou pagamento próprio: vai para cada relay até ele confirmar, enquanto ainda faz falta.
 const PROPRIO_ATE = 12, MAX_PROPRIOS = 500, TENTATIVAS_POR_RELAY = 8;
 const SCAN_SUBSCRIPTION = 'scan-publications-';
+// Pagamentos por página, e até onde voltar se ainda houver pagamentos esperando bloco.
+export const PAGINA_TX = 200, PAGINA_TX_MAIOR = 1000, MAX_PAGINAS_TX = 30, ESPERA_PARA_PAGINA = 20;
 export const SCAN_PUBLICATION_WINDOW = 300;
+
+const chaveDaMoeda = (entrada) => `${toHex(entrada.prevTxid)}:${entrada.prevIndex}`;
 
 function schnorrLib() {
   const s = globalThis.nobleSchnorr?.schnorr;
@@ -72,6 +77,10 @@ export class NostrSync {
     this.relays = [...relays];
     this.badAuthors = new Map();
     this.budget = { tokens: TX_BUDGET.burst, at: Date.now() };
+    this.filaTx = new FilaPagamentos();
+    this.conferindoTx = false;
+    this.proximoTx = null;
+    this.timerTx = null;
     if (relays === RELAYS && store) {
       try {
         const savedRelays = JSON.parse(store.get('blokun.nostr.relays') ?? 'null');
@@ -173,11 +182,68 @@ export class NostrSync {
 
   // ------------------------------------------------------------ conexão
 
-  _takeBudget(inputs, priority = false) {
+  _takeBudget(inputs) {
     const now = Date.now(), b = this.budget;
     b.tokens = Math.min(TX_BUDGET.burst, b.tokens + ((now - b.at) / 1000) * TX_BUDGET.perSecond); b.at = now;
-    if (b.tokens >= inputs || (priority && b.tokens > -TX_BUDGET.burst)) { b.tokens -= inputs; return true; }
-    return false;
+    if (b.tokens < Math.min(inputs, TX_BUDGET.burst)) return false;
+    b.tokens -= inputs;
+    return true;
+  }
+
+  /** Confere os pagamentos que esperam, até onde o limite por segundo deixa. */
+  async _conferirPagamentos() {
+    if (this.conferindoTx || this.timerTx) return;
+    this.conferindoTx = true;
+    try {
+      while (this.running && (this.proximoTx ??= this.filaTx.sai())) {
+        const { x, bytes, entradas, autor, remember } = this.proximoTx;
+        // Já entrou por outro relay, ou gasta moeda que outro pagamento já gastou: sai sem gastar o limite.
+        if (this.known.has(x) || (this.badAuthors.get(autor) || 0) > Date.now() || this.chain.moedasDe(entradas) === 'gasta') { this.proximoTx = null; continue; }
+        if (!this._takeBudget(entradas.length)) {
+          this.timerTx = setTimeout(() => { this.timerTx = null; void this._conferirPagamentos(); }, 50);
+          return;
+        }
+        this.proximoTx = null;
+        this.known.add(x);
+        const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
+        if (r?.status === 'inválida' && /assinatura/.test(r.reason || '')) {
+          this.badAuthors.set(autor, Date.now() + 30 * 60_000);
+          if (this.badAuthors.size > 5000) this.badAuthors.clear();
+        }
+        if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
+        if (r?.status === 'aceita') this.stats.accepted++;
+        if (this.running) this._status();
+      }
+    } finally { this.conferindoTx = false; }
+    this._maisPaginas();
+  }
+
+  /** Anota o que veio numa página, na hora em que chega: o fim da página pode passar na frente das conferências. */
+  _anotarPagina(p, ev) {
+    p.recebidos++;
+    if (Number.isSafeInteger(ev.created_at)) p.antigo = Math.min(p.antigo, ev.created_at);
+    try {
+      if (typeof ev.content === 'string' && ev.content.length <= Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) p.itens.push(decodeTx(fromBase64(ev.content)).tx.inputs.map(chaveDaMoeda));
+    } catch { /* malformado: conta como recebido */ }
+  }
+
+  /**
+   * Página cheia e quase toda de pagamentos ainda fora de bloco: pode haver mais antigos. Pede a página anterior,
+   * uma de cada vez e só com a espera daquele relay quase vazia. Pagamentos já em bloco não fazem voltar.
+   */
+  _maisPaginas() {
+    if (!this.running || this.chain.height < this.reportedHeight || !this.chain.trabalhoSuficiente) return;
+    for (const c of this.conns.values()) {
+      const p = c.pagina;
+      if (!p?.pronta || c.state !== 'conectado' || this.filaTx.doRelay(c.url) > ESPERA_PARA_PAGINA) continue;
+      const abertas = p.itens.filter((e) => this.chain.moedasDe(e) !== 'gasta').length;
+      if (p.recebidos < PAGINA_TX || abertas < p.recebidos / 2 || p.numero >= MAX_PAGINAS_TX || !Number.isFinite(p.antigo)) { c.pagina = null; continue; }
+      // Página inteira no mesmo segundo: pede uma maior dele, e só depois passa ao segundo anterior.
+      const preso = p.antigo === p.ate, limite = preso && p.limite === PAGINA_TX ? PAGINA_TX_MAIOR : PAGINA_TX;
+      const ate = preso && p.limite !== PAGINA_TX ? p.antigo - 1 : p.antigo;
+      c.pagina = { id: `pagamentos-${++this.parentSequence}`, numero: p.numero + 1, itens: [], recebidos: 0, antigo: Infinity, ate, limite, pronta: false };
+      this._send(c, ['REQ', c.pagina.id, { kinds: [KIND_TX], '#t': [this.tag], limit: limite, until: ate }]);
+    }
   }
 
   start() {
@@ -341,6 +407,9 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentQueue.clear();
     this._endParentRequest();
+    clearTimeout(this.timerTx);
+    this.timerTx = this.proximoTx = null;
+    this.filaTx.limpa();
     clearTimeout(this.sonda?.timer);
     this.sonda = null;
     if (this.outraCadeia) this.outraCadeia.desde = null;
@@ -384,7 +453,7 @@ export class NostrSync {
 
   _connect(url, attempt) {
     if (!this.running) return;
-    const c = { url, state: 'conectando', ws: null, attempt, subs: 0 };
+    const c = { url, state: 'conectando', ws: null, attempt, subs: 0, pagina: { id: 'blokun', numero: 1, itens: [], recebidos: 0, antigo: Infinity, ate: null, limite: PAGINA_TX, pronta: false } };
     this.conns.set(url, c);
     let ws;
     try { ws = new this.WS(url); } catch { c.state = 'erro'; this._retry(c); return; }
@@ -492,7 +561,7 @@ export class NostrSync {
     // Distinct limits in one subscription keep recent payments visible during a block backlog.
     this._send(connection, ['REQ', 'blokun',
       { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500, ...recent },
-      { kinds: [KIND_TX], '#t': [this.tag], limit: 200, ...recent }]);
+      { kinds: [KIND_TX], '#t': [this.tag], limit: PAGINA_TX, ...recent }]);
   }
 
   /**
@@ -633,6 +702,7 @@ export class NostrSync {
     if (typeof msg[1] === 'string' && msg[1].startsWith('separacao-')) return;
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
       c.historyComplete = true;
+      if (c.pagina?.id === 'blokun') { c.pagina.pronta = true; this._maisPaginas(); }
       this.synced = true;
       for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
       this._scheduleParents();
@@ -643,6 +713,10 @@ export class NostrSync {
     if (msg[0] === 'CLOSED' && msg[1] === 'blokun') {
       c.historyComplete = false;
       this._status();
+      return;
+    }
+    if ((msg[0] === 'EOSE' || msg[0] === 'CLOSED') && c.pagina && msg[1] === c.pagina.id) {
+      if (msg[0] === 'EOSE') { this._send(c, ['CLOSE', msg[1]]); c.pagina.pronta = true; this._maisPaginas(); } else c.pagina = null;
       return;
     }
     if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') { this._finishParentResponse(c, msg[1]); return; }
@@ -667,10 +741,11 @@ export class NostrSync {
         if (x === this.chain.tipHex) await this._verifyTip(c, ev);
         return;
       }
-    } else if (this.known.has(x)) {
-      return;
+    } else {
+      if (c.pagina && !c.pagina.pronta && msg[1] === c.pagina.id) this._anotarPagina(c.pagina, ev);
+      if (this.known.has(x)) return;
     }
-    let bytes, txInputs = 0;
+    let bytes, entradas = null;
     let remember = false;
     try {
       if (typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
@@ -679,7 +754,7 @@ export class NostrSync {
         const { tx, off } = decodeTx(bytes);
         if (off !== bytes.length || tx.coinbase || toHex(await txidOf(tx)) !== x || !this._isCurrent(c)) return;
         remember = !!this.retainFor && tx.outputs.some(o => this.retainFor(toHex(o.addr)));
-        txInputs = tx.inputs.length;
+        entradas = tx.inputs.map(chaveDaMoeda);
       }
     } catch { return; }
     if (ev.kind === KIND_BLOCK) {
@@ -695,30 +770,23 @@ export class NostrSync {
     }
     const existing = ev.kind === KIND_TX && this.chain.mempool.get(x);
     if (existing && !bytesEqual(existing.bytes, bytes)) return;
-    this.known.add(x);
     this.stats.received++;
     if (ev.kind === KIND_BLOCK) {
+      this.known.add(x);
       this.queuedBlocks.add(x);
       c.naFila = (c.naFila ?? 0) + 1;
       this.blockQueue.push({ connection: c, hash: x, height: blockHeight, event: ev, bytes });
       if (!this.applyingBlocks) void this._applyIncomingBlocks();
       return;
     }
-    // Antispam: conferir assinatura custa caro. Autor que mandou assinatura falsa fica de fora
-    // por 30 min, e pagamentos de terceiros têm um orçamento de entradas por segundo (eles chegam
-    // de novo dentro do próximo bloco). Pagamento para esta carteira tem prioridade.
-    if ((this.badAuthors.get(ev.pubkey) || 0) > Date.now() || !this._takeBudget(txInputs, remember)) {
-      this.known.delete(x); this.stats.skipped = (this.stats.skipped || 0) + 1; return;
-    }
-    const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
-    if (r?.status === 'inválida' && /assinatura/.test(r.reason || '')) {
-      this.badAuthors.set(ev.pubkey, Date.now() + 30 * 60_000);
-      if (this.badAuthors.size > 5000) this.badAuthors.clear();
-    }
-    if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
-    if (!this._isCurrent(c)) return;
-    if (r?.status === 'aceita') this.stats.accepted++;
-    this._status();
+    // Conferir assinatura custa caro: quem não pode ser conferido na hora espera numa fila justa (fila-pagamentos.js): moeda que existe, pagamento para esta carteira e moeda ainda não vista.
+    const moedas = this.chain.moedasDe(entradas);
+    if (moedas === 'gasta' || (this.badAuthors.get(ev.pubkey) || 0) > Date.now()) return;
+    const id = toHex(await sha256(bytes)); // o txid não cobre a assinatura
+    if (!this._isCurrent(c) || this.known.has(x)) return;
+    this.filaTx.entra(c.url, moedas === 'desconhecida' ? 'desconhecida' : remember ? 'minha' : 'moeda',
+      { id, x, moeda: entradas[0], bytes, entradas, autor: ev.pubkey, remember });
+    void this._conferirPagamentos();
   }
 
   async _applyIncomingBlocks() {
