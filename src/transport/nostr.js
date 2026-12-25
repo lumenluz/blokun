@@ -39,6 +39,8 @@ const REVISAO = 144;
 // Depois de tantas buscas sem a cadeia andar, a altura anunciada deixa de valer, e daí em diante só conta altura
 // provada (_alturaProvada).
 const BUSCAS_EM_VAO = 2;
+// Provas de trabalho conferidas por relay em cada procura do ponto de separação (Argon2id usa CPU).
+const SONDA_CONFERENCIAS = 64, SONDA_TENTATIVAS = 5;
 const MAX_ALTURAS_A_FRENTE = 512;
 const MAX_FILA_POR_RELAY = 512;
 // Relay que já entregou tantos blocos inválidos: os dele esperam a vez dos outros, no máximo 5 por segundo.
@@ -102,6 +104,9 @@ export class NostrSync {
     this.soComProva = false;
     this.buscasEmVao = 0;
     this.alturaNaBusca = -1;
+    this.outraCadeia = null;      // { hex, altura }: bloco com prova de trabalho que não se liga à nossa cadeia
+    this.semLigacao = new Set();  // esses blocos, quando a procura não achou a ligação
+    this.sonda = null;            // pergunta em andamento por alturas espalhadas
     this.confirmados = new Map(); // relay → o que ele confirmou com OK
     this.proprios = new Map();    // id → { q, tentativas: relay → quantas }
     this.heightCursor = chain.height;
@@ -224,8 +229,9 @@ export class NostrSync {
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
     }
-    if (!this.parentRequest?.lastHeight && !this.blockQueue.length && !this.applyingBlocks && this.chain.height < this.reportedHeight) {
-      this._novaBusca();
+    if (!this.parentRequest?.lastHeight && !this.blockQueue.length && !this.applyingBlocks && !this._nextHeightBatch()) {
+      if (this._separada()) this._procurarSeparacao();
+      else if (this.chain.height < this.reportedHeight) this._novaBusca();
     }
     this._scheduleParents();
   }
@@ -244,6 +250,86 @@ export class NostrSync {
     this.preferHeight = true;
   }
 
+  /** A outra cadeia que ainda não se ligou à nossa, ou null. */
+  _separada() {
+    if (this.outraCadeia && this.chain.entries.has(this.outraCadeia.hex)) this.outraCadeia = null;
+    return this.outraCadeia;
+  }
+
+  /** Bloco sem pai: só vale como sinal de outra cadeia se custou o trabalho de um bloco perto do atual. */
+  async _notarOutraCadeia(c, hex, altura, bytes) {
+    if (this._separada() || this.semLigacao.has(hex) || !Number.isFinite(altura)) return;
+    if (await this._alturaProvada(c, hex, altura, bytes) && !this.chain.entries.has(hex)) this.outraCadeia = { hex, altura, desde: null };
+  }
+
+  /**
+   * Onde as duas cadeias se separaram? Pergunta por poucas alturas, cada vez mais distantes (1, 32, 64, 128… blocos antes).
+   * A primeira em que ninguém mostra um bloco diferente do nosso fica antes da separação: a leitura começa ali, uma vez só.
+   */
+  _procurarSeparacao() {
+    const outra = this.outraCadeia;
+    if (this.sonda) return;
+    if (outra.desde !== null) { this._desistirDaOutra(); return; } // já leu desde a separação e não ligou
+    const alturas = [outra.altura - 1];
+    for (let n = 32; outra.altura - n > 0; n *= 2) alturas.push(outra.altura - n);
+    const id = `separacao-${++this.parentSequence}`;
+    const pedido = ['REQ', id, { kinds: [KIND_BLOCK], '#t': [this.tag], '#h': alturas.filter((h) => h > 0).map(String), limit: 500 }];
+    const faltam = new Set([...this.conns.values()].filter((c) => this._send(c, pedido)));
+    if (!faltam.size) return;
+    this.sonda = { id, outra, alturas, diferentes: new Set(), vistos: 0, completa: true, conferencias: new Map(), faltam, andamento: new Set(), timer: setTimeout(() => this._fimDaSonda(id), PARENT_REPLY_TIMEOUT * 3) };
+  }
+
+  /** Resposta da sonda: guarda só em que alturas existe um bloco diferente do nosso, com trabalho comparável ao nosso ali. */
+  async _respostaDaSonda(c, ev) {
+    const s = this.sonda;
+    const x = ev?.tags?.find?.((t) => t?.[0] === 'x')?.[1], h = Number(ev?.tags?.find?.((t) => t?.[0] === 'h')?.[1]);
+    if (typeof x !== 'string' || !s.alturas.includes(h)) return;
+    s.vistos++;
+    if (s.diferentes.has(h) || this.chain.entries.has(x)) return;
+    const n = (s.conferencias.get(c) ?? 0) + 1;
+    if (n > SONDA_CONFERENCIAS || typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+    s.conferencias.set(c, n);
+    const nosso = this.chain.entries.get(this.chain.best[h]) ?? this.chain.tip;
+    try { if (await this._provaDaAltura(x, h, fromBase64(ev.content), nosso)) s.diferentes.add(h); } catch { /* malformado */ }
+  }
+
+  _relayFimDaSonda(c, respondeu = false) {
+    const s = this.sonda;
+    if (!s?.faltam.delete(c)) return;
+    if (!respondeu) s.completa = false;
+    this._send(c, ['CLOSE', s.id]);
+    if (!s.faltam.size) void this._fimDaSonda(s.id);
+  }
+
+  async _fimDaSonda(id) {
+    const s = this.sonda;
+    if (!s || s.id !== id || s.fechando) return;
+    s.fechando = true;
+    clearTimeout(s.timer);
+    if (s.faltam.size) s.completa = false;
+    for (const c of s.faltam) this._send(c, ['CLOSE', id]);
+    await Promise.all(s.andamento);
+    if (this.sonda !== s) return;
+    this.sonda = null;
+    if (!this.running || this._separada() !== s.outra) return;
+    // Relay que não respondeu até o fim: pergunta de novo nos próximos consertos, com limite.
+    if (!s.vistos && !s.completa && (s.outra.tentativas = (s.outra.tentativas ?? 0) + 1) < SONDA_TENTATIVAS) return;
+    if (!s.diferentes.has(s.alturas[0])) { this._desistirDaOutra(); return; } // bloco solto: não há cadeia atrás dele
+    s.outra.desde = s.alturas.find((h) => h <= 0 || !s.diferentes.has(h)) ?? 0;
+    this.heightCursor = this.lastHeightRequested = Math.max(0, s.outra.desde);
+    this.preferHeight = true;
+    this._scheduleParents();
+  }
+
+  _desistirDaOutra() {
+    this.semLigacao.add(this.outraCadeia.hex);
+    if (this.semLigacao.size > 512) this.semLigacao.delete(this.semLigacao.values().next().value);
+    this.outraCadeia = null;
+  }
+
+  /** Até que altura procurar: a anunciada ou a da outra cadeia, a que for maior. */
+  _ateOnde() { const o = this._separada(); return Math.max(this.reportedHeight, o && o.desde !== null ? o.altura : 0); }
+
   stop() {
     for (const request of this.scanRequests.values()) request.finish();
     this.running = false;
@@ -255,6 +341,9 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentQueue.clear();
     this._endParentRequest();
+    clearTimeout(this.sonda?.timer);
+    this.sonda = null;
+    if (this.outraCadeia) this.outraCadeia.desde = null;
     this.reportedHeight = this.lastHeightRequested = 0;
     this.heightCursor = this.chain.height;
     this.preferHeight = true;
@@ -279,6 +368,7 @@ export class NostrSync {
 
   _disconnect(c) {
     this._finishParentResponse(c, this.parentRequest?.id);
+    this._relayFimDaSonda(c);
     for (const request of this.scanRequests.values()) request.done(c);
     clearTimeout(c.retry);
     clearTimeout(c.prazo);
@@ -321,6 +411,7 @@ export class NostrSync {
     c.caiu = true;
     c.state = estado;
     this._finishParentResponse(c, this.parentRequest?.id);
+    this._relayFimDaSonda(c);
     for (const request of this.scanRequests.values()) request.done(c);
     try { c.ws?.close(); } catch { /* já fechada */ }
     this._status(); this._retry(c);
@@ -458,21 +549,31 @@ export class NostrSync {
     let ok = this._claimOk.get(chave);
     if (ok !== undefined) return ok;
     try {
-      const header = bytes.subarray(0, HEADER_BYTES);
-      if (toHex(await headerHash(header)) !== x) return false;
-      const bloco = decodeBlock(bytes);
-      if (bloco.txs[0]?.tx.coinbase?.height !== height) return false;
-      if (!bytesEqual(await merkleRoot(await Promise.all(bloco.txs.map((t) => txidOf(t.tx)))), bloco.header.merkle)) return false;
+      if (!await this._blocoDizAltura(x, height, bytes)) return false;
       const minute = Math.floor(Date.now() / 60_000);
       if (c.claimMinute !== minute) { c.claimMinute = minute; c.claimChecks = 0; }
       if (++c.claimChecks > 30) return false;
-      const tipTarget = this.chain.tip?.header ? compactToTarget(this.chain.tip.header.bits) * 4n : powLimit(this.chain.net);
-      ok = hashMeetsTarget(await powHash(header, this.chain.net), tipTarget < powLimit(this.chain.net) ? tipTarget : powLimit(this.chain.net));
+      ok = await this._trabalhoPertoDe(bytes, this.chain.tip);
     } catch { return false; }
     this._claimOk.set(chave, ok);
     if (this._claimOk.size > 512) this._claimOk.delete(this._claimOk.keys().next().value);
     return ok;
   }
+
+  async _blocoDizAltura(x, height, bytes) {
+    if (toHex(await headerHash(bytes.subarray(0, HEADER_BYTES))) !== x) return false;
+    const bloco = decodeBlock(bytes);
+    if (bloco.txs[0]?.tx.coinbase?.height !== height) return false;
+    return bytesEqual(await merkleRoot(await Promise.all(bloco.txs.map((t) => txidOf(t.tx)))), bloco.header.merkle);
+  }
+
+  /** Prova de trabalho de pelo menos um quarto da do bloco de comparação. */
+  async _trabalhoPertoDe(bytes, entrada) {
+    const limite = powLimit(this.chain.net), alvo = entrada?.header ? compactToTarget(entrada.header.bits) * 4n : limite;
+    return hashMeetsTarget(await powHash(bytes.subarray(0, HEADER_BYTES), this.chain.net), alvo < limite ? alvo : limite);
+  }
+
+  async _provaDaAltura(x, height, bytes, entrada) { return await this._blocoDizAltura(x, height, bytes) && this._trabalhoPertoDe(bytes, entrada); }
 
   _claimExpired(claim) { return !claim || this.chain.clock() - claim.at > (this.claimWindow ?? 3600); }
 
@@ -523,6 +624,13 @@ export class NostrSync {
       if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') request?.done(c);
       return;
     }
+    if (this.sonda && msg[1] === this.sonda.id) {
+      const s = this.sonda;
+      if (msg[0] === 'EVENT') { const p = this._respostaDaSonda(c, msg[2]); s.andamento.add(p); p.finally(() => s.andamento.delete(p)); }
+      if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') this._relayFimDaSonda(c, msg[0] === 'EOSE');
+      return;
+    }
+    if (typeof msg[1] === 'string' && msg[1].startsWith('separacao-')) return;
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
       c.historyComplete = true;
       this.synced = true;
@@ -619,7 +727,7 @@ export class NostrSync {
       while (this.running && this.blockQueue.length) {
         const depois = (item) => ((item.connection.ruins ?? 0) > RUINS_DEMAIS ? 1 : 0);
         if (this.blockQueue.length > 1) this.blockQueue.sort((a, b) => depois(a) - depois(b) || a.height - b.height);
-        const { connection, hash, event, bytes } = this.blockQueue.shift();
+        const { connection, hash, height, event, bytes } = this.blockQueue.shift();
         this.queuedBlocks.delete(hash);
         connection.naFila--;
         // Admit only one relay block to the chain at once, so local operations can take a turn.
@@ -631,11 +739,11 @@ export class NostrSync {
         if (result?.status === 'aceito') this.stats.accepted++;
         if (result?.tipChanged) {
           this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
-          if (this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+          if (this.chain.height >= this.reportedHeight && !this.chain.orphans.size && !this._separada()) {
             this.heightCursor = Math.max(this.heightCursor, this.chain.height);
           }
         }
-        if (result?.status === 'órfão') this._requestParent(bytes);
+        if (result?.status === 'órfão') { this._requestParent(bytes); await this._notarOutraCadeia(connection, hash, height, bytes); }
         if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
         this._scheduleParents();
         this._status();
@@ -743,8 +851,9 @@ export class NostrSync {
 
   _nextHeightBatch() {
     const first = this.heightCursor + 1;
-    if (first <= this.lastHeightRequested || first > this.reportedHeight || first > this.chain.height + MAX_ALTURAS_A_FRENTE) return null;
-    return Math.min(this.reportedHeight, first + PARENT_BATCH_SIZE - 1);
+    const fim = this._ateOnde();
+    if (first <= this.lastHeightRequested || first > fim || first > this.chain.height + MAX_ALTURAS_A_FRENTE) return null;
+    return Math.min(fim, first + PARENT_BATCH_SIZE - 1);
   }
 
   _requestParentBatch() {
@@ -821,7 +930,7 @@ export class NostrSync {
 
   _onChain(ev) {
     if (!this.running) return;
-    if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+    if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size && !this._separada()) {
       this.heightCursor = Math.max(this.heightCursor, this.chain.height);
     }
     if (ev.type === 'block' && ev.hex) this.publishBlock(ev.hex);

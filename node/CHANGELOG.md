@@ -1,5 +1,9 @@
 # blokund changelog
 
+## 0.9.2 — 25 Dec 2026
+
+- A node that spent a long time (about 500 blocks or more) on another branch now finds where the two chains split and returns to the chain with the most work by itself. Consensus, wallets and RPC are unchanged.
+
 ## 0.9.1 — 25 Dec 2026
 
 **Recommended for everyone.** No consensus change.
