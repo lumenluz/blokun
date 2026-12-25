@@ -48,6 +48,7 @@ export function networkParams(name, regtest = {}) {
       coinbaseMaturity: regtest.maturity ?? 100,
       // Generated blocks are spaced by blockTime and may run ahead of the wall clock.
       maxFutureSeconds: 10 * 365 * 86400,
+      horarioDoPai: null,
       genesisTime,
       genesisText: 'Blokun regtest',
     });

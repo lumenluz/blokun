@@ -31,6 +31,9 @@ abertura configurada. O texto do gênese referencia o bloco 979.621 do Bitcoin.
   600 segundos. A dificuldade é ajustada pelo LWMA sobre 60 blocos.
 - O horário deve superar a mediana dos 11 blocos anteriores e ficar no máximo
   duas horas à frente do relógio do verificador.
+- A partir do bloco **2.200** (decisão de 24/12/2026), o horário também não pode ser menor que o do bloco anterior
+  (igual pode), e o limite à frente do relógio cai para 30 minutos. A regra só fica mais estrita: os blocos novos
+  continuam válidos para versões anteriores.
 - Cada aparelho escolhe a cadeia válida com mais trabalho acumulado.
   Em empate, o verificador mantém a cadeia que recebeu primeiro.
 
