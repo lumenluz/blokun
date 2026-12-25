@@ -73,6 +73,19 @@ Every one of these points is explained, with commands, in the [integration guide
 
 Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## Next upgrade: Root Address (in testing, not active)
+
+**One fixed address, a new key for every coin, and open code anyone can check.**
+
+Today each Blokun address receives once, because a one-time post-quantum key may sign only once. The Root Address gathers many one-time keys in a Merkle tree under a single address. The chain, not the wallet, assigns the next free key to each incoming coin, and every device checks the same count.
+
+- A regular address will have 1,024 keys: 512 for payments and 512 for mining.
+- Existing addresses, the 17-word phrases, the history, the 21 million cap and the proof of work do not change.
+- Activation requires 90% of blocks to signal the upgrade. No date is set; it will be announced in advance.
+- Merkle trees of one-time keys are a known technique (XMSS, QRL). What we add is having the chain assign the key for each coin.
+
+Draft specification (Portuguese): [docs/ENDERECO-RAIZ.md on the development branch](https://github.com/lumenluz/blokun/blob/endereco-raiz/docs/ENDERECO-RAIZ.md)
+
 ## Use it
 
 - **Wallet and mining:** open **https://blokun.org**, create a wallet and write the 17 words down **on paper**. Mining runs in the browser and, by default, through the official pool, so smaller miners get regular payouts. Keep the tab open and visible; on phones the system pauses pages in the background.
@@ -107,7 +120,7 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 
 **Next:**
 
-- A protocol upgrade so one signature can spend every output of an address (removes the one-deposit-per-address limitation for exchanges), tested on testnet and simulators before activation.
+- The [Root Address](#next-upgrade-root-address-in-testing-not-active): a fixed address that receives many payments, with a new key for every coin. Attack, scale and full-history tests are still in progress.
 - Wallet support for 2FA addresses (second device), using the type consensus already accepts.
 - Atomic swaps BLUN ⇄ BTC, with no intermediary.
 - More interface languages.
