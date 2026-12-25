@@ -43,6 +43,18 @@ export function memoryChainStore() {
   };
 }
 
+/**
+ * Motivo da recusa pelo horário, ou null. Além da mediana dos últimos 11 (medianTimePast), a partir da altura
+ * `horarioDoPai.inicio` o horário nunca é menor que o do bloco anterior (igual pode) e há menos folga no futuro. Só aperta a
+ * regra: quem não atualizou aceita os mesmos blocos. `agora` null: não confere o futuro, que depende do relógio.
+ */
+export function motivoHorario(net, altura, time, timePai, agora = null) {
+  const R = net.horarioDoPai && altura >= net.horarioDoPai.inicio ? net.horarioDoPai : null;
+  if (R && time < timePai) return 'horário menor que o do bloco anterior';
+  if (agora !== null && time > agora + (R?.futuro ?? net.maxFutureSeconds)) return 'horário no futuro (relógio adiantado?)';
+  return null;
+}
+
 export class Chain {
   #paymentSignatures = new WeakMap();
 
@@ -329,7 +341,8 @@ export class Chain {
     if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
     if (hash && !hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
     if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
-    if (!trusted && h.time > this.clock() + this.net.maxFutureSeconds) return 'horário no futuro (relógio adiantado?)';
+    const horario = motivoHorario(this.net, parent.height + 1, h.time, parent.header.time, trusted ? null : this.clock());
+    if (horario) return horario;
     if (!blk.txs.length || !blk.txs[0].tx.coinbase) return 'primeira transação não é coinbase';
     if (blk.txs[0].tx.coinbase.height !== parent.height + 1) return 'altura errada na coinbase';
     if (blk.txs.slice(1).some((t) => t.tx.coinbase)) return 'mais de uma coinbase';
@@ -898,7 +911,7 @@ export class Chain {
       version: BLOCK_VERSION,
       prev: tip.hash,
       merkle: await merkleRoot(txids),
-      time: Math.max(this.clock(), this.medianTimePast(tip) + 1),
+      time: Math.max(this.clock(), this.medianTimePast(tip) + 1, tip.header.time),
       bits: this.nextBits(tip),
       nonce: new Uint8Array(8),
     };

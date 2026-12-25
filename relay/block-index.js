@@ -1,5 +1,5 @@
 // Índice de admissão do relay. O nó continua responsável por validar UTXOs e assinaturas.
-import { Chain, memoryChainStore } from '../src/core/chain.js';
+import { Chain, memoryChainStore, motivoHorario } from '../src/core/chain.js';
 import { NETWORKS, powLimit } from '../src/core/params.js';
 import { BLOCK_VERSION, HEADER_BYTES, compactToTarget, decodeBlock, hashMeetsTarget, headerHash, merkleRoot, workOf } from '../src/core/block.js';
 import { bytesEqual, fromBase64, toBase64, toHex } from '../src/core/bytes.js';
@@ -73,7 +73,7 @@ export class BlockIndex {
     if (!parent) return { error: 'rate-limited: bloco anterior ainda não conferido' };
     const height = parent.height + 1;
     if (announcedHeight != null && Number(announcedHeight) !== height) return { error: 'invalid: altura do bloco' };
-    if (header.version !== BLOCK_VERSION || header.time > this.clock() + net.maxFutureSeconds) return { error: 'invalid: cabeçalho do bloco' };
+    if (header.version !== BLOCK_VERSION || motivoHorario(net, height, header.time, parent.header.time, this.clock())) return { error: 'invalid: cabeçalho do bloco' };
     const coinbase = txs[0]?.tx.coinbase;
     if (coinbase?.height !== height || txs.slice(1).some(({ tx }) => !!tx.coinbase)) return { error: 'invalid: coinbase do bloco' };
     const history = this.history(network, parent, root);
@@ -112,11 +112,11 @@ export class BlockIndex {
     if (!row || row.h == null) return { error: 'rate-limited: bloco anterior ainda não conferido' };
     const height = row.h + 1;
     if (announcedHeight != null && Number(announcedHeight) !== height) return { error: 'invalid: altura do bloco' };
-    let parentTarget;
-    try { parentTarget = compactToTarget(decodeBlock(fromBase64(JSON.parse(row.json).content), { raiz: !!net.raiz }).header.bits); }
+    let pai;
+    try { pai = decodeBlock(fromBase64(JSON.parse(row.json).content), { raiz: !!net.raiz }).header; }
     catch { return { error: 'rate-limited: bloco anterior ainda não conferido' }; }
     const target = compactToTarget(header.bits), limit = powLimit(net);
-    if (header.version !== BLOCK_VERSION || header.time > this.clock() + net.maxFutureSeconds || target > limit || target > parentTarget * 4n) {
+    if (header.version !== BLOCK_VERSION || motivoHorario(net, height, header.time, pai.time, this.clock()) || target > limit || target > compactToTarget(pai.bits) * 4n) {
       return { error: 'invalid: cabeçalho do bloco' };
     }
     const headerBytes = bytes.subarray(0, HEADER_BYTES);

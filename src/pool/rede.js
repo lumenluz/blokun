@@ -170,6 +170,8 @@ export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 
       if (header.version !== BLOCK_VERSION) return 'versão de bloco desconhecida';
       if (header.bits !== chain.nextBits(e)) return 'dificuldade da rede diferente da exigida';
       if (header.time <= chain.medianTimePast(e)) return 'horário anterior à mediana da rede';
+      // A regra horarioDoPai é só dos blocos. Aqui ela separaria a pool entre quem atualizou e quem não: 1 parte em 9.981
+      // (20 a 24/12/2026) tinha horário 15 s menor que o do bloco, por diferença de relógio.
       if (!tx.coinbase || tx.coinbase.height !== e.height + 1) return 'altura errada na coinbase';
       return null;
     },
@@ -218,7 +220,7 @@ export async function montarCandidato({ chain, cadeia, raiz, tempo }) {
   const taxas = picked.reduce((s, m) => s + m.fee, 0);
   const total = BigInt(blockReward(altura, chain.net) + taxas);
   const bitsRede = chain.nextBits(tip);
-  const time = Math.max(tempo ?? chain.clock(), chain.medianTimePast(tip) + 1,
+  const time = Math.max(tempo ?? chain.clock(), chain.medianTimePast(tip) + 1, tip.header.time,
     cadeia.ponta ? cadeia.medianaTempo(cadeia.ponta) + 1 : 0);
   const ant = cadeia.ponta;
   const meta = {
