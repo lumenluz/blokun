@@ -16,6 +16,29 @@ Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has 
   `blokun_signerreservations` (all networks).
 * `-regtestraiz=start,window,threshold` enables the proposal on regtest.
 
+## 0.9.4 — 25 Dec 2026
+
+**Recommended for everyone.** No consensus change.
+
+- **Payments.** Fairer queue for payments waiting to be verified, shared between relays, and less CPU when many are waiting.
+  A node that reconnects also looks for older unconfirmed payments.
+
+## 0.9.3 — 25 Dec 2026
+
+- Known minimum work. Until the local chain has at least the work the network had done by block 2,000, the node reports
+  itself as not synced (`initialblockdownload: true`, `credit_safe: false`) and refuses to pay. Not a consensus rule: the same blocks are valid.
+
+## 0.9.2 — 25 Dec 2026
+
+- A node that spent a long time (about 500 blocks or more) on another branch now finds where the two chains split and returns to the chain with the most work by itself. Consensus, wallets and RPC are unchanged.
+
+## 0.9.1 — 25 Dec 2026
+
+**Recommended for everyone.** No consensus change.
+
+* **Relays.** Each relay now has to confirm a block or payment by itself; one relay's receipt no longer counts for the
+  others. Heights announced by relays are checked before the node relies on them, and recovery reads less history.
+
 ## 0.9.0 — 24 Dec 2026
 
 **Recommended before mainnet block 2,200.** Consensus rule tightened from that height; every block valid under the new

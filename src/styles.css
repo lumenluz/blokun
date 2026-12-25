@@ -1722,3 +1722,6 @@ body.single-return .top .net{font-size:10px}
 .nw-bar>i{display:block;height:100%;border-radius:4px;background:#e7c27f}
 @media(max-width:600px){.nw-rich-row{grid-template-columns:24px minmax(0,1fr) auto;gap:8px}.nw-rich-row .nw-bar,.nw-rich-row small{display:none}}
 .tp-note{margin:0;color:#8f918e;font:400 12px/1.5 var(--sans)}
+
+/* Desenho estreito: cabe inteiro no celular, sem rolar de lado. */
+.guide-svg svg.guide-svg-estreito { width: 100%; min-width: 0; max-width: 520px; margin: 0 auto; }

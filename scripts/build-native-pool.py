@@ -80,7 +80,7 @@ def build(node_path, destination, require_gpu=False):
         paths = [
             *(ROOT / "src" / "core").glob("*.js"),
             *(ROOT / "src" / "pool").glob("*.js"),
-            *(ROOT / "src" / "transport" / name for name in ("nostr.js", "sync-evidence.js")),
+            *(ROOT / "src" / "transport" / name for name in ("nostr.js", "fila-pagamentos.js", "sync-evidence.js")),
             *(ROOT / "src" / "vendor" / name for name in ("noble-argon2.js", "noble-schnorr.js", "LICENSE-noble.txt")),
             ROOT / "package.json",
         ]
@@ -135,7 +135,7 @@ def build_linux(node_tar, destination, require_gpu=False):
         paths = [
             *(ROOT / "src" / "core").glob("*.js"),
             *(ROOT / "src" / "pool").glob("*.js"),
-            *(ROOT / "src" / "transport" / name for name in ("nostr.js", "sync-evidence.js")),
+            *(ROOT / "src" / "transport" / name for name in ("nostr.js", "fila-pagamentos.js", "sync-evidence.js")),
             *(ROOT / "src" / "vendor" / name for name in ("noble-argon2.js", "noble-schnorr.js", "LICENSE-noble.txt")),
             ROOT / "package.json",
         ]

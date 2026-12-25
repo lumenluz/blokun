@@ -10,17 +10,20 @@ const OUTGOING = {
   history: ['history', 'Registro de envio', 'send', 'Registro local · entrega não comprovada'],
 };
 
+/** Confirmações de um bloco nesta altura. Zero enquanto o aparelho ainda não viu a rede verdadeira inteira. */
+export const confirmacoes = (chain, height) => height === undefined || chain.trabalhoSuficiente === false ? 0 : chain.height - height + 1;
+
 export function confirmationLabel(chain, txid) {
-  const height = chain.txLoc.get(txid);
-  const count = height === undefined ? 0 : chain.height - height + 1;
+  const count = confirmacoes(chain, chain.txLoc.get(txid));
   return count === 1 ? t('1 confirmação') : t('{count} confirmações', { count: count.toLocaleString(language()) });
 }
 
 export function describePaymentRecord(record, chain, published = false) {
   const height = chain.txLoc.get(record.txid);
-  const included = height !== undefined;
-  const validated = included || chain.mempool.has(record.txid);
-  const pending = !validated && chain.pendingTx.has(record.txid);
+  const baixando = chain.trabalhoSuficiente === false;
+  const included = height !== undefined && !baixando;
+  const validated = !baixando && (included || chain.mempool.has(record.txid));
+  const pending = baixando || (!validated && chain.pendingTx.has(record.txid));
   const ledger = included ? t('Incluído no bloco local #{height}', { height })
     : validated ? t('Aguardando inclusão em bloco local')
     : pending ? t('Aguardando dados da cadeia') : t('Fora da cadeia local atual');

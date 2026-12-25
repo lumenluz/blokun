@@ -49,6 +49,7 @@ export function networkParams(name, regtest = {}) {
       // Generated blocks are spaced by blockTime and may run ahead of the wall clock.
       maxFutureSeconds: 10 * 365 * 86400,
       horarioDoPai: null,
+      trabalhoMinimo: null,
       genesisTime,
       genesisText: 'Blokun regtest',
       raiz: regtest.raiz ?? null,

@@ -256,7 +256,7 @@ export class BlokunNode {
   /** True when the node has caught up with the best height reported by its relays. */
   get synced() {
     if (!this.sync) return true;
-    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.provenHeight();
+    return this.sync.connected >= Math.max(1, this.cfg.minRelays ?? 1) && !!this.sync.synced && this.chain.height >= this.sync.provenHeight() && this.chain.trabalhoSuficiente;
   }
 
   get headers() { return this.sync ? this.sync.provenHeight() : this.chain.height; }

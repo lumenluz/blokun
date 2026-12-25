@@ -25,6 +25,7 @@ export const RECOVERY_GAP = 3000;
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 const PAYMENT_RESERVED = 'Já existe um pagamento guardado para este endereço.';
+export const BAIXANDO_CADEIA = 'O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.';
 const PAYMENT_MISMATCH = 'Não foi possível conferir o pagamento guardado.';
 const PAYMENT_INPUTS_UNAVAILABLE = 'As moedas deste pagamento ainda não estão disponíveis na cadeia deste aparelho.';
 const HEX_ADDRESS = /^[a-f0-9]{64}$/;
@@ -728,6 +729,7 @@ export class KeyWallet {
    * devoluções (moedas de uso único). Repete a mesma assinatura antiga, nunca uma nova.
    */
   async destravarPresas(chain) {
+    if (chain.trabalhoSuficiente === false) throw new Error(BAIXANDO_CADEIA);
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
     await this.sincronizarRaizes(chain);
@@ -788,6 +790,7 @@ export class KeyWallet {
       const item = { key: k, ...u, confirmations: chain.height - u.height + 1 };
       if (spentInMempool.has(k)) continue;
       if (this.state.keys[u.addrHex]?.used) { if (this.#devolvivel(chain, item)) out.travadas.push(item); else if (this.#segundo(chain, item)) out.travadas.push({ ...item, segundo: true }); continue; }
+      if (chain.trabalhoSuficiente === false) { out.incoming.push({ ...item, confirmations: 0 }); continue; }
       if (u.chave !== undefined) {
         const antes = this.#assinadaPor(u);
         // A chave já assinou. Outra moeda, ou um pagamento que nunca mais vale: destrava. Senão, o pagamento assinado
@@ -889,6 +892,7 @@ export class KeyWallet {
   async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null, toType = 0 }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
+    if (chain.trabalhoSuficiente === false) throw new Error(BAIXANDO_CADEIA);
     const to = toHex(toAddr);
     if (this.isMine(to)) throw new Error('Esse endereço é da sua própria carteira');
     if (state.paymentIntents?.some(payment => payment.to === to)) throw new Error(PAYMENT_RESERVED);
@@ -1075,7 +1079,7 @@ export class KeyWallet {
         }
       }
       for (const o of t.tx.outputs) { if (this.isMine(toHex(o.addr))) outMine += o.value; else outOther += o.value; }
-      const base = { height, time, txid: t.txidHex, confirmations: height == null ? 0 : chain.height - height + 1 };
+      const base = { height, time, txid: t.txidHex, confirmations: height == null || chain.trabalhoSuficiente === false ? 0 : chain.height - height + 1 };
       if (t.tx.coinbase) { if (outMine) out.push({ ...base, kind: 'minerado', value: outMine }); return; }
       if (inMine && t.tx.version >= 3) out.push({ ...base, kind: 'destravado', value: outMine, fee: inMine - outMine });
       else if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });

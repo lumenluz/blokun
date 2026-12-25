@@ -253,6 +253,39 @@ const SVG_TIMELINE = `
   <text x="320" y="246" text-anchor="middle" fill="#7d8191" font-size="10" font-family="sans-serif">Quem ainda assina com curva elíptica precisa migrar antes do Dia Q. O Blokun já começou do lado seguro.</text>
 </svg>`;
 
+const SVG_RAIZ = `
+<svg class="guide-svg-estreito" viewBox="0 0 360 236" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <rect x="95" y="10" width="170" height="48" rx="12" fill="#17130a" stroke="#ffc861" stroke-width="1.6"/>
+  <text x="180" y="31" text-anchor="middle" fill="#ffc861" font-size="13" font-weight="600" font-family="sans-serif">Endereço fixo</text>
+  <text x="180" y="47" text-anchor="middle" fill="#eef0f6" font-size="11" font-family="monospace">blk1…</text>
+  <path d="M180 58 V74 H92 V92" stroke="#ffc861" stroke-opacity=".7" stroke-width="1.5"/><circle cx="92" cy="96" r="4.5" fill="#ffc861"/>
+  <path d="M180 58 V74 H268 V92" stroke="#ffc861" stroke-opacity=".7" stroke-width="1.5"/><circle cx="268" cy="96" r="4.5" fill="#ffc861"/>
+  <path d="M92 100 V112 H48 V130" stroke="#ffc861" stroke-opacity=".45" stroke-width="1.3"/>
+  <rect x="9" y="130" width="78" height="34" rx="9" fill="#0b1418" stroke="#7ef0ff" stroke-opacity=".7"/>
+  <text x="48" y="151" text-anchor="middle" fill="#7ef0ff" font-size="11" font-family="monospace">chave 1</text>
+  <path d="M48 164 V184" stroke="#7ef0ff" stroke-opacity=".6" stroke-width="1.3"/>
+  <rect x="9" y="184" width="78" height="34" rx="9" fill="#17130a" stroke="#ffc861" stroke-opacity=".7"/>
+  <text x="48" y="205" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">moeda A</text>
+  <path d="M92 100 V112 H136 V130" stroke="#ffc861" stroke-opacity=".45" stroke-width="1.3"/>
+  <rect x="97" y="130" width="78" height="34" rx="9" fill="#0b1418" stroke="#7ef0ff" stroke-opacity=".7"/>
+  <text x="136" y="151" text-anchor="middle" fill="#7ef0ff" font-size="11" font-family="monospace">chave 2</text>
+  <path d="M136 164 V184" stroke="#7ef0ff" stroke-opacity=".6" stroke-width="1.3"/>
+  <rect x="97" y="184" width="78" height="34" rx="9" fill="#17130a" stroke="#ffc861" stroke-opacity=".7"/>
+  <text x="136" y="205" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">moeda B</text>
+  <path d="M268 100 V112 H224 V130" stroke="#ffc861" stroke-opacity=".45" stroke-width="1.3"/>
+  <rect x="185" y="130" width="78" height="34" rx="9" fill="#0b1418" stroke="#7ef0ff" stroke-opacity=".7"/>
+  <text x="224" y="151" text-anchor="middle" fill="#7ef0ff" font-size="11" font-family="monospace">chave 3</text>
+  <path d="M224 164 V184" stroke="#7ef0ff" stroke-opacity=".6" stroke-width="1.3"/>
+  <rect x="185" y="184" width="78" height="34" rx="9" fill="#17130a" stroke="#ffc861" stroke-opacity=".7"/>
+  <text x="224" y="205" text-anchor="middle" fill="#eef0f6" font-size="11.5" font-family="sans-serif">moeda C</text>
+  <path d="M268 100 V112 H312 V130" stroke="#ffc861" stroke-opacity=".45" stroke-width="1.3"/>
+  <rect x="273" y="130" width="78" height="34" rx="9" fill="#0b1418" stroke="#8a90a0" stroke-opacity=".7" stroke-dasharray="4 3"/>
+  <text x="312" y="151" text-anchor="middle" fill="#8a90a0" font-size="11" font-family="monospace">chave 4</text>
+  <path d="M312 164 V184" stroke="#8a90a0" stroke-opacity=".6" stroke-width="1.3"/>
+  <rect x="273" y="184" width="78" height="34" rx="9" fill="#17130a" stroke="#8a90a0" stroke-opacity=".7" stroke-dasharray="4 3"/>
+  <text x="312" y="205" text-anchor="middle" fill="#8a90a0" font-size="11.5" font-family="sans-serif">livre</text>
+</svg>`;
+
 const SVG_HARVEST = `
 <svg viewBox="0 0 640 250" xmlns="http://www.w3.org/2000/svg" fill="none">
   <text x="24" y="26" fill="#ff9ba5" font-size="11.5" font-weight="600" font-family="sans-serif">Redes de curva elíptica</text>
@@ -555,6 +588,7 @@ export function guideView({ publicMode = false } = {}) {
           ['mineracao', 'Cubos e Mineração'],
           ['era', 'Era quântica'],
           ['quantico', 'Hoje vs Blokun'],
+          ['raiz', 'Próxima atualização'],
           ['caminhos', 'Como o pagamento viaja'],
           ['cenarios', 'E se acontecer…?'],
         ].map(([id, label]) => h('button', { type: 'button', class: 'pill-b', onclick: () => jump(id) }, text(label)))),
@@ -615,6 +649,19 @@ export function guideView({ publicMode = false } = {}) {
       h('p', { class: 'guide-note' }, text('O que é pós-quântico: as assinaturas que movem moedas. O transporte pelos relays Nostr (assinaturas Schnorr) e o HTTPS do site usam criptografia clássica. Um ataque a essas camadas pode atrasar ou esconder dados, mas não falsifica transferências, que cada carteira confere. Contra um app adulterado, cada versão tem impressão digital SHA-256.')),
       h('p', { class: 'guide-note' }, text('Comparação técnica, não recomendação de investimento. Outras redes também usam assinaturas por hash, como a QRL. O Blokun une isso a prova de trabalho Argon2id, lançamento sem pré-mineração e mineração no navegador.')),
       h('p', { class: 'guide-tech' }, text('W-OTS+ nível 5 · {signature} bytes por assinatura · hashes de 256 bits'))),
+
+    h('section', { id: 'guide-raiz', class: 'panel guide-section' },
+      h('div', { class: 'guide-head' },
+        h('span', { class: 'guide-kicker' }, text('PRÓXIMA ATUALIZAÇÃO · EM TESTES')),
+        h('h2', {}, text('Endereço Raiz: um endereço fixo, uma chave nova para cada moeda'))),
+      h('p', { class: 'guide-note' }, text('Hoje cada endereço do Blokun recebe uma vez, porque cada chave pós-quântica só pode assinar uma vez. O Endereço Raiz junta muitas chaves de uso único em um só endereço, que você passa sempre igual.')),
+      diagram(SVG_RAIZ, 'Um endereço fixo no topo, ligado a várias chaves de uso único; cada moeda recebida fica guardada por uma chave diferente', text),
+      h('div', { class: 'guide-grid-2' },
+        h('div', { class: 'guide-card' }, h('b', {}, text('A cadeia escolhe a chave')), h('p', {}, text('Cada moeda que chega recebe a próxima chave livre, na ordem dos blocos. Todo aparelho confere a mesma conta.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Espaço para muitos pagamentos')), h('p', {}, text('Um endereço comum terá 1.024 chaves: 512 para pagamentos e 512 para mineração. Quando acabarem, a carteira cria outro.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Suas moedas continuam suas')), h('p', {}, text('Os endereços e as 17 palavras de hoje continuam valendo. O histórico, o limite de 21 milhões e a prova de trabalho não mudam.'))),
+        h('div', { class: 'guide-card' }, h('b', {}, text('Só com a rede pronta')), h('p', {}, text('A ativação depende de 90% dos blocos sinalizarem que atualizaram. A data ainda não foi definida e será avisada com antecedência.')))),
+      h('p', { class: 'guide-note' }, text('Ainda não está valendo na rede oficial. Reunir chaves de uso único em uma árvore é uma técnica conhecida, usada no XMSS e pela QRL. No Endereço Raiz do Blokun, é a cadeia que escolhe a chave de cada moeda.'))),
 
     h('section', { id: 'guide-caminhos', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },

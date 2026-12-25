@@ -13,6 +13,7 @@ import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './u
 import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
+import { BAIXANDO_CADEIA } from '../core/keys.js';
 import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '../pool/enderecos.js';
@@ -116,8 +117,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     // Cadeia incompleta (ponta local com mais de 1 h e relays anunciando altura maior): minerar
     // agora seria trabalhar em cima de um bloco velho. Espera chegar.
-    const behind=()=>{const ts=chain.tip?.header?.time||0;const rep=ctx.net?.reportedHeight||0;return Math.floor(Date.now()/1000)-ts>3600&&chain.height<rep-1;};
-    for(let i=0;i<120&&behind();i++){miningError=`Baixando a cadeia: #${chain.height} de #${ctx.net.reportedHeight}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(cancelado())return false;}
+    const behind=()=>{const ts=chain.tip?.header?.time||0;const rep=ctx.net?.reportedHeight||0;return Math.floor(Date.now()/1000)-ts>3600&&chain.height<rep-1||!chain.trabalhoSuficiente;};
+    for(let i=0;i<120&&behind();i++){miningError=`Baixando a cadeia: #${chain.height}${chain.height<ctx.net.reportedHeight?` de #${ctx.net.reportedHeight}`:''}…`;refresh();await new Promise(r=>setTimeout(r,1000));if(cancelado())return false;}
+    if(!chain.trabalhoSuficiente)throw Error(t(BAIXANDO_CADEIA));
     if(behind())throw Error(`A cadeia ainda está chegando (#${chain.height} de #${ctx.net.reportedHeight}). Tente de novo em alguns minutos.`);
     // Para a pool, aguarda também os últimos blocos recentes (menos de 1 h) chegarem antes de validar as partes.
     if(esperarPonta){
@@ -685,7 +687,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   root.append(canvas,heroBrand,launch,top,details,miningActions,foot,dock,walletPanel,poolCard);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
-    const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
+    const overInternet = navigator.onLine && !!ctx.net.verifiedTip && chain.trabalhoSuficiente;
     const message = overInternet ? t('Verificado via internet') : t('Sincronização pendente');
     if (verification.textContent !== message) verification.textContent = message;
     verification.dataset.verified = String(overInternet);

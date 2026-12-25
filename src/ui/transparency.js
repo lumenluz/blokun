@@ -7,7 +7,7 @@ import { NET, blockReward } from '../core/params.js';
 import { lerEndereco } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { compactToTarget, targetZeroBits } from '../core/block.js';
-import { confirmationLabel } from './payment-record.js';
+import { confirmacoes, confirmationLabel } from './payment-record.js';
 import { scanMiningPanel } from './scan-mining-panel.js';
 import { scanBlockSignature, scanPublicationKeys } from './scan-mining.js';
 import { scanPoolPanel } from './scan-pool.js';
@@ -224,7 +224,7 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
   function blockView(hex) {
     const e = chain.entries.get(hex);
     if (!e) return h('p', { class: 'tp-empty' }, t('Bloco não encontrado nesta cadeia.'));
-    const inBest = chain.best[e.height] === hex, conf = inBest ? chain.height - e.height + 1 : 0;
+    const inBest = chain.best[e.height] === hex, conf = inBest ? confirmacoes(chain, e.height) : 0;
     const reward = sumOut(e.txs[0].tx);
     const rows = e.txs.map((transaction, i) => h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'tx', txid: transaction.txidHex }) },
       cubeIcon(i === 0), h('b', {}, i === 0 ? t('Recompensa') : transaction.tx.version >= 3 ? t(NOMES[tipoDaTransacao(transaction.tx)]) : t('Pagamento {index}', { index: i })), h('span', {}, `${formatPaymentAmount(sumOut(transaction.tx), 8)} ${UNIT}`),
@@ -263,7 +263,7 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
           : t(um ? '{count} assinatura pós-quântica verificada neste aparelho (W-OTS+)' : '{count} assinaturas pós-quânticas verificadas neste aparelho (W-OTS+)', conta)]));
     })();
     const out = sumOut(tx);
-    const conf = height !== undefined && chain.best[height] ? chain.height - height + 1 : 0;
+    const conf = height !== undefined && chain.best[height] ? confirmacoes(chain, height) : 0;
     const when = height !== undefined ? chain.entryAt(height)?.header.time : null;
     const steps = h('div', { class: 'tp-conf', 'aria-label': t('{count} confirmações', { count: conf }) },
       ...Array.from({ length: 6 }, (_, i) => h('i', { class: i < conf ? 'on' : '' })));

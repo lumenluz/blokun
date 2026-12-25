@@ -13,9 +13,10 @@
 // chave aleatória deste aparelho, sem ligação com a sua carteira. As moedas continuam protegidas só
 // pelas assinaturas W-OTS+ pós-quânticas.
 
+import { FilaPagamentos } from './fila-pagamentos.js';
 import { toHex, fromHex, toBase64, fromBase64, textEncoder, randomBytes, bytesEqual } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
-import { HEADER_BYTES, headerHash, powHash, hashMeetsTarget, compactToTarget } from '../core/block.js';
+import { HEADER_BYTES, compactToTarget, decodeBlock, hashMeetsTarget, headerHash, merkleRoot, powHash } from '../core/block.js';
 import { powLimit } from '../core/params.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
@@ -37,8 +38,25 @@ const MAX_BLOCK_QUEUE_AHEAD = 256;
 const PARENT_BATCH_INTERVAL = 25;
 const PARENT_REPLY_TIMEOUT = 3_000;
 const HEIGHT_RETRY_INTERVAL = 8_000;
+// Quantos blocos abaixo da ponta reler quando falta algum. O que estiver mais fundo vem pela busca do pai (hash).
+const REVISAO = 144;
+// Depois de tantas buscas sem a cadeia andar, a altura anunciada deixa de valer, e daí em diante só conta altura
+// provada (_alturaProvada).
+const BUSCAS_EM_VAO = 2;
+// Provas de trabalho conferidas por relay em cada procura do ponto de separação (Argon2id usa CPU).
+const SONDA_CONFERENCIAS = 64, SONDA_TENTATIVAS = 5;
+const MAX_ALTURAS_A_FRENTE = 512;
+const MAX_FILA_POR_RELAY = 512;
+// Relay que já entregou tantos blocos inválidos: os dele esperam a vez dos outros, no máximo 5 por segundo.
+const RUINS_DEMAIS = 20;
+// Bloco ou pagamento próprio: vai para cada relay até ele confirmar, enquanto ainda faz falta.
+const PROPRIO_ATE = 12, MAX_PROPRIOS = 500, TENTATIVAS_POR_RELAY = 8;
 const SCAN_SUBSCRIPTION = 'scan-publications-';
+// Pagamentos por página, e até onde voltar se ainda houver pagamentos esperando bloco.
+export const PAGINA_TX = 200, PAGINA_TX_MAIOR = 1000, MAX_PAGINAS_TX = 30, ESPERA_PARA_PAGINA = 20;
 export const SCAN_PUBLICATION_WINDOW = 300;
+
+const chaveDaMoeda = (entrada) => `${toHex(entrada.prevTxid)}:${entrada.prevIndex}`;
 
 function schnorrLib() {
   const s = globalThis.nobleSchnorr?.schnorr;
@@ -62,6 +80,10 @@ export class NostrSync {
     this.relays = [...relays];
     this.badAuthors = new Map();
     this.budget = { tokens: TX_BUDGET.burst, at: Date.now() };
+    this.filaTx = new FilaPagamentos();
+    this.conferindoTx = false;
+    this.proximoTx = null;
+    this.timerTx = null;
     if (relays === RELAYS && store) {
       try {
         const savedRelays = JSON.parse(store.get('blokun.nostr.relays') ?? 'null');
@@ -91,6 +113,14 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentSequence = 0;
     this.reportedHeight = 0;
+    this.soComProva = false;
+    this.buscasEmVao = 0;
+    this.alturaNaBusca = -1;
+    this.outraCadeia = null;      // { hex, altura }: bloco com prova de trabalho que não se liga à nossa cadeia
+    this.semLigacao = new Set();  // esses blocos, quando a procura não achou a ligação
+    this.sonda = null;            // pergunta em andamento por alturas espalhadas
+    this.confirmados = new Map(); // relay → o que ele confirmou com OK
+    this.proprios = new Map();    // id → { q, tentativas: relay → quantas }
     this.heightCursor = chain.height;
     this.lastHeightRequested = 0;
     this.preferHeight = true;
@@ -116,6 +146,7 @@ export class NostrSync {
       const ids = JSON.parse(store?.get(`blokun.nostr.ok.${chain.net.id}`) ?? 'null');
       if (Array.isArray(ids)) this.published = new Set(ids.filter(id => /^[a-f0-9]{64}$/.test(id)));
     } catch { /* recibos locais ilegíveis serão reconstruídos pelo relay */ }
+    this.salvos = new Set(this.published);
     this._off = chain.onChange((ev) => this._onChain(ev));
   }
 
@@ -156,11 +187,68 @@ export class NostrSync {
 
   // ------------------------------------------------------------ conexão
 
-  _takeBudget(inputs, priority = false) {
+  _takeBudget(inputs) {
     const now = Date.now(), b = this.budget;
     b.tokens = Math.min(TX_BUDGET.burst, b.tokens + ((now - b.at) / 1000) * TX_BUDGET.perSecond); b.at = now;
-    if (b.tokens >= inputs || (priority && b.tokens > -TX_BUDGET.burst)) { b.tokens -= inputs; return true; }
-    return false;
+    if (b.tokens < Math.min(inputs, TX_BUDGET.burst)) return false;
+    b.tokens -= inputs;
+    return true;
+  }
+
+  /** Confere os pagamentos que esperam, até onde o limite por segundo deixa. */
+  async _conferirPagamentos() {
+    if (this.conferindoTx || this.timerTx) return;
+    this.conferindoTx = true;
+    try {
+      while (this.running && (this.proximoTx ??= this.filaTx.sai())) {
+        const { x, bytes, entradas, autor, remember } = this.proximoTx;
+        // Já entrou por outro relay, ou gasta moeda que outro pagamento já gastou: sai sem gastar o limite.
+        if (this.known.has(x) || (this.badAuthors.get(autor) || 0) > Date.now() || this.chain.moedasDe(entradas) === 'gasta') { this.proximoTx = null; continue; }
+        if (!this._takeBudget(entradas.length)) {
+          this.timerTx = setTimeout(() => { this.timerTx = null; void this._conferirPagamentos(); }, 50);
+          return;
+        }
+        this.proximoTx = null;
+        this.known.add(x);
+        const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
+        if (r?.status === 'inválida' && /assinatura/.test(r.reason || '')) {
+          this.badAuthors.set(autor, Date.now() + 30 * 60_000);
+          if (this.badAuthors.size > 5000) this.badAuthors.clear();
+        }
+        if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
+        if (r?.status === 'aceita') this.stats.accepted++;
+        if (this.running) this._status();
+      }
+    } finally { this.conferindoTx = false; }
+    this._maisPaginas();
+  }
+
+  /** Anota o que veio numa página, na hora em que chega: o fim da página pode passar na frente das conferências. */
+  _anotarPagina(p, ev) {
+    p.recebidos++;
+    if (Number.isSafeInteger(ev.created_at)) p.antigo = Math.min(p.antigo, ev.created_at);
+    try {
+      if (typeof ev.content === 'string' && ev.content.length <= Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) p.itens.push(decodeTx(fromBase64(ev.content), 0, { raiz: !!this.chain.net.raiz }).tx.inputs.map(chaveDaMoeda));
+    } catch { /* malformado: conta como recebido */ }
+  }
+
+  /**
+   * Página cheia e quase toda de pagamentos ainda fora de bloco: pode haver mais antigos. Pede a página anterior,
+   * uma de cada vez e só com a espera daquele relay quase vazia. Pagamentos já em bloco não fazem voltar.
+   */
+  _maisPaginas() {
+    if (!this.running || this.chain.height < this.reportedHeight || !this.chain.trabalhoSuficiente) return;
+    for (const c of this.conns.values()) {
+      const p = c.pagina;
+      if (!p?.pronta || c.state !== 'conectado' || this.filaTx.doRelay(c.url) > ESPERA_PARA_PAGINA) continue;
+      const abertas = p.itens.filter((e) => this.chain.moedasDe(e) !== 'gasta').length;
+      if (p.recebidos < PAGINA_TX || abertas < p.recebidos / 2 || p.numero >= MAX_PAGINAS_TX || !Number.isFinite(p.antigo)) { c.pagina = null; continue; }
+      // Página inteira no mesmo segundo: pede uma maior dele, e só depois passa ao segundo anterior.
+      const preso = p.antigo === p.ate, limite = preso && p.limite === PAGINA_TX ? PAGINA_TX_MAIOR : PAGINA_TX;
+      const ate = preso && p.limite !== PAGINA_TX ? p.antigo - 1 : p.antigo;
+      c.pagina = { id: `pagamentos-${++this.parentSequence}`, numero: p.numero + 1, itens: [], recebidos: 0, antigo: Infinity, ate, limite, pronta: false };
+      this._send(c, ['REQ', c.pagina.id, { kinds: [KIND_TX], '#t': [this.tag], limit: limite, until: ate }]);
+    }
   }
 
   start() {
@@ -197,7 +285,7 @@ export class NostrSync {
     if (!this.running) return;
     const now = Date.now();
     for (const [evId, p] of this.inflight) {
-      if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
+      if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); if (this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
     }
     this.publishBacklog();
     // Puxa de novo só os últimos 20 minutos, sem derrubar conexões saudáveis ociosas. (Antes eram
@@ -212,13 +300,106 @@ export class NostrSync {
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
     }
-    if (!this.parentRequest?.lastHeight && !this.blockQueue.length && !this.applyingBlocks && this.chain.height < this.reportedHeight) {
-      this.heightCursor = 0;
-      this.lastHeightRequested = 0;
-      this.preferHeight = true;
+    if (!this.parentRequest?.lastHeight && !this.blockQueue.length && !this.applyingBlocks && !this._nextHeightBatch()) {
+      if (this._separada()) this._procurarSeparacao();
+      else if (this.chain.height < this.reportedHeight) this._novaBusca();
     }
     this._scheduleParents();
   }
+
+  /** Volta a pedir as alturas que faltam. Várias buscas sem a cadeia andar: a altura anunciada deixa de valer. */
+  _novaBusca() {
+    this.buscasEmVao = this.chain.height > this.alturaNaBusca ? 0 : this.buscasEmVao + 1;
+    this.alturaNaBusca = this.chain.height;
+    if (this.buscasEmVao >= BUSCAS_EM_VAO) {
+      this.soComProva = true;
+      this.buscasEmVao = 0;
+      this.reportedHeight = this.chain.height;
+    }
+    this.heightCursor = this.chain.height < this.reportedHeight ? Math.max(0, this.chain.height - REVISAO) : this.chain.height;
+    this.lastHeightRequested = this.heightCursor;
+    this.preferHeight = true;
+  }
+
+  /** A outra cadeia que ainda não se ligou à nossa, ou null. */
+  _separada() {
+    if (this.outraCadeia && this.chain.entries.has(this.outraCadeia.hex)) this.outraCadeia = null;
+    return this.outraCadeia;
+  }
+
+  /** Bloco sem pai: só vale como sinal de outra cadeia se custou o trabalho de um bloco perto do atual. */
+  async _notarOutraCadeia(c, hex, altura, bytes) {
+    if (this._separada() || this.semLigacao.has(hex) || !Number.isFinite(altura)) return;
+    if (await this._alturaProvada(c, hex, altura, bytes) && !this.chain.entries.has(hex)) this.outraCadeia = { hex, altura, desde: null };
+  }
+
+  /**
+   * Onde as duas cadeias se separaram? Pergunta por poucas alturas, cada vez mais distantes (1, 32, 64, 128… blocos antes).
+   * A primeira em que ninguém mostra um bloco diferente do nosso fica antes da separação: a leitura começa ali, uma vez só.
+   */
+  _procurarSeparacao() {
+    const outra = this.outraCadeia;
+    if (this.sonda) return;
+    if (outra.desde !== null) { this._desistirDaOutra(); return; } // já leu desde a separação e não ligou
+    const alturas = [outra.altura - 1];
+    for (let n = 32; outra.altura - n > 0; n *= 2) alturas.push(outra.altura - n);
+    const id = `separacao-${++this.parentSequence}`;
+    const pedido = ['REQ', id, { kinds: [KIND_BLOCK], '#t': [this.tag], '#h': alturas.filter((h) => h > 0).map(String), limit: 500 }];
+    const faltam = new Set([...this.conns.values()].filter((c) => this._send(c, pedido)));
+    if (!faltam.size) return;
+    this.sonda = { id, outra, alturas, diferentes: new Set(), vistos: 0, completa: true, conferencias: new Map(), faltam, andamento: new Set(), timer: setTimeout(() => this._fimDaSonda(id), PARENT_REPLY_TIMEOUT * 3) };
+  }
+
+  /** Resposta da sonda: guarda só em que alturas existe um bloco diferente do nosso, com trabalho comparável ao nosso ali. */
+  async _respostaDaSonda(c, ev) {
+    const s = this.sonda;
+    const x = ev?.tags?.find?.((t) => t?.[0] === 'x')?.[1], h = Number(ev?.tags?.find?.((t) => t?.[0] === 'h')?.[1]);
+    if (typeof x !== 'string' || !s.alturas.includes(h)) return;
+    s.vistos++;
+    if (s.diferentes.has(h) || this.chain.entries.has(x)) return;
+    const n = (s.conferencias.get(c) ?? 0) + 1;
+    if (n > SONDA_CONFERENCIAS || typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+    s.conferencias.set(c, n);
+    const nosso = this.chain.entries.get(this.chain.best[h]) ?? this.chain.tip;
+    try { if (await this._provaDaAltura(x, h, fromBase64(ev.content), nosso)) s.diferentes.add(h); } catch { /* malformado */ }
+  }
+
+  _relayFimDaSonda(c, respondeu = false) {
+    const s = this.sonda;
+    if (!s?.faltam.delete(c)) return;
+    if (!respondeu) s.completa = false;
+    this._send(c, ['CLOSE', s.id]);
+    if (!s.faltam.size) void this._fimDaSonda(s.id);
+  }
+
+  async _fimDaSonda(id) {
+    const s = this.sonda;
+    if (!s || s.id !== id || s.fechando) return;
+    s.fechando = true;
+    clearTimeout(s.timer);
+    if (s.faltam.size) s.completa = false;
+    for (const c of s.faltam) this._send(c, ['CLOSE', id]);
+    await Promise.all(s.andamento);
+    if (this.sonda !== s) return;
+    this.sonda = null;
+    if (!this.running || this._separada() !== s.outra) return;
+    // Relay que não respondeu até o fim: pergunta de novo nos próximos consertos, com limite.
+    if (!s.vistos && !s.completa && (s.outra.tentativas = (s.outra.tentativas ?? 0) + 1) < SONDA_TENTATIVAS) return;
+    if (!s.diferentes.has(s.alturas[0])) { this._desistirDaOutra(); return; } // bloco solto: não há cadeia atrás dele
+    s.outra.desde = s.alturas.find((h) => h <= 0 || !s.diferentes.has(h)) ?? 0;
+    this.heightCursor = this.lastHeightRequested = Math.max(0, s.outra.desde);
+    this.preferHeight = true;
+    this._scheduleParents();
+  }
+
+  _desistirDaOutra() {
+    this.semLigacao.add(this.outraCadeia.hex);
+    if (this.semLigacao.size > 512) this.semLigacao.delete(this.semLigacao.values().next().value);
+    this.outraCadeia = null;
+  }
+
+  /** Até que altura procurar: a anunciada ou a da outra cadeia, a que for maior. */
+  _ateOnde() { const o = this._separada(); return Math.max(this.reportedHeight, o && o.desde !== null ? o.altura : 0); }
 
   stop() {
     for (const request of this.scanRequests.values()) request.finish();
@@ -231,6 +412,12 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentQueue.clear();
     this._endParentRequest();
+    clearTimeout(this.timerTx);
+    this.timerTx = this.proximoTx = null;
+    this.filaTx.limpa();
+    clearTimeout(this.sonda?.timer);
+    this.sonda = null;
+    if (this.outraCadeia) this.outraCadeia.desde = null;
     this.reportedHeight = this.lastHeightRequested = 0;
     this.heightCursor = this.chain.height;
     this.preferHeight = true;
@@ -238,6 +425,7 @@ export class NostrSync {
     this.heightRetry = null;
     this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     for (const { hash } of this.blockQueue) this.known.delete(hash);
+    for (const { connection } of this.blockQueue) connection.naFila = 0;
     this.blockQueue.length = 0;
     this.queuedBlocks.clear();
     clearInterval(this.timer);
@@ -254,6 +442,7 @@ export class NostrSync {
 
   _disconnect(c) {
     this._finishParentResponse(c, this.parentRequest?.id);
+    this._relayFimDaSonda(c);
     for (const request of this.scanRequests.values()) request.done(c);
     clearTimeout(c.retry);
     clearTimeout(c.prazo);
@@ -269,7 +458,7 @@ export class NostrSync {
 
   _connect(url, attempt) {
     if (!this.running) return;
-    const c = { url, state: 'conectando', ws: null, attempt, subs: 0 };
+    const c = { url, state: 'conectando', ws: null, attempt, subs: 0, pagina: { id: 'blokun', numero: 1, itens: [], recebidos: 0, antigo: Infinity, ate: null, limite: PAGINA_TX, pronta: false } };
     this.conns.set(url, c);
     let ws;
     try { ws = new this.WS(url); } catch { c.state = 'erro'; this._retry(c); return; }
@@ -296,6 +485,7 @@ export class NostrSync {
     c.caiu = true;
     c.state = estado;
     this._finishParentResponse(c, this.parentRequest?.id);
+    this._relayFimDaSonda(c);
     for (const request of this.scanRequests.values()) request.done(c);
     try { c.ws?.close(); } catch { /* já fechada */ }
     this._status(); this._retry(c);
@@ -376,7 +566,7 @@ export class NostrSync {
     // Distinct limits in one subscription keep recent payments visible during a block backlog.
     this._send(connection, ['REQ', 'blokun',
       { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500, ...recent },
-      { kinds: [KIND_TX], '#t': [this.tag], limit: 200, ...recent }]);
+      { kinds: [KIND_TX], '#t': [this.tag], limit: PAGINA_TX, ...recent }]);
   }
 
   /**
@@ -415,21 +605,7 @@ export class NostrSync {
     let h = null;
     if (entry && entry.status !== 'invalid') h = entry.height;
     else if (Number.isFinite(height) && height > this.chain.height && bytes.length >= HEADER_BYTES) {
-      const header = bytes.subarray(0, HEADER_BYTES);
-      if (toHex(await headerHash(header)) !== x) return;
-      this._claimOk ??= new Map();
-      let ok = this._claimOk.get(x);
-      if (ok === undefined) {
-        const minute = Math.floor(Date.now() / 60_000);
-        if (c.claimMinute !== minute) { c.claimMinute = minute; c.claimChecks = 0; }
-        if (++c.claimChecks > 30) return;
-        const tipTarget = this.chain.tip?.header ? compactToTarget(this.chain.tip.header.bits) * 4n : powLimit(this.chain.net);
-        const target = tipTarget < powLimit(this.chain.net) ? tipTarget : powLimit(this.chain.net);
-        ok = hashMeetsTarget(await powHash(header, this.chain.net), target);
-        this._claimOk.set(x, ok);
-        if (this._claimOk.size > 512) this._claimOk.delete(this._claimOk.keys().next().value);
-      }
-      if (ok) h = height;
+      if (await this._alturaProvada(c, x, height, bytes)) h = height;
     }
     if (h === null || !this._isCurrent(c)) return;
     const at = this.chain.clock();
@@ -476,6 +652,42 @@ export class NostrSync {
       if (!this._send(c, ['REQ', id, filtro])) fim(false);
     });
   }
+
+  /**
+   * O bloco prova a altura que anuncia? O hash é o do cabeçalho, o cabeçalho tem prova de trabalho perto da atual, e a
+   * altura é a escrita na coinbase desse bloco. No máximo 30 conferências por minuto por relay (Argon2id usa CPU).
+   */
+  async _alturaProvada(c, x, height, bytes) {
+    this._claimOk ??= new Map();
+    const chave = `${x}:${height}`;
+    let ok = this._claimOk.get(chave);
+    if (ok !== undefined) return ok;
+    try {
+      if (!await this._blocoDizAltura(x, height, bytes)) return false;
+      const minute = Math.floor(Date.now() / 60_000);
+      if (c.claimMinute !== minute) { c.claimMinute = minute; c.claimChecks = 0; }
+      if (++c.claimChecks > 30) return false;
+      ok = await this._trabalhoPertoDe(bytes, this.chain.tip);
+    } catch { return false; }
+    this._claimOk.set(chave, ok);
+    if (this._claimOk.size > 512) this._claimOk.delete(this._claimOk.keys().next().value);
+    return ok;
+  }
+
+  async _blocoDizAltura(x, height, bytes) {
+    if (toHex(await headerHash(bytes.subarray(0, HEADER_BYTES))) !== x) return false;
+    const bloco = decodeBlock(bytes, { raiz: !!this.chain.net.raiz });
+    if (bloco.txs[0]?.tx.coinbase?.height !== height) return false;
+    return bytesEqual(await merkleRoot(await Promise.all(bloco.txs.map((t) => txidOf(t.tx)))), bloco.header.merkle);
+  }
+
+  /** Prova de trabalho de pelo menos um quarto da do bloco de comparação. */
+  async _trabalhoPertoDe(bytes, entrada) {
+    const limite = powLimit(this.chain.net), alvo = entrada?.header ? compactToTarget(entrada.header.bits) * 4n : limite;
+    return hashMeetsTarget(await powHash(bytes.subarray(0, HEADER_BYTES), this.chain.net), alvo < limite ? alvo : limite);
+  }
+
+  async _provaDaAltura(x, height, bytes, entrada) { return await this._blocoDizAltura(x, height, bytes) && this._trabalhoPertoDe(bytes, entrada); }
 
   _claimExpired(claim) { return !claim || this.chain.clock() - claim.at > (this.claimWindow ?? 3600); }
 
@@ -533,8 +745,16 @@ export class NostrSync {
       if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') consulta.fim(msg[0] === 'EOSE');
       return;
     }
+    if (this.sonda && msg[1] === this.sonda.id) {
+      const s = this.sonda;
+      if (msg[0] === 'EVENT') { const p = this._respostaDaSonda(c, msg[2]); s.andamento.add(p); p.finally(() => s.andamento.delete(p)); }
+      if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') this._relayFimDaSonda(c, msg[0] === 'EOSE');
+      return;
+    }
+    if (typeof msg[1] === 'string' && msg[1].startsWith('separacao-')) return;
     if (msg[0] === 'EOSE' && msg[1] === 'blokun') {
       c.historyComplete = true;
+      if (c.pagina?.id === 'blokun') { c.pagina.pronta = true; this._maisPaginas(); }
       this.synced = true;
       for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
       this._scheduleParents();
@@ -545,6 +765,10 @@ export class NostrSync {
     if (msg[0] === 'CLOSED' && msg[1] === 'blokun') {
       c.historyComplete = false;
       this._status();
+      return;
+    }
+    if ((msg[0] === 'EOSE' || msg[0] === 'CLOSED') && c.pagina && msg[1] === c.pagina.id) {
+      if (msg[0] === 'EOSE') { this._send(c, ['CLOSE', msg[1]]); c.pagina.pronta = true; this._maisPaginas(); } else c.pagina = null;
       return;
     }
     if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') { this._finishParentResponse(c, msg[1]); return; }
@@ -561,7 +785,7 @@ export class NostrSync {
       const height = ev.tags.find(t => t?.[0] === 'h')?.[1];
       if (typeof height === 'string' && /^\d{1,9}$/.test(height)) {
         blockHeight = Number(height);
-        this.reportedHeight = Math.max(this.reportedHeight, blockHeight);
+        if (!this.soComProva && blockHeight > this.reportedHeight) { this.reportedHeight = blockHeight; this._scheduleParents(); }
       }
       if (this.trackRelayBlocks) await this._noteRelayBlock(c, ev, x, blockHeight);
       if (this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) {
@@ -569,10 +793,11 @@ export class NostrSync {
         if (x === this.chain.tipHex) await this._verifyTip(c, ev);
         return;
       }
-    } else if (this.known.has(x)) {
-      return;
+    } else {
+      if (c.pagina && !c.pagina.pronta && msg[1] === c.pagina.id) this._anotarPagina(c.pagina, ev);
+      if (this.known.has(x)) return;
     }
-    let bytes, txInputs = 0;
+    let bytes, entradas = null;
     let remember = false;
     try {
       if (typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
@@ -581,61 +806,64 @@ export class NostrSync {
         const { tx, off } = decodeTx(bytes, 0, { raiz: !!this.chain.net.raiz });
         if (off !== bytes.length || tx.coinbase || toHex(await txidOf(tx)) !== x || !this._isCurrent(c)) return;
         remember = !!this.retainFor && tx.outputs.some(o => this.retainFor(toHex(o.addr)));
-        txInputs = tx.inputs.length;
+        entradas = tx.inputs.map(chaveDaMoeda);
       }
     } catch { return; }
     if (ev.kind === KIND_BLOCK) {
-      if (this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) return;
+      // Só entra na fila com o hash certo.
+      if (bytes.length < HEADER_BYTES || toHex(await headerHash(bytes.subarray(0, HEADER_BYTES))) !== x) return;
+      if (!this._isCurrent(c) || this.chain.entries.has(x) || this.chain.hasOrphan?.(x) || this.queuedBlocks.has(x)) return;
+      if ((c.naFila ?? 0) >= MAX_FILA_POR_RELAY) return; // volta pela busca por altura
+      if ((c.ruins ?? 0) > RUINS_DEMAIS) { if (Date.now() - (c.ultimoRuim ?? 0) < 200) return; c.ultimoRuim = Date.now(); }
+      if (this.soComProva && blockHeight !== Infinity && blockHeight > this.reportedHeight && await this._alturaProvada(c, x, blockHeight, bytes)) this.reportedHeight = Math.max(this.reportedHeight, blockHeight);
+      if (this.queuedBlocks.has(x)) return;
     } else if (this.known.has(x)) {
       return;
     }
     const existing = ev.kind === KIND_TX && this.chain.mempool.get(x);
     if (existing && !bytesEqual(existing.bytes, bytes)) return;
-    this.known.add(x);
     this.stats.received++;
     if (ev.kind === KIND_BLOCK) {
+      this.known.add(x);
       this.queuedBlocks.add(x);
+      c.naFila = (c.naFila ?? 0) + 1;
       this.blockQueue.push({ connection: c, hash: x, height: blockHeight, event: ev, bytes });
       if (!this.applyingBlocks) void this._applyIncomingBlocks();
       return;
     }
-    // Antispam: conferir assinatura custa caro. Autor que mandou assinatura falsa fica de fora
-    // por 30 min, e pagamentos de terceiros têm um orçamento de entradas por segundo (eles chegam
-    // de novo dentro do próximo bloco). Pagamento para esta carteira tem prioridade.
-    if ((this.badAuthors.get(ev.pubkey) || 0) > Date.now() || !this._takeBudget(txInputs, remember)) {
-      this.known.delete(x); this.stats.skipped = (this.stats.skipped || 0) + 1; return;
-    }
-    const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
-    if (r?.status === 'inválida' && /assinatura/.test(r.reason || '')) {
-      this.badAuthors.set(ev.pubkey, Date.now() + 30 * 60_000);
-      if (this.badAuthors.size > 5000) this.badAuthors.clear();
-    }
-    if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
-    if (!this._isCurrent(c)) return;
-    if (r?.status === 'aceita') this.stats.accepted++;
-    this._status();
+    // Conferir assinatura custa caro: quem não pode ser conferido na hora espera numa fila justa (fila-pagamentos.js): moeda que existe, pagamento para esta carteira e moeda ainda não vista.
+    const moedas = this.chain.moedasDe(entradas);
+    if (moedas === 'gasta' || (this.badAuthors.get(ev.pubkey) || 0) > Date.now()) return;
+    const id = toHex(await sha256(bytes)); // o txid não cobre a assinatura
+    if (!this._isCurrent(c) || this.known.has(x)) return;
+    this.filaTx.entra(c.url, moedas === 'desconhecida' ? 'desconhecida' : remember ? 'minha' : 'moeda',
+      { id, x, moeda: entradas[0], bytes, entradas, autor: ev.pubkey, remember });
+    void this._conferirPagamentos();
   }
 
   async _applyIncomingBlocks() {
     this.applyingBlocks = true;
     try {
       while (this.running && this.blockQueue.length) {
-        if (this.blockQueue.length > 1) this.blockQueue.sort((a, b) => a.height - b.height);
-        const { connection, hash, event, bytes } = this.blockQueue.shift();
+        const depois = (item) => ((item.connection.ruins ?? 0) > RUINS_DEMAIS ? 1 : 0);
+        if (this.blockQueue.length > 1) this.blockQueue.sort((a, b) => depois(a) - depois(b) || a.height - b.height);
+        const { connection, hash, height, event, bytes } = this.blockQueue.shift();
         this.queuedBlocks.delete(hash);
+        connection.naFila--;
         // Admit only one relay block to the chain at once, so local operations can take a turn.
         const result = await this.chain.addBlock(bytes).catch(() => null);
-        if (!result || result.hex !== hash || result.status === 'inválido') this.known.delete(hash);
+        if (!result || result.hex !== hash || result.status === 'inválido') { this.known.delete(hash); connection.ruins = (connection.ruins ?? 0) + 1; }
+        else if (result.status === 'aceito') connection.ruins = Math.floor((connection.ruins ?? 0) / 2);
         if (!this._isCurrent(connection)) continue;
         if (result?.hex === hash && this.chain.entries.has(hash)) this.requested.delete(hash);
         if (result?.status === 'aceito') this.stats.accepted++;
         if (result?.tipChanged) {
           this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
-          if (this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+          if (this.chain.height >= this.reportedHeight && !this.chain.orphans.size && !this._separada()) {
             this.heightCursor = Math.max(this.heightCursor, this.chain.height);
           }
         }
-        if (result?.status === 'órfão') this._requestParent(bytes);
+        if (result?.status === 'órfão') { this._requestParent(bytes); await this._notarOutraCadeia(connection, hash, height, bytes); }
         if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
         this._scheduleParents();
         this._status();
@@ -682,17 +910,39 @@ export class NostrSync {
     const p = this.inflight.get(evId);
     if (!p || !p.awaiting.delete(connection)) return;
     if (accepted || message.startsWith('duplicate')) {
-      this.inflight.delete(evId);
-      if (!this.published.has(p.q.id)) { this.published.add(p.q.id); this.stats.published++; this._savePublished(); }
+      // Cada relay confirma por si: o "recebi" de um não prova nada sobre os outros.
+      const ids = this.confirmados.get(connection.url) ?? new Set();
+      ids.add(p.q.id); if (ids.size > 3000) ids.delete(ids.values().next().value);
+      this.confirmados.set(connection.url, ids);
+      if (!this.published.has(p.q.id)) { this.published.add(p.q.id); this.stats.published++; }
+      this._savePublished();
       this._status();
-      return;
+    } else {
+      console.warn('[Blokun/Nostr] Relay recusou evento:', connection.url, p.q.kind, message || 'sem motivo');
+      p.rateLimited ||= message.startsWith('rate-limited');
     }
-    console.warn('[Blokun/Nostr] Relay recusou evento:', connection.url, p.q.kind, message || 'sem motivo');
-    p.rateLimited ||= message.startsWith('rate-limited');
     if (p.awaiting.size) return;
     this.inflight.delete(evId);
+    if (!this._falta(p.q.id)) return;
     const wait = p.rateLimited ? 10_000 : 30_000;
-    setTimeout(() => { if (this.running && !this.published.has(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }, wait);
+    setTimeout(() => { if (this.running && this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }, wait);
+  }
+
+  /** Ainda falta mandar isto? Sem nenhum "recebi", sim. Com algum, só o que é próprio e recente, ao relay que não confirmou. */
+  _falta(id) {
+    if (!this.published.has(id)) return true;
+    const p = this.proprios.get(id);
+    if (!p) return false;
+    const e = this.chain.entries.get(id);
+    if (e ? this.chain.best[e.height] !== id || this.chain.height - e.height >= PROPRIO_ATE : !this.chain.mempool.has(id)) { this.proprios.delete(id); return false; }
+    return this._destinos(id).length > 0;
+  }
+
+  /** Relays conectados a quem mandar: quem já confirmou não recebe de novo, e quem só recusa tem um limite de tentativas. */
+  _destinos(id) {
+    const p = this.proprios.get(id);
+    return [...this.conns.values()].filter((c) => c.state === 'conectado' && !this.confirmados.get(c.url)?.has(id)
+      && (!this.published.has(id) || (p?.tentativas.get(c.url) ?? 0) < TENTATIVAS_POR_RELAY));
   }
 
   /** Bloco sem pai: pede o pai pelo hash (tag "x"). A cadeia se completa de trás para frente. */
@@ -721,8 +971,9 @@ export class NostrSync {
 
   _nextHeightBatch() {
     const first = this.heightCursor + 1;
-    if (first <= this.lastHeightRequested || first > this.reportedHeight) return null;
-    return Math.min(this.reportedHeight, first + PARENT_BATCH_SIZE - 1);
+    const fim = this._ateOnde();
+    if (first <= this.lastHeightRequested || first > fim || first > this.chain.height + MAX_ALTURAS_A_FRENTE) return null;
+    return Math.min(fim, first + PARENT_BATCH_SIZE - 1);
   }
 
   _requestParentBatch() {
@@ -789,9 +1040,7 @@ export class NostrSync {
         this._retryMissingHeights(lastHeight);
         return;
       }
-      this.heightCursor = this.chain.height < this.reportedHeight ? 0 : this.chain.height;
-      this.lastHeightRequested = this.heightCursor;
-      this.preferHeight = true;
+      this._novaBusca();
       this.heightRetryDelay = Math.min(this.repairMs, this.heightRetryDelay * 2);
       this._scheduleParents();
     }, this.heightRetryDelay);
@@ -801,7 +1050,7 @@ export class NostrSync {
 
   _onChain(ev) {
     if (!this.running) return;
-    if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size) {
+    if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size && !this._separada()) {
       this.heightCursor = Math.max(this.heightCursor, this.chain.height);
     }
     if (ev.type === 'block' && ev.hex) this.publishBlock(ev.hex);
@@ -813,7 +1062,7 @@ export class NostrSync {
     if (this.known.has(hex) || this.published.has(hex)) return; // veio de um relay = já está lá
     const e = this.chain.entries.get(hex);
     if (!e || e.status !== 'valid') return;
-    this._enqueue(hex, KIND_BLOCK, [['t', this.tag], ['x', hex], ['h', String(e.height)]], e.bytes);
+    this._proprio(hex, KIND_BLOCK, [['t', this.tag], ['x', hex], ['h', String(e.height)]], e.bytes);
   }
 
   publishTx(txidHex) {
@@ -821,7 +1070,7 @@ export class NostrSync {
     const m = this.chain.mempool.get(txidHex);
     const bytes = m?.bytes || this.chain.pendingTx.get(txidHex);
     if (!bytes) return;
-    this._enqueue(txidHex, KIND_TX, [['t', this.tag], ['x', txidHex]], bytes);
+    this._proprio(txidHex, KIND_TX, [['t', this.tag], ['x', txidHex]], bytes);
   }
 
   /** Publica os blocos recentes da cadeia principal que os relays talvez não tenham (ex.: minerados offline). */
@@ -829,6 +1078,13 @@ export class NostrSync {
     const from = Math.max(1, this.chain.height - this.backlogSize + 1);
     for (let h = from; h <= this.chain.height; h++) this.publishBlock(this.chain.best[h]);
     for (const txid of this.chain.mempool.keys()) this.publishTx(txid);
+    for (const [id, { q }] of this.proprios) if (this.published.has(id) && this._falta(id)) this._enqueue(q.id, q.kind, q.tags, q.bytes);
+  }
+
+  _proprio(id, kind, tags, bytes) {
+    if (!this.proprios.has(id)) this.proprios.set(id, { q: { id, kind, tags, bytes }, tentativas: new Map() });
+    if (this.proprios.size > MAX_PROPRIOS) this.proprios.delete(this.proprios.keys().next().value);
+    this._enqueue(id, kind, tags, bytes);
   }
 
   _enqueue(id, kind, tags, bytes) {
@@ -847,9 +1103,11 @@ export class NostrSync {
         const epoch = this.epoch;
         try {
           const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
-          const awaiting = epoch === this.epoch ? new Set([...this.conns.values()].filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
+          const awaiting = epoch === this.epoch ? new Set(this._destinos(q.id).filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
+          const p = this.proprios.get(q.id);
+          if (p) for (const c of awaiting) p.tentativas.set(c.url, (p.tentativas.get(c.url) ?? 0) + 1);
           if (awaiting.size) this.inflight.set(ev.id, { q, awaiting, at: Date.now() });
-          else this.queue.push(q); // ninguém conectado: guarda para depois
+          else if (!this.published.has(q.id)) this.queue.push(q); // ninguém conectado: guarda para depois
         } catch (err) {
           console.warn('[Blokun/Nostr] Erro ao assinar/enviar evento:', err?.message || err);
           this.queue.push(q);
@@ -864,7 +1122,9 @@ export class NostrSync {
   }
 
   _savePublished() {
-    const list = [...this.published].slice(-3000);
+    // Ao reabrir, só não reenvia o que o primeiro relay da lista (o da Blokun) ou pelo menos dois confirmaram.
+    const firme = (id) => { let n = 0; for (const [url, ids] of this.confirmados) if (ids.has(id)) { if (url === this.relays[0]) return true; n++; } return n > 1; };
+    const list = [...this.published].filter((id) => this.salvos.has(id) || firme(id)).slice(-3000);
     this.store?.set(`blokun.nostr.ok.${this.chain.net.id}`, JSON.stringify(list));
   }
 }
