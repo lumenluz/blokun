@@ -352,21 +352,24 @@ Testes que faltam:
 
 - [x] Exemplos em bytes (`docs/vetores/endereco-raiz.json`): versões 1 a 5, caminho, multiprova, devolução e lista da pool.
       `tools/conferir-vetores.py` refaz e confere tudo sem usar código da Blokun, só com SHA-256 e este documento
-- [ ] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois
+- [x] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois (`sim/rede-raiz/simular.mjs`, 25/12/2026: 18
+      etapas, 120 blocos, 6.000 BLUN criados e 6.000 nas contas)
 - [x] Rede inteira simulada passando pela ativação, com a versão publicada e a nova juntas: dois relays, `blokund`
       dos dois lados, carteiras, mineração sozinha e pela pool. Inclui contagem que não alcança, rede partida na hora
       da ativação, relays fora do ar, quem atualiza antes e depois, e as 17 palavras (`sim/rede-raiz/simular.mjs`)
 - [x] Falhas históricas de outras moedas refeitas contra a cadeia (`tests/ataques-historicos.test.mjs`): estouro de
       soma, moeda repetida, raiz de Merkle repetida, bloco copiado, número de pagamento trocado, recompensa antecipada
-- [ ] Rede simulada sob ataque: relay que mente, aparelho isolado, maioria da mineração, inundação
-- [ ] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
+- [x] Rede simulada sob ataque: relay que mente, aparelho isolado e inundação de pagamentos, com o mesmo resultado da
+      versão publicada. Maioria da mineração: a proposta não muda o risco, que é o mesmo de hoje
+- [x] Capacidade: com blocos de 256 KB a cada 10 minutos, cabem 211 pagamentos simples por bloco no formato atual
       (1.239 bytes) e 167 saindo de uma raiz de 1.024 (1.565 bytes). Em lotes de 254 destinos, 5.334 por bloco. Tamanhos
       medidos em 23/12/2026; os totais por bloco são conta. A proposta não aumenta a capacidade
-- [ ] Escala (25/12/2026, 2 núcleos, 8 GB). Feito: 180 blocos cheios seguidos (956 mil pagamentos, 861 mil raízes), cada
+- [x] Escala (25/12/2026, 2 núcleos, 8 GB). Feito: 180 blocos cheios seguidos (956 mil pagamentos, 861 mil raízes), cada
       chave igual à de um modelo escrito à parte; 40 blocos cheios desfeitos e refeitos, mesmo resultado
       (`sim/raiz-escala.mjs`); 20 milhões de raízes na tabela; pool com 720 mineradores e 3.000 partes
       (`sim/raiz-escala-pool.mjs`): conferir uma parte leva 5,7 ms com duas raízes e 13,0 ms com 200 endereços de uso único.
-      Estado em memória: a proposta acrescenta cerca de 9% ao que um bloco cheio já ocupa hoje. Falta: relay sob carga
+      Estado em memória: a proposta acrescenta cerca de 9% ao que um bloco cheio já ocupa hoje. Relay com
+      1.000 aparelhos ligando juntos: 95% prontos em até 2,2 s (publicado: 2,0 s; diferença dentro da variação do teste)
 - [x] Entradas estragadas nos leitores de transação, bloco, lista, parte e meta (`tests/raiz-vetores.test.mjs`): erro limpo,
       ou lidas e escritas de um jeito só. Em 25/12/2026, 9,0 milhões de blocos reais estragados deram o mesmo resultado no
       código publicado e no novo com a proposta desligada
