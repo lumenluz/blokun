@@ -54,7 +54,7 @@ export async function makeEvent(sk, kind, tags, content, createdAt = Math.floor(
 }
 
 export class NostrSync {
-  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
+  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000, retryMs = 3000, connectTimeoutMs = 20_000 } = {}) {
     this.chain = chain;
     this.relays = [...relays];
     this.badAuthors = new Map();
@@ -76,6 +76,8 @@ export class NostrSync {
     this.gapMs = gapMs;
     this.repairMs = repairMs;
     this.okTimeoutMs = okTimeoutMs;
+    this.retryMs = retryMs;
+    this.connectTimeoutMs = connectTimeoutMs;
     this.inflight = new Map();   // id do evento → item enviado, esperando o "OK" do relay
     this.tag = chain.net.id; // ex.: blokun-teste-1
     this.conns = new Map();
@@ -195,8 +197,10 @@ export class NostrSync {
     this.publishBacklog();
     // Puxa de novo só os últimos 20 minutos, sem derrubar conexões saudáveis ociosas. (Antes eram
     // 3 horas a cada minuto: com dezenas de aparelhos, isso estourava a cota de leitura do relay.)
+    // Toda consulta tem resposta. Sem nenhuma em três consertos seguidos, a conexão morreu sem avisar.
     for (const c of [...this.conns.values()]) {
-      this._subscribe(c, Math.floor(now / 1000) - 20 * 60);
+      if (c.state === 'conectado' && now - c.lastMsg > 3.5 * this.repairMs) this._caiu(c, 'fechado');
+      else this._subscribe(c, Math.floor(now / 1000) - 20 * 60);
     }
     for (const prevHex of this.chain.orphans.keys()) {
       if (this.parentQueue.has(prevHex) || this.parentRequest?.hashes.has(prevHex)) continue;
@@ -247,6 +251,7 @@ export class NostrSync {
     this._finishParentResponse(c, this.parentRequest?.id);
     for (const request of this.scanRequests.values()) request.done(c);
     clearTimeout(c.retry);
+    clearTimeout(c.prazo);
     this.conns.delete(c.url);
     if (!c.ws) return;
     c.ws.onclose = null;
@@ -264,27 +269,36 @@ export class NostrSync {
     let ws;
     try { ws = new this.WS(url); } catch { c.state = 'erro'; this._retry(c); return; }
     c.ws = ws;
+    c.prazo = setTimeout(() => this._caiu(c, 'erro'), this.connectTimeoutMs); // aceitou a ligação e nunca respondeu
     ws.onopen = () => {
-      if (!this._isCurrent(c)) return;
+      if (!this._isCurrent(c) || c.state !== 'conectando') return;
+      clearTimeout(c.prazo);
       c.state = 'conectado'; c.attempt = 0; c.lastMsg = Date.now();
       this._subscribe(c, this._sinceOnConnect());
       this._scheduleParents();
       this._status();
     };
     ws.onmessage = (m) => this._onMessage(c, m.data);
-    ws.onerror = () => { if (this._isCurrent(c)) { c.state = 'erro'; this._status(); } };
-    ws.onclose = () => {
-      if (!this._isCurrent(c)) return;
-      this._finishParentResponse(c, this.parentRequest?.id);
-      if (c.state !== 'erro') c.state = 'fechado';
-      for (const request of this.scanRequests.values()) request.done(c);
-      this._status(); this._retry(c);
-    };
+    // O Node até a versão 22.23 avisa a tentativa que falhou só com "error", sem "close": os dois contam.
+    ws.onerror = () => this._caiu(c, 'erro');
+    ws.onclose = () => this._caiu(c, 'fechado');
+  }
+
+  /** A conexão acabou, por qualquer motivo: marca uma nova tentativa, uma vez só por conexão. */
+  _caiu(c, estado) {
+    clearTimeout(c.prazo);
+    if (!this._isCurrent(c) || c.caiu) return;
+    c.caiu = true;
+    c.state = estado;
+    this._finishParentResponse(c, this.parentRequest?.id);
+    for (const request of this.scanRequests.values()) request.done(c);
+    try { c.ws?.close(); } catch { /* já fechada */ }
+    this._status(); this._retry(c);
   }
 
   _retry(c) {
     if (!this._isCurrent(c)) return;
-    const wait = Math.min(60_000, 3000 * 2 ** c.attempt);
+    const wait = Math.min(60_000, this.retryMs * 2 ** c.attempt);
     c.retry = setTimeout(() => { if (this._isCurrent(c)) this._connect(c.url, c.attempt + 1); }, wait);
   }
 
