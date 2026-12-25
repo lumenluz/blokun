@@ -104,6 +104,7 @@ export const zhHansTranslations = [
   ["Confira o endereço Blokun ({prefix}…).","请核对 Blokun 地址（{prefix}…）。"],
   ["Este endereço é da sua carteira.","此地址属于您自己的钱包。"],
   ["Confira o valor.","请核对金额。"],
+  ["O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.","此设备仍在下载区块链。请在下载完成后重试。"],
   ["Saldo confirmado insuficiente.","已确认的余额不足。"],
   ["Fechar câmera","关闭相机"],
   ["Câmera indisponível. Digite ou cole o endereço.","相机不可用。请输入或粘贴地址。"],

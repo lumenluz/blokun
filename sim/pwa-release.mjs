@@ -246,7 +246,7 @@ async function mineFixtureBlock(chain, wallet) {
 }
 
 async function recoveryFixture() {
-  const net = { ...NETWORKS.principal, genesisTime: 1_735_689_600, pow: { algo: 'sha256' }, powLimitBits: 16, coinbaseMaturity: 2 };
+  const net = { ...NETWORKS.principal, trabalhoMinimo: null, genesisTime: 1_735_689_600, pow: { algo: 'sha256' }, powLimitBits: 16, coinbaseMaturity: 2 };
   let now = net.genesisTime;
   const chain = await new Chain(memoryChainStore(), { net, clock: () => now }).init();
   const store = memoryKeyStore();
@@ -465,6 +465,65 @@ async function verifyProjectMenuOwnership() {
   console.log('✓ lotes do projeto só aparecem para a finalidade reconhecida na carteira aberta');
 }
 
+/** Aparelho que ainda não viu o trabalho conhecido da rede: nada confirmado, nada pago, nada minerado. Ao alcançar, tudo volta sozinho. */
+async function verifyMinimumWork(engine, viewport, { net, blocks, oldState }) {
+  active = candidate; online = true;
+  const minimo = (blocks.length + 0.5) * 2 ** net.powLimitBits; // só o último bloco alcança (o bloco zero também conta trabalho)
+  const browser = await engine.launch();
+  try {
+    const context = await browser.newContext({ locale: 'pt-BR', viewport,
+      storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [{ name: `blokun.keys.${net.id}`, value: oldState }] }] } });
+    await context.addInitScript(({ genesisTime, maturity, trabalho }) => {
+      Object.assign(globalThis, { BLOKUN_TEST_GENESIS: genesisTime, BLOKUN_TEST_MATURITY: maturity, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_TRABALHO: trabalho });
+    }, { genesisTime: net.genesisTime, maturity: net.coinbaseMaturity, trabalho: minimo });
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
+    let entregar = false; const enviados = [], ultimo = blocks.at(-1);
+    const evento = { kind: KIND_BLOCK, tags: [['t', net.id], ['x', ultimo.hex], ['h', String(ultimo.height)]], content: Buffer.from(ultimo.bytes).toString('base64') };
+    await context.routeWebSocket(/^wss?:/, socket => socket.onMessage(data => {
+      const [type, id] = JSON.parse(data);
+      if (type === 'EVENT') { if (id.kind === KIND_TX) enviados.push(id); socket.send(JSON.stringify(['OK', id.id, true, ''])); }
+      if (type !== 'REQ') return;
+      if (entregar) socket.send(JSON.stringify(['EVENT', id, evento]));
+      socket.send(JSON.stringify(['EOSE', id]));
+    }));
+    const page = await context.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(20_000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const foto = async nome => { if (process.env.FOTO_TRABALHO) await page.screenshot({ path: `${process.env.FOTO_TRABALHO}-${nome}-${engine.name()}-${viewport.width}.png` }); };
+    await page.goto(url); await button(/^entrar$/i).waitFor();
+    await seedBlocks(page, net, blocks.slice(0, -1));
+    await button(/^entrar$/i).click(); await page.getByText('digite sua senha', { exact: true }).waitFor(); await page.keyboard.type(pin);
+    await button('Carteira').click();
+    await page.locator('.wallet-balance').getByText(/^0(,0+)? BLUN$/).waitFor();
+    await page.getByText(/1 pendentes/).first().waitFor(); await foto('carteira');
+    const texto = await page.locator('body').innerText();
+    assert.ok(!/[1-9]\d* confirmaç/.test(texto), 'nenhuma confirmação pode aparecer');
+    assert.ok(!texto.includes('Verificado via internet')); assert.ok(!/confirmado no bloco/i.test(texto));
+    const menu = button('Menu');
+    if (await menu.isVisible()) { await menu.click(); await button('Movimentações').click(); } else await page.locator('.wallet-history').getByText('Movimentações', { exact: true }).click();
+    await button('Transferências (1)').waitFor(); await page.locator('.wallet-entry').getByText(/0 confirmações/).first().waitFor(); await foto('historico');
+    await page.locator('.wallet-entry').first().click(); await page.getByText('Aguardando validação').first().waitFor(); await foto('recibo');
+    assert.equal(await page.getByText('Recebido', { exact: true }).count(), 0, 'o recibo não pode dizer Recebido');
+    await button('Voltar ao universo').click();
+    await button('Transferir').click();
+    const send = page.getByRole('region', { name: 'Enviar pela internet' });
+    if (await send.count() === 0) await button('Enviar').first().click();
+    const destino = await addressToText(await (async () => { const w = new KeyWallet(memoryKeyStore()); await w.createNew(); return w.newAddress(); })());
+    await send.getByLabel('Endereço do destinatário').fill(destino); await send.getByLabel('Valor em BLUN').fill('0,5');
+    await send.getByRole('button', { name: /^(Revisar|Continuar)/ }).click();
+    await send.getByText('O aparelho ainda está baixando a cadeia. Tente de novo quando terminar.').waitFor(); await foto('enviar');
+    assert.equal(enviados.length, 0);
+    // Minerar sozinho ou na pool: não começa.
+    await button('Voltar ao universo').click(); await button('Mineração').click();
+    await page.getByText(/^Baixando a cadeia: #\d+/).first().waitFor(); await foto('minerar');
+    entregar = true; await page.evaluate(() => dispatchEvent(new Event('online')));
+    if (!await page.locator('.wallet-balance').isVisible()) await button('Carteira').click();
+    await page.locator('.wallet-balance').getByText('2 BLUN', { exact: true }).waitFor(); await foto('depois');
+    assert.deepEqual(errors, []);
+    console.log(`✓ ${engine.name()} ${viewport.width}px · abaixo do trabalho conhecido: saldo pendente, sem confirmação e sem pagar; ao alcançar, o saldo volta sozinho`);
+  } finally { await browser.close(); }
+}
+
 async function verifyAutomaticUpdate(engine, viewport, { net, oldState }) {
   // A release with the new update client, but a different deterministic build identifier.
   const previous = { build: '1234567890abcdef', assets: new Map(candidate.assets) };
@@ -560,6 +619,7 @@ try {
     if (published) await verify(engine, viewport, published, true);
     await verifyRecovery(engine, viewport, fixture);
     await verifyBalanceCatchup(engine, viewport, balance);
+    await verifyMinimumWork(engine, viewport, balance);
     await verifyAutomaticUpdate(engine, viewport, balance);
   }
 } finally { server.close(); }
