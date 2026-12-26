@@ -1577,7 +1577,7 @@ body.single-return .top .net{font-size:10px}
 /* status de mineração colado ao bloco (posição calculada pelo desenho do bloco) */
 .universe-mining-actions{
   position:absolute;top:55%;left:50%;z-index:3;transform:translateX(-50%);
-  display:grid;justify-items:center;gap:8px;width:max-content;max-width:80vw;pointer-events:none;
+  display:grid;justify-items:center;gap:8px;width:max-content;max-width:calc(100vw - 20px);pointer-events:none;
 }
 .universe-live .universe-mining-actions>.universe-mine-state,
 .universe-live .universe-mining-actions>.universe-reward-state{
