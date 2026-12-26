@@ -1,6 +1,6 @@
 import { language, t, applyDocumentLanguage } from './ui/i18n.js';
 import { NOBLE_ARGON2_SRC } from './vendor/noble-argon2-src.js';
-import {shouldLock,transferDeadline} from './ui/session-lock.js';
+import {shouldLock,transferDeadline,TASK_LIMIT} from './ui/session-lock.js';
 // Blokun — ponto de entrada (protocolo P2P pós-quântico).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, celebrate } from './ui/visual.js';
@@ -13,6 +13,7 @@ import { KeyWallet, localKeyStore } from './core/keys.js';
 import { watchWalletBalance } from './core/wallet-sync.js';
 import { cuidarDasRaizes } from './ui/raizes.js';
 import { watchRelease } from './ui/release-update.js';
+import { TAXA_RAIZES } from './pool/taxa.js';
 import { PROJECT_PAYMENT_BATCHES } from './ui/project-addresses.js';
 import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
@@ -177,7 +178,7 @@ function pauseMining() {
 async function lockNow() {
   if (locking || !ctx?.wallet.protected || ctx.wallet.locked) return;
   locking = true;
-  deadline = 0;
+  deadline = 0; taskUntil = 0;
   const mining = getMiner(ctx).running;
   clearSessionView();
   // Minerando: tranca as chaves, mas mantém a rede ligada. Sem ela o aparelho minera em cima de
@@ -193,10 +194,12 @@ async function lockNow() {
   void appRelease?.check(true);
 }
 // Explicit locally started transfer: finite foreground allowance; never renewed by packets.
-let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;
+let hiddenAt=0,lastTouch=Date.now(),deadline=0,taskUntil=0,locking=false;
+/** Liga só com um toque do dono; ao terminar, volta a contar os 5 minutos. */
+function segurarAberta(liga){taskUntil=liga&&!document.hidden?Date.now()+TASK_LIMIT:0;if(!liga)lastTouch=Date.now();}
 function checkLock(){
   if(pageLeaving||locking||!ctx?.wallet.ready||!ctx.wallet.protected||ctx.wallet.locked)return;
-  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,route:activeTransfer?.id||current,visible:!document.hidden})){
+  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,taskUntil,route:activeTransfer?.id||current,visible:!document.hidden})){
     void lockNow();
   }
 }
@@ -264,7 +267,7 @@ async function boot() {
   // Transparência pública, com link direto: #scan, #scan/bloco/123, #scan/tx/<txid>, #scan/endereco/<endereço>.
   const scanRoute = lerRota(location.hash);
   const publicScan = scanRoute !== undefined;
-  const wallet = publicScan ? null : new KeyWallet(localKeyStore(), { projectBatches: PROJECT_PAYMENT_BATCHES });
+  const wallet = publicScan ? null : new KeyWallet(localKeyStore(), { projectBatches: PROJECT_PAYMENT_BATCHES, raizesDaTaxa: TAXA_RAIZES });
   // Pede ao navegador para não apagar os dados do site (carteira) por falta de espaço ou inatividade.
   try { navigator.storage?.persist?.(); } catch { /* sem suporte */ }
   bootWallet = wallet;
@@ -349,6 +352,7 @@ async function boot() {
   if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null, balanceHidden: kv.get('blokun.balance.hidden') === '1' };
+  ctx.segurarAberta = segurarAberta;
   ctx.checkForRelease = appRelease ? () => appRelease.check(true) : null;
   ctx.retryWalletSync = () => {
     if (!navigator.onLine || activeTransfer || pageLeaving || locking || wallet.locked) return;

@@ -74,7 +74,20 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
     } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da pool:', error.message); }
     finally { naPool = false; mostrar(null); }
   }
-  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(buscarNaPool).then(rodadaDaPool); }, intervalo); }
+  // Carteira do projeto restaurada pelas 17 palavras: refaz os endereços fixos da taxa já publicados. Nas outras, uma
+  // conta rápida por endereço mostra que não são dela, e acabou.
+  let taxaVista = null;
+  async function rodadaDaTaxa() {
+    if (naPool || !pode() || taxaVista === wallet.state || wallet.procurandoRaizes || !ctx.walletChainCaughtUp()) return;
+    naPool = true;
+    const dona = wallet.state, mostrar = (busca) => { if (busca !== estado.busca) { estado.busca = busca; dispatchEvent(new Event('blokun:balance')); } };
+    try {
+      await wallet.recuperarRaizesDaTaxa(chain, { onProgress: ({ numero, total, fracao }) => mostrar(Math.floor((numero - 1 + fracao) / total * 100)) });
+      taxaVista = dona;
+    } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da taxa:', error.message); }
+    finally { naPool = false; mostrar(null); }
+  }
+  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(buscarNaPool).then(rodadaDaPool).then(rodadaDaTaxa); }, intervalo); }
 
   const desligar = chain.onChange(agendar);
   addEventListener('blokun:net', agendar);
