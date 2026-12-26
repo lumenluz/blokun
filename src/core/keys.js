@@ -673,13 +673,8 @@ export class KeyWallet {
    * Pergunta ao relay se as chaves das minhas moedas de raiz já assinaram em ramos que ele apagou e que este aparelho
    * não viu. Só acredita em assinatura feita pela chave certa desta carteira. Se o gasto era desta mesma moeda, o
    * pagamento original volta para a fila: a chave não pode assinar outro. A chave só fica conferida quando um relay
-<<<<<<< HEAD
    * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, pergunta de
    * novo: a cada meio minuto sozinha, e sempre antes de assinar (agora). Até lá, #signPayment não usa a moeda.
-=======
-   * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, segue e pergunta
-   * de novo: a cada meio minuto sozinha, e sempre antes de assinar (agora).
->>>>>>> origin/main
    */
   async #conferirOrfas(chain, agora) {
     const { master, state } = this;
