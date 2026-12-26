@@ -113,7 +113,7 @@ await test('gasto: toda adulteração é recusada', async () => {
 await test('fila cheia: a 513ª saída é recusada; quem monta o bloco adia, e a coinbase continua recebendo', async () => {
   const c = await ativa();
   const ms = []; for (let i = 40; i < 45; i++) ms.push(await moedaSimples(c, i)); await vazios(c, 3);
-  const lote = async (m, q) => pagar([m], Array.from({ length: q }, () => saidaRaiz(R, 1000)).concat(q < 255 ? [{ value: m.value - q * 1000, addr: (await chave(99)).addr }] : []));
+  const lote = async (m, q) => pagar([m], Array.from({ length: q }, () => saidaRaiz(R, COIN / 100)).concat(q < 255 ? [{ value: m.value - q * COIN / 100, addr: (await chave(99)).addr }] : []));
   const a = await lote(ms[0], 254), b = await lote(ms[1], 254), d = await lote(ms[2], 5), e = await lote(ms[3], 4);
   recusado(await minerar(c, { txs: [a.bytes, b.bytes, d.bytes] }), /raiz cheia/);
   for (const t of [a, b, d, e]) assert.equal((await c.addTx(t.bytes)).status, 'aceita');
@@ -272,12 +272,12 @@ await test('destravamento com a fila cheia: usa a outra metade, nas duas direç�
 await test('fila de pagamentos: mínimo dos nós, imatura, chave errada, e o que ela aceita entra em bloco válido', async () => {
   const c = await nova();
   const m = await moedaSimples(c, 200), m2 = await moedaSimples(c, 201); await vazios(c, 3);
-  const t = await pagar([m], [saidaRaiz(R, 1000), saidaRaiz(R, 50 * COIN - 1000)]);
+  const t = await pagar([m], [saidaRaiz(R, COIN / 100), saidaRaiz(R, 50 * COIN - COIN / 100)]);
   assert.match((await c.addTx(t.bytes)).reason, /ainda não está ativo/);
   await vazios(c, ATIVA_EM);
-  assert.match((await c.addTx((await pagar([m2], [saidaRaiz(R, 999)])).bytes)).reason, /abaixo do mínimo/);
+  assert.match((await c.addTx((await pagar([m2], [saidaRaiz(R, COIN / 100 - 1)])).bytes)).reason, /abaixo do mínimo/);
   assert.equal((await c.addTx(t.bytes)).status, 'aceita');
-  const filha = await gastarRaiz([{ txid: t.id, idx: 1, value: 50 * COIN - 1000, raiz: R, chave: 1 }], [await simples(202, 49 * COIN)]);
+  const filha = await gastarRaiz([{ txid: t.id, idx: 1, value: 50 * COIN - COIN / 100, raiz: R, chave: 1 }], [await simples(202, 49 * COIN)]);
   assert.match((await c.addTx(filha.bytes)).reason, /imatura/, 'moeda de raiz ainda na fila não pode ser gasta');
   const tpl = await c.template((await chave(203)).addr);
   aceito(await minerar(c, { txs: tpl.txs.slice(1) }));
