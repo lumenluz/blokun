@@ -20,6 +20,7 @@ export const NETWORKS = {
     horarioDoPai: null,          // só na rede oficial
     trabalhoMinimo: null,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
+    raiz: null,                  // Endereço Raiz: proposta desligada (docs/ENDERECO-RAIZ.md)
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     genesisText: 'Blokun · rede pública de testes 3 · 11/12/2026 · W-OTS+ nível 5 · 2FA',
   },
@@ -42,6 +43,9 @@ export const NETWORKS = {
     // rede verdadeira inteira, e por isso não confirma, não paga e não minera.
     trabalhoMinimo: 1_242_276_970_091n,
     coinbaseMaturity: 100,
+    // Endereço Raiz: proposta desligada. Liga só com { inicio, janela: 1008, limiar: 907 }, por decisão do Batista,
+    // e mesmo assim depende do sinal dos mineradores (docs/ENDERECO-RAIZ.md, seção 9).
+    raiz: null,
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     // Bloco 979.621 do Bitcoin (hash 00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3),
     // minerado às 22:1x de 10/12/2026 (Brasília): prova de que ninguém minerou o Blokun antes disso.
@@ -54,6 +58,8 @@ export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.en
 { const t = Number(globalThis.BLOKUN_TEST_GENESIS ?? globalThis.process?.env?.BLOKUN_TEST_GENESIS);
   // Testes de lógica (milhares de blocos) usam SHA-256 para rodar rápido; o Argon2id tem teste próprio (tests/pow.test.mjs).
   const sha = (globalThis.BLOKUN_TEST_POW ?? globalThis.process?.env?.BLOKUN_TEST_POW) === 'sha256';
+  // BLOKUN_TEST_RAIZ='inicio,janela,limiar': liga o Endereço Raiz só em testes e no simulador, junto com BLOKUN_TEST_GENESIS.
+  const raiz = String(globalThis.BLOKUN_TEST_RAIZ ?? globalThis.process?.env?.BLOKUN_TEST_RAIZ ?? '').split(',').map(Number);
   const maturity = Number(globalThis.BLOKUN_TEST_MATURITY ?? globalThis.process?.env?.BLOKUN_TEST_MATURITY);
   const minimo = Number(globalThis.BLOKUN_TEST_TRABALHO ?? globalThis.process?.env?.BLOKUN_TEST_TRABALHO); // só junto com BLOKUN_TEST_GENESIS
   // BLOKUN_TEST_HORARIO='inicio,futuro': liga a regra de horário só em testes, junto com BLOKUN_TEST_GENESIS.
@@ -61,6 +67,7 @@ export const NET = NETWORKS[globalThis.BLOKUN_TEST_NET ?? globalThis.process?.en
   for (const n of Object.values(NETWORKS)) {
     if (t > 0 && horario.length === 2 && horario.every((v) => v > 0)) n.horarioDoPai = { inicio: horario[0], futuro: horario[1] };
     if (t > 0) { n.genesisTime = t; n.trabalhoMinimo = minimo > 0 ? BigInt(minimo) : null; }
+    if (t > 0 && raiz.length === 3 && raiz.every((v) => v > 0)) n.raiz = { inicio: raiz[0], janela: raiz[1], limiar: raiz[2] };
     if (sha) { n.pow = { algo: 'sha256' }; n.powLimitBits = 16; }
     if (maturity > 0) n.coinbaseMaturity = maturity;
   } }

@@ -43,14 +43,14 @@ export function encodeBlock(header, txs) {
   return concatBytes(...parts);
 }
 
-export function decodeBlock(u8) {
+export function decodeBlock(u8, opts) {
   const header = decodeHeader(u8, 0);
   let off = HEADER_BYTES;
   const n = readU16be(u8, off); off += 2;
   const txs = [];
   for (let i = 0; i < n; i++) {
     const len = readU16be(u8, off); off += 2;
-    const { tx, off: end } = decodeTx(u8, off);
+    const { tx, off: end } = decodeTx(u8, off, opts);
     if (end - off !== len) throw new Error('Tamanho de transação não confere');
     txs.push({ tx, bytes: u8.slice(off, end) });
     off = end;

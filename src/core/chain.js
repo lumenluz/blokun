@@ -8,9 +8,11 @@
 //     Recompensas só podem ser gastas após `coinbaseMaturity` blocos.
 //  5. Vale a cadeia válida com MAIS TRABALHO acumulado. Empate: a que chegou primeiro.
 
+import { FilasDeRaiz } from './filas-raiz.js';
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
-import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey, usaRaiz, TX_VERSION_DESTRAVAR, TX_VERSION_DEVOLVER, TX_VERSION_SEGUNDO } from './tx.js';
+import { TIPOS_RAIZ, MATURIDADE_RAIZ, MIN_RAIZ_NOS, SINAL_RAIZ, inicioFilaCoinbase, taxaDestravar } from './raiz.js';
 import { abrirEspaco, escolherPagamentos } from './fila.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
 
@@ -23,6 +25,11 @@ import {
   HEADER_BYTES, BLOCK_VERSION, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
   workOf, hashMeetsTarget, powHash, encodeBlock,
 } from './block.js';
+
+const SEM_FILAS = Object.freeze({ comum: 0, coinbase: 0 });
+const SINAL = textEncoder.encode(SINAL_RAIZ);
+/** O texto da coinbase leva o sinal do Endereço Raiz? Compara os bytes, sem depender da codificação do texto. */
+const sinaliza = (extra) => { for (let i = 0; i + SINAL.length <= extra.length; i++) if (SINAL.every((b, k) => extra[i + k] === b)) return true; return false; };
 
 export function memoryChainStore() {
   const m = new Map();
@@ -73,6 +80,7 @@ export class Chain {
     this.mempool = new MapaContado(); // txid hex → { tx, bytes, txid, fee, t }
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
     this.savedPayments = new Map(); // txid hex → pagamento fora de bloco, preservado no armazenamento
+    this.raizes = new FilasDeRaiz(); // 'tipo:endereço' → { comum, coinbase }: chaves já usadas em cada fila da raiz
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
@@ -138,6 +146,40 @@ export class Chain {
       out.push({ ...t, txid, txidHex: toHex(txid) });
     }
     return out;
+  }
+
+  // ------------------------------------------------------------ Endereço Raiz: ativação (docs/ENDERECO-RAIZ.md, seção 9)
+
+  /**
+   * Altura em que a regra fica ativa no ramo que termina em `entry`, ou null. Guardada em cada bloco: só o último
+   * bloco de uma janela conta os sinais; os outros herdam do pai. Depende só do ramo, nunca da ponta atual.
+   */
+  _raizAtivaEm(entry) {
+    const P = this.net.raiz;
+    if (!P) return null;
+    const pendentes = [];
+    let e = entry;
+    while (e && e.raizAtivaEm === undefined) { pendentes.push(e); e = this.entries.get(e.prevHex); }
+    let valor = e ? e.raizAtivaEm : null;
+    while (pendentes.length) {
+      e = pendentes.pop();
+      if (valor === null && e.height >= P.inicio && (e.height - P.inicio + 1) % P.janela === 0) {
+        let sinais = 0;
+        for (const b of this.ancestors(e, P.janela)) if (sinaliza(b.txs[0].tx.coinbase.extra)) sinais++;
+        if (sinais >= P.limiar) valor = e.height + 1 + P.janela;
+      }
+      e.raizAtivaEm = valor;
+    }
+    return valor;
+  }
+
+  /** As regras do Endereço Raiz valem para um bloco cujo pai é `pai`? */
+  _raizAtiva(pai) { const em = this._raizAtivaEm(pai); return em !== null && pai.height + 1 >= em; }
+
+  /** Estado da ativação para o próximo bloco: esperando, travada ou ativa. */
+  estadoRaiz() {
+    const ativaEm = this._raizAtivaEm(this.tip);
+    return { estado: ativaEm === null ? 'esperando' : this.height + 1 >= ativaEm ? 'ativa' : 'travada', ativaEm };
   }
 
   // ------------------------------------------------------------ consultas
@@ -233,7 +275,7 @@ export class Chain {
     // Antes da abertura da rede nenhum bloco é aceito (ninguém minera em vantagem).
     if (this.clock() < this.net.genesisTime) return { status: 'inválido', reason: 'a rede ainda não abriu' };
     let blk;
-    try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
+    try { blk = decodeBlock(bytes, { raiz: !!this.net.raiz }); } catch (e) { return { status: 'inválido', reason: e.message }; }
     const hash = await headerHash(bytes.subarray(0, HEADER_BYTES));
     const hex = toHex(hash);
     if (this.entries.has(hex)) return { status: 'duplicado', hex };
@@ -258,6 +300,7 @@ export class Chain {
     // Blocos já guardados neste aparelho foram conferidos ao chegar: não refaz o Argon2id ao abrir o app.
     const reason = await this._checkStateless(blk, trusted ? null : await powHash(bytes.subarray(0, HEADER_BYTES), this.net), parent, trusted);
     if (reason) return { status: 'inválido', hex, reason };
+    if (this.net.raiz && blk.txs.some((t) => usaRaiz(t.tx)) && !this._raizAtiva(parent)) return { status: 'inválido', hex, reason: 'o Endereço Raiz ainda não está ativo' };
 
     const txs = await this._decorate(blk.txs);
     const target = compactToTarget(blk.header.bits);
@@ -321,43 +364,129 @@ export class Chain {
     const local = new Map(), jobs = [];
     for (const t of txs) {
       if (!t.tx.coinbase) {
-        const addrs = [];
+        const addrs = [], tipos = [];
         for (const inp of t.tx.inputs) {
           const ph = toHex(inp.prevTxid);
           const outs = local.get(ph) || this.allOutputs.get(ph);
           if (!outs || !outs[inp.prevIndex]) return `entrada desconhecida (${ph.slice(0, 12)}…)`;
           addrs.push(outs[inp.prevIndex].addr);
+          tipos.push(outs[inp.prevIndex].type);
         }
-        jobs.push([t, addrs]);
+        jobs.push([t, addrs, tipos]);
       }
       local.set(t.txidHex, t.tx.outputs);
     }
     // Com vários núcleos, todas as transações do bloco são conferidas ao mesmo tempo.
     if (globalThis.__blokunVerifyPool && !globalThis.__blokunVerifyPool.broken) {
-      const errs = await Promise.all(jobs.map(([t, addrs]) => verifyTxSigs(t.tx, t.txid, addrs)));
+      const errs = await Promise.all(jobs.map(([t, addrs, tipos]) => verifyTxSigs(t.tx, t.txid, addrs, tipos)));
       return errs.find(Boolean) || null;
     }
-    for (const [t, addrs] of jobs) {
-      const err = await verifyTxSigs(t.tx, t.txid, addrs);
+    for (const [t, addrs, tipos] of jobs) {
+      const err = await verifyTxSigs(t.tx, t.txid, addrs, tipos);
       if (err) return err;
     }
     return null;
   }
 
   /** Aplica um bloco sobre um UTXO (com sobreposição: só altera se tudo for válido). */
-  _apply(entry, utxo) {
+  /**
+   * O pagamento de versão 2 com este corpo nunca mais entra nesta cadeia? Morre se outra entrada dele deixou de existir
+   * ou ganhou outra chave, ou se uma raiz de destino não tem mais lugar (a fila só cresce). saida(ref) devolve a moeda
+   * disponível; filas(nome), os contadores. `moeda` é a que está sendo destravada.
+   */
+  _pagamentoMorreu({ inputs, outputs }, moeda, saida, filas) {
+    for (const e of inputs) {
+      const k = outKey(toHex(e.prevTxid), e.prevIndex);
+      if (k === moeda) continue;
+      const u = saida(k);
+      if (!u || u.chave !== e.chave) return true;
+    }
+    const pedidos = new Map();
+    for (const o of outputs) if (TIPOS_RAIZ.has(o.type)) { const k = `${o.type}:${toHex(o.addr)}`; pedidos.set(k, (pedidos.get(k) ?? 0) + 1); }
+    for (const [k, n] of pedidos) if ((filas(k) ?? SEM_FILAS).comum + n > inicioFilaCoinbase(+k.split(':')[0])) return true;
+    return false;
+  }
+
+  /**
+   * Devolução (versão 4): motivo da recusa, ou null. O pagamento antigo morreu; vão juntas todas as moedas de uso único
+   * dele que ainda existem, para o endereço de devolução receber uma vez só; e o valor é a soma menos 0,01%.
+   */
+  _erroDaDevolucao({ corpo, inputs, outputs: [o] }, saida, filas) {
+    if (!corpo.devolucao) return 'o pagamento antigo não traz endereço de devolução';
+    if (!this._pagamentoMorreu(corpo, null, saida, filas)) return 'o pagamento que estas moedas assinaram ainda pode valer';
+    const vivas = corpo.inputs.flatMap((e, i) => { const u = e.nSigs && saida(outKey(toHex(e.prevTxid), e.prevIndex)); return u && u.chave === undefined ? [[i, u.value]] : []; });
+    if (vivas.length !== inputs.length || vivas.some(([i], n) => i !== inputs[n].posicao)) return 'a devolução precisa levar todas as moedas que sobraram';
+    const soma = vivas.reduce((s, [, v]) => s + v, 0);
+    if ((o.type ?? 1) !== corpo.devolucao.type || !bytesEqual(o.addr, corpo.devolucao.addr) || o.value !== soma - taxaDestravar(soma)) return 'destino ou valor da devolução diferente do exigido';
+    return null;
+  }
+  /**
+   * Segundo depósito (versão 5): motivo da recusa, ou null. Não importa se o pagamento antigo vale: a chave já assinou, e
+   * estas moedas não são dele. Devolver para o mesmo endereço é recusado: a taxa poderia ser cobrada sem fim.
+   */
+  _erroDoSegundo({ corpo, inputs, outputs: [o] }, saida) {
+    if (!corpo.devolucao) return 'o pagamento antigo não traz endereço de devolução';
+    const moedas = inputs.map((e) => saida(outKey(toHex(e.prevTxid), e.prevIndex)));
+    if (moedas.some((u) => !u)) return 'gasta uma moeda inexistente';
+    if (moedas.some((u) => bytesEqual(u.addr, corpo.devolucao.addr))) return 'a devolução não pode ser o mesmo endereço';
+    const soma = moedas.reduce((s, u) => s + u.value, 0);
+    if ((o.type ?? 1) !== corpo.devolucao.type || !bytesEqual(o.addr, corpo.devolucao.addr) || o.value !== soma - taxaDestravar(soma)) return 'destino ou valor da devolução diferente do exigido';
+    return null;
+  }
+  /** Um pai deste pagamento antigo ainda espera na fila: ele pode renascer. */
+  _podeRenascer(corpo) { return corpo.inputs.some((e) => { const h = toHex(e.prevTxid); return this.mempool.has(h) || this.pendingTx.has(h); }); }
+
+  /** O mesmo, para a fila e a carteira: uma moeda que ainda pode nascer de um pagamento em espera conta como viva. */
+  pagamentoMorreu(corpo, moeda) {
+    if (this._podeRenascer(corpo)) return false;
+    return this._pagamentoMorreu(corpo, moeda, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
+  }
+
+  _apply(entry, utxo, raizes) {
     const added = new Map(), removed = new Set();
+    const filas = new Map(); // filas de raiz mexidas neste bloco
+    /** Moeda que a saída cria. Numa raiz, a cadeia dá a próxima chave da fila; { err } se não couber. */
+    const naCoinbase = []; // raízes em que um destravamento gastou chave da metade da coinbase (índice da pool)
+    const moeda = (o, coinbase, { filaCoinbase = coinbase, destrava = false } = {}) => {
+      const u = { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase };
+      if (!TIPOS_RAIZ.has(o.type)) return u;
+      if (o.value <= 0) return { err: 'saída sem valor para uma raiz' };
+      const k = `${o.type}:${u.addrHex}`, f = filas.get(k) ?? raizes.get(k) ?? SEM_FILAS, metade = inicioFilaCoinbase(o.type);
+      // Destravamento com a fila da moeda cheia: usa a outra metade, para a moeda nunca ficar presa por falta de chave.
+      if (destrava && (filaCoinbase ? f.coinbase : f.comum) >= metade) filaCoinbase = !filaCoinbase;
+      if (destrava && filaCoinbase) naCoinbase.push(k);
+      const n = filaCoinbase ? f.coinbase : f.comum;
+      if (n >= metade) return { err: 'raiz cheia' };
+      filas.set(k, filaCoinbase ? { ...f, coinbase: n + 1 } : { ...f, comum: n + 1 });
+      u.type = o.type;
+      u.chave = filaCoinbase ? metade + n : n;
+      return u;
+    };
     const get = (k) => (removed.has(k) ? null : added.get(k) || utxo.get(k));
     const maxSupBig = BigInt(this.net.maxSupply);
     let feesBig = 0n;
     for (const t of entry.txs.slice(1)) {
-      let sumInBig = 0n;
+      let sumInBig = 0n, daCoinbase = false, destrava = false;
+      if (t.tx.version === TX_VERSION_DEVOLVER) { const err = this._erroDaDevolucao(t.tx, get, (r) => filas.get(r) ?? raizes.get(r)); if (err) return { err }; }
+      if (t.tx.version === TX_VERSION_SEGUNDO) { const err = this._erroDoSegundo(t.tx, get); if (err) return { err }; }
       {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
           const u = get(k);
           if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
           if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
+          if (u.chave !== undefined || inp.chave !== undefined) {
+            if (inp.chave !== u.chave) return { err: `a chave ${inp.chave} não é a da moeda (${u.chave})` };
+            if (!inp.prova && entry.height - u.height < MATURIDADE_RAIZ) return { err: 'moeda de raiz ainda imatura' };
+            if (inp.prova) {
+              const [o] = t.tx.outputs;
+              if (o.type !== u.type || !bytesEqual(o.addr, u.addr)) return { err: 'destino do destravamento diferente da raiz da moeda' };
+              if (o.value !== u.value - taxaDestravar(u.value)) return { err: 'valor do destravamento diferente do exigido' };
+              if (inp.prova.corpo && !this._pagamentoMorreu(inp.prova.corpo, k, get, (r) => filas.get(r) ?? raizes.get(r))) return { err: 'o pagamento que esta moeda assinou ainda pode valer' };
+              destrava = true;
+              daCoinbase = u.chave >= inicioFilaCoinbase(u.type); // a moeda nova fica na mesma fila, se houver chave
+            }
+          }
           removed.add(k);
           added.delete(k);
           sumInBig += BigInt(u.value);
@@ -372,7 +501,11 @@ export class Chain {
       if (sumOutBig > sumInBig) return { err: 'transação cria valor do nada' };
       feesBig += sumInBig - sumOutBig;
       if (feesBig > maxSupBig) return { err: 'soma de taxas fora do limite' };
-      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false }));
+      for (const [i, o] of t.tx.outputs.entries()) {
+        const u = moeda(o, false, { filaCoinbase: daCoinbase, destrava });
+        if (u.err) return u;
+        added.set(outKey(t.txidHex, i), u);
+      }
     }
     const cb = entry.txs[0];
     let cbOutBig = 0n;
@@ -381,7 +514,15 @@ export class Chain {
       if (cbOutBig > maxSupBig) return { err: 'recompensa maior que a permitida' };
     }
     if (cbOutBig > BigInt(blockReward(entry.height, this.net)) + feesBig) return { err: 'recompensa maior que a permitida' };
-    cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
+    const pagas = new Set();
+    for (const [i, o] of cb.tx.outputs.entries()) {
+      const u = moeda(o, true);
+      if (u.err) return u;
+      // Sem esta trava, quem minera um bloco encheria a fila da coinbase de outra pessoa de uma vez.
+      if (u.chave !== undefined) { const k = `${u.type}:${u.addrHex}`; if (pagas.has(k)) return { err: 'duas saídas para a mesma raiz na coinbase' }; pagas.add(k); }
+      added.set(outKey(cb.txidHex, i), u);
+    }
+    entry.naCoinbase = naCoinbase; // só depende do ramo do bloco
     const fees = Number(feesBig);
     const cbOut = Number(cbOutBig);
     return {
@@ -392,13 +533,14 @@ export class Chain {
         const undo = [];
         for (const k of removed) { if (utxo.has(k)) undo.push([k, utxo.get(k)]); utxo.delete(k); }
         for (const [k, v] of added) { undo.push([k, utxo.has(k) ? utxo.get(k) : undefined]); utxo.set(k, v); }
+        for (const [k, f] of filas) { undo.push([k, raizes.get(k), true]); raizes.set(k, f); } // true: é fila de raiz
         return undo;
       },
     };
   }
 
   _connect(entry) {
-    const r = this._apply(entry, this.utxo);
+    const r = this._apply(entry, this.utxo, this.raizes);
     if (r.err) { entry.invalidReason = r.err; return r.err; }
     const undo = r.commit();
     if (this.incrementalReorg) { entry.undo = { undo, minted: r.minted }; this._dropOldUndo(entry.height); }
@@ -434,7 +576,7 @@ export class Chain {
       for (let h = this.best.length - 1; h > f.height; h--) {
         const e = this.entries.get(this.best[h]);
         const { undo, minted } = e.undo;
-        for (let i = undo.length - 1; i >= 0; i--) { const [k, v] = undo[i]; if (v === undefined) this.utxo.delete(k); else this.utxo.set(k, v); }
+        for (let i = undo.length - 1; i >= 0; i--) { const [k, v, raiz] = undo[i], mapa = raiz ? this.raizes : this.utxo; if (v === undefined) mapa.delete(k); else mapa.set(k, v); }
         this.mined -= minted;
         for (const t of e.txs) this.txLoc.delete(t.txidHex);
         e.undo = null;
@@ -445,7 +587,7 @@ export class Chain {
       let bad = null;
       for (let i = branch.length - 1; i >= 0; i--) {
         const e = branch[i];
-        const r = this._apply(e, this.utxo);
+        const r = this._apply(e, this.utxo, this.raizes);
         if (r.err) { bad = e; e.invalidReason = r.err; break; }
         e.undo = { undo: r.commit(), minted: r.minted };
         this._dropOldUndo(e.height);
@@ -475,12 +617,12 @@ export class Chain {
         if (!cand || e.work > cand.work || (e.work === cand.work && e.seq < cand.seq)) cand = e;
       }
       const path = this.ancestors(cand, cand.height + 1);
-      const utxo = new Map();
+      const utxo = new Map(), raizes = new FilasDeRaiz();
       let mined = 0;
       let bad = null;
       for (const e of path) {
         if (e.height === 0) { e.txs[0].tx.outputs.forEach((o, i) => utxo.set(outKey(e.txs[0].txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: 0, coinbase: true })); continue; }
-        const r = this._apply(e, utxo);
+        const r = this._apply(e, utxo, raizes);
         if (r.err) { bad = e; e.invalidReason = r.err; break; }
         const undo = r.commit();
         if (this.incrementalReorg) e.undo = cand.height - e.height < this.undoDepth ? { undo, minted: r.minted } : null;
@@ -488,6 +630,7 @@ export class Chain {
       }
       if (bad) { this._invalidate(bad); continue; }
       this.utxo = utxo;
+      this.raizes = raizes;
       this.mined = mined;
       this.best = path.map((e) => e.hex);
       this.tipHex = cand.hex;
@@ -592,7 +735,7 @@ export class Chain {
     if (u) return u;
     const [txh, idx] = k.split(':');
     const m = this.mempool.get(txh);
-    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true }; }
+    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), ...(TIPOS_RAIZ.has(o.type) ? { type: o.type } : {}), height: Infinity, coinbase: false, unconfirmed: true }; }
     return null;
   }
 
@@ -627,22 +770,23 @@ export class Chain {
     } catch (error) { console.error(error); }
   }
 
-  async _verifyPaymentSignatures(bytes, signedBytes, tx, txid, addresses) {
+  async _verifyPaymentSignatures(bytes, signedBytes, tx, txid, addresses, tipos) {
     const previous = this.#paymentSignatures.get(bytes);
     if (previous && bytesEqual(previous.bytes, signedBytes) && previous.addresses.length === addresses.length &&
         addresses.every((addr, i) => bytesEqual(addr, previous.addresses[i]))) return null;
     // A new block rechecks spendability and fees. Repeat the hash work only if the
     // exact signed bytes or any previous output's owner changed in this session.
     const owners = addresses.map(addr => addr.slice());
-    const error = await verifyTxSigs(tx, txid, owners);
+    const error = await verifyTxSigs(tx, txid, owners, tipos);
     if (!error) this.#paymentSignatures.set(bytes, { bytes: signedBytes, addresses: owners });
     return error;
   }
 
-  async _addTx(bytes, { quiet = false, noRetry = false, remember = false } = {}) {
+  /** simular: só confere, sem pôr na fila nem guardar. */
+  async _addTx(bytes, { quiet = false, noRetry = false, remember = false, simular = false } = {}) {
     let tx, signedBytes;
     try {
-      const decoded = decodeTx(bytes);
+      const decoded = decodeTx(bytes, 0, { raiz: !!this.net.raiz });
       if (decoded.off !== bytes.length) throw Error('Bytes sobrando na transação');
       ({ tx, bytes: signedBytes } = decoded);
     } catch (e) { return { status: 'inválida', reason: e.message }; }
@@ -654,11 +798,16 @@ export class Chain {
       if (remember) await this._savePayment(txidHex, this.mempool.get(txidHex).bytes, true);
       return { status: 'duplicada', txidHex };
     }
+    if (usaRaiz(tx)) {
+      if (!this._raizAtiva(this.tip)) return { status: 'inválida', txidHex, reason: 'o Endereço Raiz ainda não está ativo' };
+      if (tx.version !== TX_VERSION_DESTRAVAR && tx.outputs.some((o) => TIPOS_RAIZ.has(o.type) && o.value < MIN_RAIZ_NOS)) return { status: 'inválida', txidHex, reason: 'saída para raiz abaixo do mínimo dos nós' };
+      if (tx.version !== TX_VERSION_DESTRAVAR && !this._cabeNasFilas(tx, new Map())) return { status: 'inválida', txidHex, reason: 'raiz cheia' };
+    }
     const spent = this._gastasNaFila();
     const mayWait = remember || this.savedPayments.has(txidHex);
     const maxSupBig = BigInt(this.net.maxSupply);
     let sumInBig = 0n, waiting = false;
-    const addrs = [];
+    const addrs = [], tipos = [];
     {
       const ownInputs=new Set();
       for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
@@ -676,7 +825,18 @@ export class Chain {
           if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
           waiting = true;
         }
+        const deRaiz = TIPOS_RAIZ.has(u.type);
+        if (deRaiz && !inp.prova && this.height + 1 - u.height < MATURIDADE_RAIZ || deRaiz && u.unconfirmed) {
+          if (!mayWait) return { status: 'inválida', txidHex, reason: 'moeda de raiz ainda imatura' };
+          waiting = true;
+        } else if (inp.chave !== u.chave) return { status: 'inválida', txidHex, reason: 'a chave da entrada não é a da moeda' };
+        else if (inp.prova) {
+          const [o] = tx.outputs;
+          if (o.type !== u.type || !bytesEqual(o.addr, u.addr) || o.value !== u.value - taxaDestravar(u.value)) return { status: 'inválida', txidHex, reason: 'destino ou valor do destravamento diferente do exigido' };
+          if (inp.prova.corpo && !this.pagamentoMorreu(inp.prova.corpo, k)) return { status: 'inválida', txidHex, reason: 'o pagamento que esta moeda assinou ainda pode valer' };
+        }
         addrs.push(u.addr);
+        tipos.push(u.type);
         sumInBig += BigInt(u.value);
         if (sumInBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de entradas fora do limite' };
       }
@@ -687,6 +847,7 @@ export class Chain {
       if (sumOutBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de saídas fora do limite' };
     }
     if (waiting) {
+      if (simular) return { status: 'pendente', txidHex, reason: 'Faltam dados para validar as moedas deste pagamento' };
       if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
         // Cheia: sai um sorteado que não esteja guardado.
         const soltos = [...this.pendingTx.keys()].filter((h) => !this.savedPayments.has(h));
@@ -699,9 +860,18 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    if (tx.version === TX_VERSION_DEVOLVER) {
+      const reason = this._podeRenascer(tx.corpo) ? 'o pagamento que estas moedas assinaram ainda pode valer' : this._erroDaDevolucao(tx, (k) => this.utxo.get(k), (k) => this.raizes.get(k));
+      if (reason) return { status: 'inválida', txidHex, reason };
+    }
+    if (tx.version === TX_VERSION_SEGUNDO) {
+      const reason = this._erroDoSegundo(tx, (k) => this._findOutput(k));
+      if (reason) return { status: 'inválida', txidHex, reason };
+    }
     const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
-    const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
+    const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs, tipos);
     if (err) return { status: 'inválida', txidHex, reason: err };
+    if (simular) return { status: 'aceita', txidHex, fee: sumIn - sumOut };
     const entry = { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() };
     // Só depois da assinatura conferida: um pagamento falso nunca tira ninguém da fila.
     if ((this.mempool.size >= MAX_MEMPOOL_TXS || this._mempoolBytes() + bytes.length > MAX_MEMPOOL_BYTES)
@@ -720,11 +890,52 @@ export class Chain {
 
   // ------------------------------------------------------------ mineração
 
+  /**
+   * As saídas (ou a moeda nova de um destravamento) cabem nas filas das raízes, contando `usadas` ('fila' → chaves já
+   * reservadas neste bloco)? Se couberem, reserva. Só olha as filas comuns e, no destravamento, a fila da moeda ou, se
+   * ela encheu, a outra (a mesma escolha de _apply).
+   */
+  _cabeNasFilas(tx, usadas) {
+    const pedidos = new Map();
+    const [e] = tx.inputs;
+    let naCoinbase = false;
+    if (e?.prova) {
+      const [o] = tx.outputs, r = `${o.type}:${toHex(o.addr)}`, metade = inicioFilaCoinbase(o.type), f = this.raizes.get(r) ?? SEM_FILAS;
+      const cheia = (fila) => f[fila] + (usadas.get(`${r}:${fila}`) ?? 0) >= metade;
+      naCoinbase = e.chave >= metade;
+      if (cheia(naCoinbase ? 'coinbase' : 'comum')) naCoinbase = !naCoinbase;
+    }
+    for (const o of tx.outputs) if (TIPOS_RAIZ.has(o.type)) { const k = `${o.type}:${toHex(o.addr)}:${naCoinbase ? 'coinbase' : 'comum'}`; pedidos.set(k, (pedidos.get(k) ?? 0) + 1); }
+    for (const [k, n] of pedidos) {
+      const [tipo, addr, fila] = k.split(':');
+      const folga = fila === 'coinbase' ? 1 : 0; // a última chave da coinbase fica para a recompensa do próprio bloco
+      if ((this.raizes.get(`${tipo}:${addr}`) ?? SEM_FILAS)[fila] + (usadas.get(k) ?? 0) + n + folga > inicioFilaCoinbase(+tipo)) return false;
+    }
+    for (const [k, n] of pedidos) usadas.set(k, (usadas.get(k) ?? 0) + n);
+    return true;
+  }
+
+  /**
+   * Tira do bloco a transação que estouraria alguma raiz, e as que dependem dela: ficam para o próximo. Também o
+   * destravamento ou a devolução cujo pagamento antigo poderia voltar a valer com outro pagamento da fila: invalidaria o bloco inteiro.
+   */
+  _semEstourarRaizes(picked) {
+    if (!this.net.raiz) return picked;
+    const usadas = new Map(), fora = new Set();
+    return picked.filter((m) => {
+      const [e] = m.tx.inputs, renasce = m.tx.version === TX_VERSION_DEVOLVER ? this._podeRenascer(m.tx.corpo)
+        : !!e?.prova?.corpo && !this.pagamentoMorreu(e.prova.corpo, outKey(toHex(e.prevTxid), e.prevIndex));
+      if (!renasce && !m.tx.inputs.some((i) => fora.has(toHex(i.prevTxid))) && this._cabeNasFilas(m.tx, usadas)) return true;
+      fora.add(m.txidHex);
+      return false;
+    });
+  }
+
   /** Monta o próximo bloco: coinbase para `minerAddr` + transações da mempool. */
   async template(minerAddr, extraText = 'Blokun') {
     const tip = this.tip;
     const height = tip.height + 1;
-    const picked = escolherPagamentos(this, this.net.maxBlockBytes - HEADER_BYTES - 200);
+    const picked = this._semEstourarRaizes(escolherPagamentos(this, this.net.maxBlockBytes - HEADER_BYTES - 200));
     const fees = picked.reduce((s, m) => s + m.fee, 0);
     const cb = { coinbase: { height, extra: textEncoder.encode(extraText).slice(0, 64) }, inputs: [], outputs: [{ value: blockReward(height, this.net) + fees, addr: minerAddr }] };
     const cbBytes = encodeTx(cb);

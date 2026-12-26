@@ -2,11 +2,12 @@
 import { Chain, memoryChainStore, motivoHorario } from '../src/core/chain.js';
 import { NETWORKS, powLimit } from '../src/core/params.js';
 import { BLOCK_VERSION, HEADER_BYTES, compactToTarget, decodeBlock, hashMeetsTarget, headerHash, merkleRoot, workOf } from '../src/core/block.js';
-import { bytesEqual, fromBase64, toHex } from '../src/core/bytes.js';
+import { bytesEqual, fromBase64, toBase64, toHex } from '../src/core/bytes.js';
 import { txidOf } from '../src/core/tx.js';
 
 const HISTORY_WINDOW = 288;
 const MIGRATION_BATCH = 12;
+const ORFAS_POR_PAGINA = 25, MAX_ORFAS = 200_000;
 const orderedWork = (work) => work.toString(16).padStart(80, '0');
 
 export class BlockIndex {
@@ -22,6 +23,10 @@ export class BlockIndex {
       PRIMARY KEY(t, x))`);
     this.sql.exec('CREATE INDEX IF NOT EXISTS relay_block_work ON relay_block_headers(t, work, x)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS relay_block_height ON relay_block_headers(t, h)');
+    if ([...this.networks.values()].some((net) => net.raiz)) {
+      this.sql.exec('CREATE TABLE IF NOT EXISTS raiz_orfas (n INTEGER PRIMARY KEY, t TEXT NOT NULL, x TEXT NOT NULL, bytes TEXT NOT NULL, UNIQUE(t, x))');
+      this.sql.exec('CREATE TABLE IF NOT EXISTS raiz_orfas_chaves (m TEXT NOT NULL, k INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(m, k, n))');
+    }
   }
 
   row(network, hash) {
@@ -59,7 +64,7 @@ export class BlockIndex {
     if (!net) return { error: 'blocked: rede sem verificação de blocos' };
     if (bytes.length > net.maxBlockBytes) return { error: 'invalid: bloco grande demais' };
     let block;
-    try { block = decodeBlock(bytes); } catch { return { error: 'invalid: formato do bloco' }; }
+    try { block = decodeBlock(bytes, { raiz: !!net.raiz }); } catch { return { error: 'invalid: formato do bloco' }; }
     const { header, txs } = block;
     const root = await this.root(net);
     const prev = toHex(header.prev);
@@ -108,7 +113,7 @@ export class BlockIndex {
     const height = row.h + 1;
     if (announcedHeight != null && Number(announcedHeight) !== height) return { error: 'invalid: altura do bloco' };
     let pai;
-    try { pai = decodeBlock(fromBase64(JSON.parse(row.json).content)).header; }
+    try { pai = decodeBlock(fromBase64(JSON.parse(row.json).content), { raiz: !!net.raiz }).header; }
     catch { return { error: 'rate-limited: bloco anterior ainda não conferido' }; }
     const target = compactToTarget(header.bits), limit = powLimit(net);
     if (header.version !== BLOCK_VERSION || motivoHorario(net, height, header.time, pai.time, this.clock()) || target > limit || target > compactToTarget(pai.bits) * 4n) {
@@ -163,13 +168,59 @@ export class BlockIndex {
         network, height, height, rowid).toArray().length > 0;
       pending ||= more;
       this.sql.exec('INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)', key, more ? height + ':' + rowid : 'done');
-      if (!more) this.prune(network);
+      if (!more) await this.prune(network);
     }
     return pending;
   }
 
+  /**
+   * Endereço Raiz: guarda uma transação que gastou raízes num ramo apagado. Uma reorganização funda pode dar a uma
+   * moeda nova uma chave que já assinou ali; a carteira que ficou dias fora precisa saber antes de assinar. O relay
+   * não confere a assinatura (a carteira confere): encher isto de lixo custa a prova de trabalho de um bloco perdido.
+   * Marca = último nó do caminho ou, na multiprova, o endereço de cada grupo (raiz.js: marcasDaRaiz).
+   */
+  guardarOrfas(network, tx, x, bytes) {
+    const chaves = [];
+    for (const e of tx.inputs) {
+      if (e.chave === undefined) continue;
+      const nos = e.prova?.nos ?? e.nos;
+      for (const m of nos ? [nos.at(-1)] : tx.grupos.map((g) => g.addr)) if (m) chaves.push([toHex(m), e.chave]);
+    }
+    if (!chaves.length || this.sql.exec('SELECT 1 FROM raiz_orfas WHERE t = ? AND x = ?', network, x).toArray().length) return;
+    this.sql.exec('INSERT INTO raiz_orfas (t, x, bytes) VALUES (?, ?, ?)', network, x, toBase64(bytes));
+    const { n } = this.sql.exec('SELECT n FROM raiz_orfas WHERE t = ? AND x = ?', network, x).toArray()[0];
+    for (const [m, k] of chaves) this.sql.exec('INSERT OR IGNORE INTO raiz_orfas_chaves (m, k, n) VALUES (?, ?, ?)', m, k, n);
+    this.sql.exec('DELETE FROM raiz_orfas_chaves WHERE n <= ?', n - MAX_ORFAS);
+    this.sql.exec('DELETE FROM raiz_orfas WHERE n <= ?', n - MAX_ORFAS);
+  }
+
+  /** Antes de apagar os ramos vencidos: os gastos de raiz deles vão para o arquivo. Pode repetir sem duplicar. */
+  async arquivarOrfas(network, best, cutoff) {
+    const vencidos = this.sql.exec(`SELECT json FROM events WHERE kind = 4747 AND t = ? AND h < ? AND x NOT IN (
+        WITH RECURSIVE kept(x, parent) AS (
+          SELECT x, parent FROM relay_block_headers WHERE t = ? AND (h >= ? OR x = ?)
+          UNION
+          SELECT b.x, b.parent FROM relay_block_headers b JOIN kept k ON b.x = k.parent WHERE b.t = ?
+        ) SELECT x FROM kept)`, network, cutoff, network, cutoff, best.x, network).toArray();
+    for (const { json } of vencidos) {
+      let txs;
+      try { txs = decodeBlock(fromBase64(JSON.parse(json).content), { raiz: true }).txs; } catch { continue; } // registro antigo ilegível
+      for (const { tx, bytes } of txs) if (tx.version > 1) this.guardarOrfas(network, tx, toHex(await txidOf(tx)), bytes);
+    }
+  }
+
+  /** Página do arquivo acima: exige rede, marcas e números de chave. '#d' = último item da página anterior. */
+  orfas(f) {
+    const textos = (v, re, max) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string' && re.test(s)).slice(0, max) : []);
+    const [t] = textos(f['#t'], /^blokun-/, 1), m = textos(f['#m'], /^[a-f0-9]{64}$/, 3), k = textos(f['#k'], /^\d{1,5}$/, 100).map(Number);
+    if (!this.networks.get(t)?.raiz || !m.length || !k.length) return [];
+    const depois = Number(textos(f['#d'], /^\d{1,15}$/, 1)[0] ?? 0), lista = (v) => v.map(() => '?').join(',');
+    return this.sql.exec(`SELECT n AS cursor, t, x, bytes FROM raiz_orfas WHERE t = ? AND n IN
+      (SELECT n FROM raiz_orfas_chaves WHERE m IN (${lista(m)}) AND k IN (${lista(k)}) AND n > ?) ORDER BY n LIMIT ${ORFAS_POR_PAGINA}`, t, ...m, ...k, depois).toArray();
+  }
+
   /** Preserva a cadeia de maior trabalho e a ancestralidade de ramos ainda na janela. */
-  prune(network) {
+  async prune(network) {
     const best = this.best(network);
     if (!best || best.h < HISTORY_WINDOW) return;
     const key = 'header-prune:' + network;
@@ -177,6 +228,7 @@ export class BlockIndex {
     const cutoff = best.h - HISTORY_WINDOW;
     if (cutoff < previous + 32) return;
     if (this.sql.exec('SELECT v FROM meta WHERE k = ?', 'headers-v1:' + network).toArray()[0]?.v !== 'done') return;
+    if (this.networks.get(network)?.raiz) await this.arquivarOrfas(network, best, cutoff);
     this.sql.exec(`WITH RECURSIVE kept(x, parent) AS (
         SELECT x, parent FROM relay_block_headers WHERE t = ? AND (h >= ? OR x = ?)
         UNION

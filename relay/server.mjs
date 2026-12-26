@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { NETWORKS } from '../src/core/params.js';
 import { BlockIndex } from './block-index.js';
 import { limitHash } from './pow-budget.js';
+import { leitorRaiz } from './raiz.js';
 import { criarVerificadorDeParte, limparRegraAntiga } from './pool-verify.js';
 import { defaultUpstreams, isPoolUpstream, peerIp, trustedProxyIps } from './server-policy.mjs';
 
@@ -61,6 +62,7 @@ const alturaRegra2 = testOnly && process.env.ALTURA_REGRA_2 ? Number(process.env
 const sockets = new Set();
 const relay = new Relay({ storage, getWebSockets: () => [...sockets] }, {
   POOL: poolEnabled,
+  leitorRaiz: leitorRaiz(),
   queriesPerOrigin: loadTest ? 6000 : undefined,
   connectionsPerOrigin: loadTest ? 4096 : undefined,
   verificarParte: criarVerificadorDeParte({

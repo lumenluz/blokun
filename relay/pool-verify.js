@@ -23,6 +23,9 @@ export function extrairMetaParte(b) {
 
 // Regra 2 da pool (src/pool/regra.js): desde esta altura a sobra dos pequenos nunca fica sem dono.
 export const POOL_REGRA_2 = { 'blokun-1': 1750 };
+// Regra 3: desde esta altura a coinbase da parte termina com o sinal do Endereço Raiz. Sem data, igual a regra.js.
+export const POOL_REGRA_3 = {};
+const POOL_SINAL_RAIZ = '/raiz1/';
 const POOL_MINIMO = 10_000_000n; // 0,1 BLUN
 
 /** Altura do bloco e saídas da coinbase que vem dentro da parte; null se o formato não confere. */
@@ -35,7 +38,7 @@ export function coinbaseDaParte(b) {
   for (let i = 0; i < n; i++, o += 41) {
     saidas.push({ valor: (BigInt(poolU32(c, o)) << 32n) | BigInt(poolU32(c, o + 4)), semDono: c.subarray(o + 9, o + 41).every((x) => x === 0) });
   }
-  return { altura, saidas };
+  return { altura, saidas, texto: String.fromCharCode(...c.subarray(7, 7 + c[6])) };
 }
 
 /**
@@ -84,7 +87,7 @@ export function limparRegraAntiga(sql, netTag, desde = POOL_REGRA_2[netTag]) {
  * @param {(cabecalho: Uint8Array) => Promise<Uint8Array>|Uint8Array} o.hash  Argon2id oficial do cabeçalho (81 bytes)
  * @returns {(bytes: Uint8Array) => Promise<string|null>}  motivo da recusa, ou null se a parte serve
  */
-export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null, alturaRegra2 = POOL_REGRA_2[netTag] }) {
+export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null, alturaRegra2 = POOL_REGRA_2[netTag], alturaRegra3 = POOL_REGRA_3[netTag] }) {
   const trabalhoRecente = [];
   // Pré-carrega o trabalho recente do banco ao reiniciar, para o filtro anti-spam já começar ativo.
   try {
@@ -124,6 +127,10 @@ export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = n
         return 'parte anterior desconhecida no relay';
       }
       if (regra < 2 && parteDaRegraAntiga(b, alturaRegra2)) return 'regra antiga da pool: atualize em blokun.org';
+      if (alturaRegra3 != null) {
+        const c = coinbaseDaParte(b);
+        if (c && c.altura >= alturaRegra3 && !c.texto.endsWith(POOL_SINAL_RAIZ)) return 'regra antiga da pool: atualize em blokun.org';
+      }
       const cab = b.subarray(1, 82);
       const alvo = poolAlvoDe(poolU32(meta, 69));
       let alvoRede = poolAlvoDe(poolU32(cab, 69));

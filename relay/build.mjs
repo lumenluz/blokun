@@ -6,6 +6,7 @@ const relay = ler('relay/relay.js').replace('export class Relay {', 'class Relay
 if (!relay.includes('class RelayBase {')) throw new Error('relay.js mudou: classe Relay não encontrada');
 const worker = `import { BlockIndex } from '../block-index.js';
 import { limitHash } from '../pow-budget.js';
+import { leitorRaiz } from '../raiz.js';
 
 ${ler('src/vendor/noble-schnorr.js')}
 
@@ -49,6 +50,7 @@ function isolatedHash(binding, name, capacity) {
 export class Relay extends RelayBase {
   constructor(ctx, env) {
     super(ctx, env);
+    this.leitorRaiz = leitorRaiz();
     if (env.NET_TAG && !env.VERIFY_POW) throw new Error('binding VERIFY_POW obrigatório no relay publicado');
     if (env.VERIFY_POW) this.blockIndex = new BlockIndex(this.sql, isolatedHash(env.VERIFY_POW, 'blocos', 4));
     if (this.pool && !this.verificarParte) {
