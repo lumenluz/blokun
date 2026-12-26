@@ -52,4 +52,10 @@ await t('publicação trocada: se o endereço refeito não é o publicado, a car
 await t('versão anterior do programa: abre a carteira com as raízes da taxa e continua lendo', async () => {
   const y = new KeyWallet(w.g); assert.equal(y.state.raizes.length, 5); assert.ok(inicioFilaCoinbase(5) === 32_768);
 });
+{ // a lista publicada: mudar uma letra dela muda quem recebe a taxa
+  const { TAXA_RAIZES, TAXA_RAIZES_TEXTO, TAXA_TEXTO_COMPLETO } = await import('../src/pool/taxa.js'), { createHash } = await import('node:crypto'), { addressToText } = await import('../src/core/address.js');
+  assert.equal(TAXA_RAIZES.length, 8); assert.equal(createHash('sha256').update(TAXA_RAIZES_TEXTO.trim()).digest('hex'), '84eee58feddfeca3cbaaf031a894c694accc23f04a5fc813a7121cad30b4ddbc');
+  assert.match(await addressToText(TAXA_RAIZES[0].addr, 5), /^blk1aukd6yh3tglihlh6suygke63gau7etwl5vfepg6hn5lg5esdkstbj27zwkkq$/); for (const r of TAXA_RAIZES) assert.ok(!TAXA_TEXTO_COMPLETO().includes(await addressToText(r.addr, 5)));
+  console.log('  ✓ lista publicada: os 8 endereços fixos da taxa, sem mistura com a lista de uso único');
+}
 console.log(`\n${ok} testes dos endereços fixos da taxa passaram`);
