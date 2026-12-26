@@ -17,6 +17,7 @@ export class BlockIndex {
     this.clock = clock;
     this.networks = new Map(networks);
     this.genesis = new Map();
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
     this.sql.exec(`CREATE TABLE IF NOT EXISTS relay_block_headers (
       t TEXT NOT NULL, x TEXT NOT NULL, parent TEXT NOT NULL, h INTEGER NOT NULL,
       time INTEGER NOT NULL, bits INTEGER NOT NULL, work TEXT NOT NULL, event_id TEXT NOT NULL,

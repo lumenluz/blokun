@@ -73,7 +73,7 @@ Every one of these points is explained, with commands, in the [integration guide
 
 Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-## Next upgrade: Root Address (in testing, not active)
+## Next upgrade: Root Address (signalling starts at block 3,200)
 
 **One fixed address, a new key for every coin, and open code anyone can check.**
 
@@ -81,10 +81,11 @@ Today each Blokun address receives once, because a one-time post-quantum key may
 
 - A regular address will have 1,024 keys: 512 for payments and 512 for mining.
 - Existing addresses, the 17-word phrases, the history, the 21 million cap and the proof of work do not change.
-- Activation requires 90% of blocks to signal the upgrade. No date is set; it will be announced in advance.
+- Miners' signals are counted from block 3,200, in windows of 1,008 blocks. When 907 blocks (90%) of a window signal, the upgrade turns on one window later. Without that, nothing changes.
+- **Pool miners:** download the miner again, or copy the new cloud command, before block 3,200. Older versions stop sharing in the pool from that block on.
 - Merkle trees of one-time keys are a known technique (XMSS, QRL). What we add is having the chain assign the key for each coin.
 
-Draft specification (Portuguese): [docs/ENDERECO-RAIZ.md on the development branch](https://github.com/lumenluz/blokun/blob/endereco-raiz/docs/ENDERECO-RAIZ.md)
+Draft specification (Portuguese): [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md)
 
 ## Use it
 
@@ -120,7 +121,7 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 
 **Next:**
 
-- The [Root Address](#next-upgrade-root-address-in-testing-not-active): a fixed address that receives many payments, with a new key for every coin. Attack, scale and full-history tests are still in progress.
+- The [Root Address](#next-upgrade-root-address-signalling-starts-at-block-3200): a fixed address that receives many payments, with a new key for every coin.
 - Wallet support for 2FA addresses (second device), using the type consensus already accepts.
 - Atomic swaps BLUN ⇄ BTC, with no intermediary.
 - More interface languages.

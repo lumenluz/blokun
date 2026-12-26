@@ -50,10 +50,10 @@ await t('escolha da raiz: em ordem, troca na metade, aproveita as metades que so
   assert.equal(blocos, 3 * CHEIA);
 });
 
-await t('sinal: só com o código que conhece a proposta; nas redes de hoje o texto do bloco não muda', async () => {
-  for (const n of Object.values(NETWORKS)) assert.equal(textoDoBloco(n), 'Blokun');
+await t('sinal: na rede oficial todo bloco deste código sinaliza; na de testes o texto não muda', async () => {
+  assert.equal(textoDoBloco(NETWORKS.principal), 'Blokun ' + SINAL_RAIZ); assert.equal(textoDoBloco(NETWORKS.teste), 'Blokun');
   assert.equal(textoDoBloco({ raiz: { inicio: 1 } }), 'Blokun ' + SINAL_RAIZ);
-  assert.ok(ALTURA_REGRA_3 === Infinity || NETWORKS.principal.raiz, 'a pool nunca sinaliza sem a rede conhecer a proposta');
+  assert.equal(ALTURA_REGRA_3, NETWORKS.principal.raiz.inicio, 'a pool sinaliza desde o primeiro bloco da contagem');
 });
 
 const NET = { ...NETWORKS.teste, pow: { algo: 'sha256' }, powLimitBits: 6, coinbaseMaturity: 3, raiz: { inicio: 1, janela: 4, limiar: 4 } };

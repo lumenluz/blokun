@@ -1244,5 +1244,5 @@ export const zhHansTranslations = [
   ["Os endereços e as 17 palavras de hoje continuam valendo. O histórico, o limite de 21 milhões e a prova de trabalho não mudam.","现有地址和 17 个单词仍然有效。历史记录、2,100 万上限和工作量证明都不会改变。"],
   ["Só com a rede pronta","网络就绪后才启用"],
   ["A ativação depende de 90% dos blocos sinalizarem que atualizaram. A data ainda não foi definida e será avisada com antecedência.","只有 90% 的区块表明已升级后才会激活。日期尚未确定，将提前公布。"],
-  ["Ainda não está valendo na rede oficial. Reunir chaves de uso único em uma árvore é uma técnica conhecida, usada no XMSS e pela QRL. No Endereço Raiz do Blokun, é a cadeia que escolhe a chave de cada moeda.","尚未在正式网络上启用。用树结构汇集一次性密钥是已知技术，XMSS 和 QRL 都在使用。在 Blokun 的根地址中，由链为每枚币选择密钥。"],
+  ["Ainda não está valendo. A contagem dos mineradores começa no bloco 3.200: quando 90% dos blocos de uma semana estiverem a favor, ele liga uma semana depois. Reunir chaves de uso único em uma árvore é uma técnica conhecida, usada no XMSS e pela QRL. No Endereço Raiz do Blokun, é a cadeia que escolhe a chave de cada moeda.","尚未启用。矿工计数从区块 3,200 开始：当一周内 90% 的区块表示支持时，将在一周后启用。用树结构汇集一次性密钥是已知技术，XMSS 和 QRL 都在使用。在 Blokun 的根地址中，由链为每枚币选择密钥。"],
 ];

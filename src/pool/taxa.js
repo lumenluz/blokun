@@ -282,7 +282,16 @@ blk1afp2eer53dbwsy3lvtiavkolxumaloelrmxorjnkuudhhw3x5otmlsfeiixa
  * endereço: tipo, endereço e folha 0 (com ela a carteira dele se reconhece depois de restaurada). Vazio = segue a lista
  * acima. Mudar isto muda a divisão: todos os programas da pool precisam ter a mesma lista.
  */
-export const TAXA_RAIZES_TEXTO = '';
+export const TAXA_RAIZES_TEXTO = `
+5 143f60fb999683acfe95306513db3029f24ecbed4a479bc76f566e924354a614 7aab5617148bf2db275a20f1f0cceced63e8763ebcb2a3f51226ba0accf6607f
+5 3e36635a87a0e489ef9f8e09072c1254daca1d0a952aa3f47d45220132816dc4 a080420e808ea9bdb9e9908ec9bc56c0dcdda58eea069c7d378f1f98f7d28a06
+5 cb55a22d1bb54b0d3b5be0d9f27ee15be3a7ac2ac6fa672fdddcc44ef30ed49d f5d377cc983389fa74dc32da1a791d04da5e9b2fcd5e607bd11f4c94a54e4012
+5 47c750106adca6e93e4d0c9f440ecf2dfe8e36e686366f7451496e7b63d79322 25d2bc982a0e19c51f04f3782e99105a39cfa3043535cdc6fa1228e4ab196d89
+5 8e79dfc7e09950fb613532a5122d0755eafb140f582ccfac47d9502d75bd7354 47eb0b7f5a229d280a2e2dda6621768b7f1ddcc783f0f69e9fe21e2f7e6a9e79
+5 fabefa6fc7c69ac55a4ad39870c0ba8a480945c4c5b3fd35e71988bea015111f eb74f05bef9cbb33295400597dd25263053f2e76cccac03bfe21490150c98103
+5 04d86566ea50145309f430c54c0d16739316abd388f0a89ffb1e53a78ef063bd baf293ee102bf5d141198160e3a0157caa5abf5cbd8be9f040cdeeb259d7b3b1
+5 006ef3d3b3eae4207b0087d26fa3e7d49b15ff1f17f8e16b58f8ad615de4ddd7 1c8444d84225fdefa81aada15fcc04813d2acd31a6084345b0c7b94727b13c3b
+`;
 export function lerRaizesDaTaxa(texto) {
   const lista = texto.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
     const m = /^5 ([0-9a-f]{64}) ([0-9a-f]{64})$/.exec(l);

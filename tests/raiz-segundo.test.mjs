@@ -42,14 +42,14 @@ async function cenario(valores = [10 * COIN, 5 * COIN], devolucao = 160) {
   return { c, ms, T, extra };
 }
 
-await test('codificação: ida e volta; todo corte, repetição ou ordem trocada é recusado; a rede de hoje não lê', async () => {
+await test('codificação: ida e volta; todo corte, repetição ou ordem trocada é recusado; uma rede sem a proposta não lê', async () => {
   const { T, extra, ms } = await cenario(), V = await segundoDeposito(T, 0, extra), l = decodeTx(V.bytes, 0, { raiz: true });
   assert.deepEqual(encodeTx(l.tx), V.bytes); assert.equal(l.off, V.bytes.length); assert.equal(toHex(await txidOf(l.tx)), V.id);
   for (let i = 0; i < V.bytes.length; i += 23) assert.throws(() => decodeTx(V.bytes.slice(0, i), 0, { raiz: true }));
   const torto = async (moedas, mexer, m) => { const x = await segundoDeposito(T, 0, moedas, mexer); assert.throws(() => decodeTx(x.bytes, 0, { raiz: true }), m); };
   await torto(extra, (t) => { t.inputs.reverse(); }, /fora de ordem/); await torto([extra[0], extra[0]], null, /fora de ordem/);
   await torto([ms[0]], null, /próprio pagamento/); await torto([extra[0], ms[1]], null, /próprio pagamento/); await torto(extra, (t) => { t.posicao = 2; }, /Prova do segundo/);
-  assert.throws(() => decodeTx(V.bytes), /Versão/); assert.throws(() => decodeTx(Uint8Array.of(6, ...V.bytes.slice(1)), 0, { raiz: true }), /Versão/);
+  assert.throws(() => decodeTx(V.bytes, 0, { raiz: false }), /Versão/); assert.throws(() => decodeTx(Uint8Array.of(6, ...V.bytes.slice(1)), 0, { raiz: true }), /Versão/);
   const raiz = await criarRaiz(new Uint8Array(32).fill(7), 3), mista = await gastarRaiz([{ ...ms[0], raiz, chave: 3 }, ms[1]], [await simples(151, 1)], { devolucao: await devolucaoEm(152) });
   const x = await segundoDeposito(mista, 1, extra); assert.ok(ler(x.bytes)); x.bytes[2 + 33 * extra.length] = 0; assert.throws(() => decodeTx(x.bytes, 0, { raiz: true }), /Prova do segundo/, 'assinatura de raiz não serve de prova');
 });

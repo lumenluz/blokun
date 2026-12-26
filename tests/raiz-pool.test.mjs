@@ -80,7 +80,7 @@ await t('lista de raízes: formato, só tipo 65.536, e recusada enquanto a rede 
   const longa = new Uint8Array(68 + 33); longa.set(b); longa[1] = 3; assert.throws(() => decodeLista(longa, { raiz: true }));
   const dev = await ambiente({ net: { ...NET, raiz: null } });
   assert.equal((await dev.cadeia.adicionarLista(b)).status, 'inválida');
-  assert.equal(ALTURA_REGRA_3, Infinity, 'sem data: decisão do Batista');
+  assert.equal(ALTURA_REGRA_3, 3200, 'decisão do Batista em 26/12/2026');
 });
 
 await t('regra 3: o sinal entra na altura certa, conta para a ativação, e versões diferentes se recusam só dali em diante', async () => {
