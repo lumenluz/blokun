@@ -1,5 +1,6 @@
 import { BlockIndex } from '../block-index.js';
 import { limitHash } from '../pow-budget.js';
+import { leitorRaiz } from '../raiz.js';
 
 /*! noble-curves 2.4.0 (Schnorr secp256k1, BIP-340, e SHA-256 de @noble/hashes) — (c) Paul Miller (paulmillr.com) — licença MIT. Empacotado com esbuild a partir de @noble/curves/secp256k1.js. O SHA-256 já incluído no pacote também é exportado para verificar assinaturas W-OTS+ públicas. */
 var nobleSchnorr = (() => {
@@ -2127,6 +2128,9 @@ export function extrairMetaParte(b) {
 
 // Regra 2 da pool (src/pool/regra.js): desde esta altura a sobra dos pequenos nunca fica sem dono.
 export const POOL_REGRA_2 = { 'blokun-1': 1750 };
+// Regra 3: desde esta altura a coinbase da parte termina com o sinal do Endereço Raiz. Sem data, igual a regra.js.
+export const POOL_REGRA_3 = {};
+const POOL_SINAL_RAIZ = '/raiz1/';
 const POOL_MINIMO = 10_000_000n; // 0,1 BLUN
 
 /** Altura do bloco e saídas da coinbase que vem dentro da parte; null se o formato não confere. */
@@ -2139,7 +2143,7 @@ export function coinbaseDaParte(b) {
   for (let i = 0; i < n; i++, o += 41) {
     saidas.push({ valor: (BigInt(poolU32(c, o)) << 32n) | BigInt(poolU32(c, o + 4)), semDono: c.subarray(o + 9, o + 41).every((x) => x === 0) });
   }
-  return { altura, saidas };
+  return { altura, saidas, texto: String.fromCharCode(...c.subarray(7, 7 + c[6])) };
 }
 
 /**
@@ -2188,7 +2192,7 @@ export function limparRegraAntiga(sql, netTag, desde = POOL_REGRA_2[netTag]) {
  * @param {(cabecalho: Uint8Array) => Promise<Uint8Array>|Uint8Array} o.hash  Argon2id oficial do cabeçalho (81 bytes)
  * @returns {(bytes: Uint8Array) => Promise<string|null>}  motivo da recusa, ou null se a parte serve
  */
-export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null, alturaRegra2 = POOL_REGRA_2[netTag] }) {
+export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = null, alturaRegra2 = POOL_REGRA_2[netTag], alturaRegra3 = POOL_REGRA_3[netTag] }) {
   const trabalhoRecente = [];
   // Pré-carrega o trabalho recente do banco ao reiniciar, para o filtro anti-spam já começar ativo.
   try {
@@ -2228,6 +2232,10 @@ export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = n
         return 'parte anterior desconhecida no relay';
       }
       if (regra < 2 && parteDaRegraAntiga(b, alturaRegra2)) return 'regra antiga da pool: atualize em blokun.org';
+      if (alturaRegra3 != null) {
+        const c = coinbaseDaParte(b);
+        if (c && c.altura >= alturaRegra3 && !c.texto.endsWith(POOL_SINAL_RAIZ)) return 'regra antiga da pool: atualize em blokun.org';
+      }
       const cab = b.subarray(1, 82);
       const alvo = poolAlvoDe(poolU32(meta, 69));
       let alvoRede = poolAlvoDe(poolU32(cab, 69));
@@ -2264,6 +2272,9 @@ const KINDS = new Set([4747, 4748]);
 const KIND_POOL = 4749;                // partes da pool: só com POOL=1 (servidor próprio e Cloudflare no plano pago)
 const KIND_LISTA = 4750;               // lista de endereços de um minerador da pool (idem)
 const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
+// Só consulta: gastos de raiz que saíram da cadeia (block-index.js). Ninguém publica neste tipo, e o relay responde sem
+// assinar: a carteira confere a assinatura W-OTS+ de cada um antes de acreditar.
+const KIND_ORFAS = 4751;
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };
 const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
@@ -2300,7 +2311,8 @@ export class WindowBudget {
   }
 }
 
-async function check(ev, pool = false) {
+/** leitor: Endereço Raiz (relay/raiz.js), só para as redes cujos parâmetros já o trazem. Sem ele, tudo como antes. */
+async function check(ev, pool = false, leitor = null) {
   if (!ev || typeof ev !== 'object') return 'invalid: evento';
   if (!KINDS.has(ev.kind) && !(pool && POOL_KINDS.has(ev.kind))) return 'blocked: só blocos e pagamentos Blokun';
   if (!/^[a-f0-9]{64}$/.test(ev.id) || !/^[a-f0-9]{64}$/.test(ev.pubkey) || !/^[a-f0-9]{128}$/.test(ev.sig)) return 'invalid: campos';
@@ -2315,13 +2327,15 @@ async function check(ev, pool = false) {
   if (hex(id) !== ev.id) return 'invalid: id não confere';
   try { if (!nobleSchnorr.schnorr.verify(fromHex(ev.sig), id, fromHex(ev.pubkey))) return 'invalid: assinatura'; }
   catch { return 'invalid: assinatura'; }
+  const raiz = !!leitor?.redes.has(t);
   let bytes;
   try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
   if (ev.kind === KIND_LISTA) {
     // lista: versão 1 | n | n × 33 bytes; x = SHA-256 da lista (a "raiz" que as partes citam)
-    if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
+    if (raiz && bytes[0] === 2) { if (!leitor.lista(bytes)) return 'invalid: lista'; }
+    else if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
     // só os tipos que a rede conhece: com outro tipo, nenhum bloco da pool conseguiria pagar esta lista
-    for (let at = 2; at < bytes.length; at += 33) if (bytes[at] !== 1 && bytes[at] !== 2) return 'invalid: tipo de endereço';
+    if (bytes[0] === 1) for (let at = 2; at < bytes.length; at += 33) if (bytes[at] !== 1 && bytes[at] !== 2) return 'invalid: tipo de endereço';
     if (hex(await sha256(bytes)) !== x) return 'invalid: raiz da lista';
   } else if (ev.kind === KIND_POOL) {
     // parte da pool: versão 1 + cabeçalho; x = SHA-256 do cabeçalho. A validade completa quem confere é cada minerador.
@@ -2336,6 +2350,9 @@ async function check(ev, pool = false) {
     // O índice do relay publicado confere encadeamento e prova de trabalho depois desta checagem.
     const h = tag(ev, 'h');
     if (h !== undefined && !/^\d{1,9}$/.test(h)) return 'invalid: altura';
+  } else if (raiz && bytes[0] > 1) { // versões novas: o leitor da rede decide quais existem
+    const erro = await leitor.pagamento(bytes, x);
+    if (erro) return 'invalid: ' + erro;
   } else {
     // pagamento: formato exato e id (txid = SHA-256 da transação sem as assinaturas)
     if (bytes.length < 3 || bytes[0] !== 1 || bytes[1] === 0) return 'invalid: pagamento';
@@ -2351,7 +2368,7 @@ async function check(ev, pool = false) {
     if (at >= bytes.length) return 'invalid: pagamento';
     const nOut = bytes[at];
     if (!nOut || bytes.length !== at + 1 + nOut * OUT) return 'invalid: tamanho do pagamento';
-    for (let i = 0; i < nOut; i++) { const type = bytes[at + 1 + i * OUT + 8]; if (type !== 1 && type !== 2) return 'invalid: tipo de endereço'; }
+    for (let i = 0; i < nOut; i++) { const type = bytes[at + 1 + i * OUT + 8]; if (type !== 1 && type !== 2 && !(raiz && type >= 3 && type <= 5)) return 'invalid: tipo de endereço'; }
     parts.push(bytes.subarray(at));
     const unsigned = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
     let o = 0; for (const p of parts) { unsigned.set(p, o); o += p.length; }
@@ -2367,6 +2384,7 @@ class RelayBase {
     // relay próprio: confere a prova de trabalho (Argon2id) das partes antes de guardar (auditoria C3)
     this.verificarParte = typeof env?.verificarParte === 'function' ? env.verificarParte : null;
     this.blockIndex = null;
+    this.leitorRaiz = env?.leitorRaiz ?? null;
     this.rate = new WindowBudget({ limit: 30 });
     this.readBudget = new WindowBudget({ limit: env?.queriesPerOrigin ?? 600 });
     this.connectionsPerOrigin = env?.connectionsPerOrigin ?? MAX_CONNECTIONS_PER_IP;
@@ -2435,7 +2453,7 @@ class RelayBase {
   }
 
   async store(ev, ws, { replay = false } = {}) {
-    const err = await check(ev, this.pool);
+    const err = await check(ev, this.pool, this.leitorRaiz);
     if (err) return { accepted: false, message: err };
     const x = tag(ev, 'x'), network = tag(ev, 't');
     const key = [ev.kind, network, x].join(':');
@@ -2477,7 +2495,7 @@ class RelayBase {
       };
       if (this.ctx.storage.transactionSync) this.ctx.storage.transactionSync(persist);
       else persist();
-      if (header && !replay) this.blockIndex.prune(network);
+      if (header && !replay) await this.blockIndex.prune(network);
       if (ev.kind === 4748 && Math.random() < 0.02) this.trimKind(4748, MAX_TX_KEEP);
       if (ev.kind === KIND_POOL && Math.random() < 0.01) this.trimKind(KIND_POOL, MAX_POOL_KEEP);
       if (!replay) this.broadcast(ws, ev);
@@ -2527,6 +2545,10 @@ class RelayBase {
     this.saveSubs(ws, subs);
     const seen = new Set();
     for (const f of filters) {
+      if (f.kinds?.includes(KIND_ORFAS)) {
+        for (const o of this.blockIndex?.orfas(f) ?? []) this.send(ws, ['EVENT', id, { kind: KIND_ORFAS, tags: [['t', o.t], ['x', o.x], ['d', String(o.cursor)]], content: o.bytes }]);
+        continue;
+      }
       const where = [], args = [];
       const list = (col, arr, fn = (v) => v) => {
         if (!Array.isArray(arr)) return;
@@ -2621,6 +2643,7 @@ function isolatedHash(binding, name, capacity) {
 export class Relay extends RelayBase {
   constructor(ctx, env) {
     super(ctx, env);
+    this.leitorRaiz = leitorRaiz();
     if (env.NET_TAG && !env.VERIFY_POW) throw new Error('binding VERIFY_POW obrigatório no relay publicado');
     if (env.VERIFY_POW) this.blockIndex = new BlockIndex(this.sql, isolatedHash(env.VERIFY_POW, 'blocos', 4));
     if (this.pool && !this.verificarParte) {
