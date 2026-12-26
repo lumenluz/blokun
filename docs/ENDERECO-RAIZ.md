@@ -1,5 +1,8 @@
 # Endereço Raiz · especificação (proposta, inativa)
 
+> Proposta desligada em todas as redes. O código já faz parte do programa, mas só passa a valer com a altura de início
+> marcada e o sinal dos mineradores (seção 9).
+
 **Estado:** proposta de mudança de consenso. Nada aqui vale na rede oficial antes da ativação descrita na
 seção 9. Até lá, os nós continuam recusando os tipos 3, 4 e 5 e as transações de versão 2 e 3, como hoje.
 
@@ -352,6 +355,8 @@ Testes que faltam:
 
 - [x] Exemplos em bytes (`docs/vetores/endereco-raiz.json`): versões 1 a 5, caminho, multiprova, devolução e lista da pool.
       `tools/conferir-vetores.py` refaz e confere tudo sem usar código da Blokun, só com SHA-256 e este documento
+- [x] Carteira com a proposta desligada, operação por operação contra a versão publicada: mesmos bytes, saldo, histórico
+      e carteira guardada, também depois de atualizar e de voltar (`sim/carteira-igual.mjs`)
 - [x] Mineração, pagamentos e pool de ponta a ponta, iguais antes e depois (`sim/rede-raiz/simular.mjs`, 25/12/2026: 18
       etapas, 120 blocos, 6.000 BLUN criados e 6.000 nas contas)
 - [x] Rede inteira simulada passando pela ativação, com a versão publicada e a nova juntas: dois relays, `blokund`
