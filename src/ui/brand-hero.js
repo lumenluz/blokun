@@ -95,16 +95,19 @@ function pintarMoldura(g) {
 
 let guardado = null;
 /** A arte parada, pintada uma vez por tamanho. meia: metade da largura, em raios. */
-function camadaParada(R, dpr, alcance, meiaLargura) {
-  const px = Math.max(1, Math.round(R * dpr)), chave = `${px}:${alcance.toFixed(2)}:${meiaLargura.toFixed(2)}`;
+function camadaParada(R, dpr, alcance, meiaLargura, simples) {
+  const px = Math.max(1, Math.round(R * dpr)), chave = `${px}:${alcance.toFixed(2)}:${meiaLargura.toFixed(2)}:${simples}`;
   if (guardado?.chave === chave) return guardado;
   const meiaAltura = 1.8, c = document.createElement('canvas'); c.width = Math.ceil(meiaLargura * 2 * px); c.height = Math.ceil(meiaAltura * 2 * px);
   const g = c.getContext('2d'); g.setTransform(px, 0, 0, px, c.width / 2, c.height / 2);
   brilho(g, 0, 0, Math.min(1.8, meiaLargura), '196,146,66', .22);
-  g.strokeStyle = 'rgba(226,178,98,.16)'; g.lineWidth = .045; g.beginPath(); g.arc(0, 0, 1.2, 0, TAU); g.stroke();
-  g.strokeStyle = 'rgba(232,190,116,.72)'; g.lineWidth = .0105; g.beginPath(); g.arc(0, 0, 1.2, 0, TAU); g.stroke();
-  g.strokeStyle = 'rgba(214,176,112,.34)'; g.lineWidth = .0065; g.beginPath(); g.arc(0, 0, 1.4, 0, TAU); g.stroke();
-  pintarGalhos(g, alcance); pintarRaizes(g, alcance); pintarMoldura(g);
+  if (!simples) {
+    g.strokeStyle = 'rgba(226,178,98,.16)'; g.lineWidth = .045; g.beginPath(); g.arc(0, 0, 1.2, 0, TAU); g.stroke();
+    g.strokeStyle = 'rgba(232,190,116,.72)'; g.lineWidth = .0105; g.beginPath(); g.arc(0, 0, 1.2, 0, TAU); g.stroke();
+    g.strokeStyle = 'rgba(214,176,112,.34)'; g.lineWidth = .0065; g.beginPath(); g.arc(0, 0, 1.4, 0, TAU); g.stroke();
+    pintarGalhos(g, alcance); pintarRaizes(g, alcance);
+  }
+  pintarMoldura(g);
   return guardado = { chave, c, w: meiaLargura * 2 * R, h: meiaAltura * 2 * R };
 }
 
@@ -122,15 +125,15 @@ function cuboDourado(g, s, giro, calor) {
 
 /**
  * @param {CanvasRenderingContext2D} g
- * @param {object} o { x, y, R, dpr, largura: espaço livre para cada lado em px, agora, minerando: 0 a 1, achou: 0 a 1, parado }
+ * @param {object} o { x, y, R, dpr, largura: espaço livre para cada lado em px, agora, minerando: 0 a 1, achou: 0 a 1, parado, simples: só a marca, sem anéis nem raízes }
  */
-export function desenharMarca(g, { x, y, R, dpr = 1, largura, agora = 0, minerando = 0, achou = 0, parado = false }) {
+export function desenharMarca(g, { x, y, R, dpr = 1, largura, agora = 0, minerando = 0, achou = 0, parado = false, simples = false }) {
   if (!(R > 8)) return;
   const livre = Math.min(2.6, largura / R), meia = Math.max(1.6, livre), alcance = Math.max(.22, Math.min(1, (livre - .1 - H) / (2.34 - H)));
-  const base = camadaParada(R, dpr, alcance, meia), t = parado ? 0 : agora, pulso = parado ? .5 : (1 + Math.sin(t * TAU / 4200)) / 2, batida = parado ? 0 : Math.pow(Math.max(0, Math.sin(t * TAU / 1600)), 3);
+  const base = camadaParada(R, dpr, alcance, meia, simples), t = parado ? 0 : agora, pulso = parado ? .5 : (1 + Math.sin(t * TAU / 4200)) / 2, batida = parado ? 0 : Math.pow(Math.max(0, Math.sin(t * TAU / 1600)), 3);
   g.save(); g.translate(x, y); g.drawImage(base.c, -base.w / 2, -base.h / 2, base.w, base.h); g.scale(R, R);
   // cubinhos que passeiam pelos anéis
-  for (const [i, [raio, passo]] of [[1.2, 52_000], [1.4, 74_000], [1.4, 74_000]].entries()) { const a = (parado ? 0 : t / passo * TAU) * (i ? -1 : 1) + [3.9, .8, 5.4][i]; if (raio < meia) cubinho(g, Math.cos(a) * raio, Math.sin(a) * raio, i ? .042 : .046, 1, .95, i < 2); }
+  if (!simples) for (const [i, [raio, passo]] of [[1.2, 52_000], [1.4, 74_000], [1.4, 74_000]].entries()) { const a = (parado ? 0 : t / passo * TAU) * (i ? -1 : 1) + [3.9, .8, 5.4][i]; if (raio < meia) cubinho(g, Math.cos(a) * raio, Math.sin(a) * raio, i ? .042 : .046, 1, .95, i < 2); }
   // luz do cubo no vão, mais viva minerando
   const luz = .34 + .1 * pulso + minerando * (.16 + .3 * batida) + achou * .5;
   g.globalCompositeOperation = 'lighter'; brilho(g, 0, 0, .62 + minerando * .1 * batida, '255,190,92', Math.min(.95, luz)); if (achou > 0) brilho(g, 0, 0, 1.5, '255,208,120', achou * .55); g.globalCompositeOperation = 'source-over';
@@ -138,7 +141,7 @@ export function desenharMarca(g, { x, y, R, dpr = 1, largura, agora = 0, mineran
   const giro = minerando * .3 * Math.sin(t * TAU / 5200), sobe = minerando * -.028 * Math.sin(t * TAU / 2600), escala = 1 + minerando * .045 * batida + achou * .1;
   g.save(); g.translate(0, sobe); g.scale(escala, escala); cuboDourado(g, .4, parado ? 0 : giro, Math.min(1, minerando * batida * .7 + achou)); g.restore();
   // minerando: pontos de luz saem da marca e correm pelas raízes
-  if (minerando > .02 && !parado) for (const lado of [-1, 1]) for (const [i, r] of RAIZES.entries()) {
+  if (minerando > .02 && !parado && !simples) for (const lado of [-1, 1]) for (const [i, r] of RAIZES.entries()) {
     const k = ((t / (2300 + i * 170) + i * .37 + (lado > 0 ? .5 : 0)) % 1), [a, b] = aoLongo(caminho(r, lado, alcance), k);
     brilho(g, a, b, .06, '255,222,150', minerando * .85 * Math.sin(k * Math.PI)); }
   g.restore();
