@@ -148,10 +148,15 @@ await t('relay archive: an empty answer only counts from a relay that declares i
   const x = await ativo(), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'); await depositar(x, m, [[d, 40 * COIN]], 13);
   let n = 0, answer; x.w.findOrphans = async () => { n++; return answer; };
   const ativa = x.chain.estadoRaiz().ativaEm;
+<<<<<<< HEAD
   for (const r of [null, { transacoes: [], desde: null }]) { answer = r; await falha(x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar), /history.*spendunverified/s); assert.equal(x.w.intents.size, 0, 'nothing signed'); }
   assert.equal(n, 2, 'asked every time'); assert.equal(x.w.orphansAsked.size, 0);
   x.w.policy.spendUnverified = true; await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(x.w.intents.size, 1, 'the operator can accept the risk');
   for (const [desde, tamanho] of [[ativa + 1, 0], [ativa, 1]]) { const y = await ativo(), k = await fora(y, 1); await vazios(y.chain, 3); const e = await fixo(y.w, 'bia'); await depositar(y, k, [[e, 40 * COIN]], 13); y.w.findOrphans = async () => ({ transacoes: [], desde }); const s = y.w.send({ outputs: [await comum(38, COIN)] }, y.enviar); if (tamanho) await s; else await falha(s, /history/); assert.equal(y.w.orphansAsked.size, tamanho); }
+=======
+  answer = { transacoes: [], desde: null }; await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(n, 1); assert.equal(x.w.orphansAsked.size, 0, 'no declaration: asks again next time');
+  for (const [desde, tamanho] of [[ativa + 1, 0], [ativa, 1]]) { const y = await ativo(), k = await fora(y, 1); await vazios(y.chain, 3); const e = await fixo(y.w, 'bia'); await depositar(y, k, [[e, 40 * COIN]], 13); y.w.findOrphans = async () => ({ transacoes: [], desde }); await y.w.send({ outputs: [await comum(38, COIN)] }, y.enviar); assert.equal(y.w.orphansAsked.size, tamanho); }
+>>>>>>> origin/main
 });
 
 await t('a relay that lies: a payment with a false signature does not block the coin', async () => {

@@ -673,8 +673,13 @@ export class KeyWallet {
    * Pergunta ao relay se as chaves das minhas moedas de raiz já assinaram em ramos que ele apagou e que este aparelho
    * não viu. Só acredita em assinatura feita pela chave certa desta carteira. Se o gasto era desta mesma moeda, o
    * pagamento original volta para a fila: a chave não pode assinar outro. A chave só fica conferida quando um relay
+<<<<<<< HEAD
    * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, pergunta de
    * novo: a cada meio minuto sozinha, e sempre antes de assinar (agora). Até lá, #signPayment não usa a moeda.
+=======
+   * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, segue e pergunta
+   * de novo: a cada meio minuto sozinha, e sempre antes de assinar (agora).
+>>>>>>> origin/main
    */
   async #conferirOrfas(chain, agora) {
     const { master, state } = this;
@@ -1241,7 +1246,7 @@ export class KeyWallet {
 /** Mensagem única para endereço já usado (mostrada na carteira e no envio). */
 export const VALOR_MINIMO_RAIZ = 'Para este endereço, envie pelo menos 0,01 BLUN.';
 /** Falta um relay que guarde o histórico: a tela oferece "Enviar mesmo assim" (pay com semHistorico). */
-export const HISTORICO_PENDENTE = 'Ainda não deu para conferir o histórico deste endereço fixo. O mais seguro é esperar alguns minutos e tentar de novo.';
+export const HISTORICO_PENDENTE = 'Ainda não deu para conferir o histórico do seu endereço fixo. O mais seguro é esperar alguns minutos e tentar de novo.';
 export const RAIZ_CHEIA = 'Este endereço já recebeu todos os pagamentos que podia. Peça um novo a quem vai receber.';
 export const ENDERECO_USADO = 'Esse endereço já recebeu um pagamento. No Blokun cada endereço vale para um recebimento só (segurança pós-quântica): peça um endereço novo a quem vai receber.';
 

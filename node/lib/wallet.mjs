@@ -1083,15 +1083,23 @@ export class ExchangeWallet {
   /**
    * A reorganisation can give a coin a key that signed a payment this node never saw: made by another copy of the
    * phrase and mined in a branch that is gone. The relays keep those payments; ask once per key and per day, counting only an
+<<<<<<< HEAD
    * answer from a relay that declares it kept them since the activation: an empty answer from any other proves nothing. Without one,
    * these coins wait (error with `unverified`), unless the operator set -spendunverified.
+=======
+   * answer from a relay that declares it kept them since the activation: an empty answer from any other proves nothing.
+>>>>>>> origin/main
    */
   async #askOrphans(picked, open) {
     const { chain } = this, ask = picked.filter((c) => !this.#historyKnown(c));
     const wait = () => { if (!this.policy.spendUnverified) throw Object.assign(werr(RPC.WALLET_ERROR, 'No connected relay could confirm the signature history of these fixed addresses; retry later, or start the node with -spendunverified=1 to accept the risk'), { unverified: true }); };
     if (!ask.length || !this.findOrphans) return;
     const master = this.master, found = await Promise.resolve().then(async () => this.findOrphans(await Promise.all([...new Set(ask.map((c) => c.addrHex))].map(async (a) => ({ marcas: await marcasDaRaiz(this.roots.get(a)), chaves: ask.filter((c) => c.addrHex === a).map((c) => c.chave) }))))).catch(() => null);
+<<<<<<< HEAD
     if (!found) return wait(); // nobody answered: asked again on the next payment
+=======
+    if (!found) return; // nobody answered: asked again on the next payment
+>>>>>>> origin/main
     const complete = found.desde !== null && found.desde <= (chain.estadoRaiz().ativaEm ?? 0);
     const marks = new Map(), again = [];
     for (const bytes of found.transacoes) {

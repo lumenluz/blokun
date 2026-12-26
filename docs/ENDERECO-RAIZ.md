@@ -316,8 +316,12 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     nem confere: quem lê confere a assinatura W-OTS+. Ninguém publica no tipo 4751. O relay
     acrescenta um registro com `desde` = altura a partir da qual viu todos os ramos nascerem (mais de um dia parado, ou
     arquivo cheio, recomeça a contagem). A carteira só dá a chave como conferida se `desde` alcança a ativação: resposta
+<<<<<<< HEAD
     vazia de quem não guarda o histórico não prova nada, e a consulta se repete, com aviso na tela. Até lá, a moeda de endereço
     fixo só é enviada se a pessoa escolher "Enviar mesmo assim" (no nó, `-spendunverified`); as outras seguem normais;
+=======
+    vazia de quem não guarda o histórico não prova nada, e a consulta se repete, com aviso na tela;
+>>>>>>> origin/main
   - limite de 200 mil transações, as mais antigas saem. Encher de lixo custa a prova de trabalho de blocos perdidos, e
     não esconde a verdadeira, porque a carteira lê todas as páginas.
 - **Carteira e relay:** antes de cada pagamento, a carteira pergunta pelas chaves das suas moedas de raiz. Só acredita

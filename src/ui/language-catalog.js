@@ -888,7 +888,7 @@ export const translations = [
   ["Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.", "Looking for coins in permanent addresses · {percent}%. Your balance may still increase.", "Buscando monedas en direcciones fijas · {percent}%. Tu saldo aún puede aumentar."],
   ["Este tipo de endereço ainda não está ativo na rede", "This address type is not active on the network yet", "Este tipo de dirección todavía no está activo en la red"],
   ["Para este endereço, envie pelo menos 0,01 BLUN.", "Send at least 0.01 BLUN to this address.", "Para esta dirección, envía al menos 0,01 BLUN."],
-  ["Ainda não deu para conferir o histórico deste endereço fixo. O mais seguro é esperar alguns minutos e tentar de novo.", "The history of this permanent address could not be checked yet. The safest choice is to wait a few minutes and try again.", "Aún no se pudo comprobar el historial de esta dirección fija. Lo más seguro es esperar unos minutos e intentarlo de nuevo."],
+  ["Ainda não deu para conferir o histórico do seu endereço fixo. O mais seguro é esperar alguns minutos e tentar de novo.", "The history of your permanent address could not be checked yet. The safest choice is to wait a few minutes and try again.", "Aún no se pudo comprobar el historial de tu dirección fija. Lo más seguro es esperar unos minutos e intentarlo de nuevo."],
   ["Enviar mesmo assim", "Send anyway", "Enviar de todos modos"],
   ["Este endereço já recebeu todos os pagamentos que podia. Peça um novo a quem vai receber.", "This address has received every payment it can. Ask the recipient for a new one.", "Esta dirección ya recibió todos los pagos que podía. Pide una nueva a quien va a recibir."],
   ["Moedas recuperadas", "Coins recovered", "Monedas recuperadas"],
