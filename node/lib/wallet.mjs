@@ -1083,15 +1083,17 @@ export class ExchangeWallet {
 
   /**
    * A reorganisation can give a coin a key that signed a payment this node never saw: made by another copy of the
-   * phrase and mined in a branch that is gone. The relays keep those payments; ask once per key and per day.
+   * phrase and mined in a branch that is gone. The relays keep those payments; ask once per key and per day, counting only an
+   * answer from a relay that declares it kept them since the activation: an empty answer from any other proves nothing.
    */
   async #askOrphans(picked, open) {
     const { chain } = this, ask = picked.filter((c) => { const at = c.chave === undefined ? 0 : this.orphansAsked.get(rootId(c.type, c.addrHex, c.chave)); return c.chave !== undefined && !(at !== undefined && chain.height >= at && chain.height - at < 144); });
     if (!ask.length || !this.findOrphans) return;
     const master = this.master, found = await Promise.resolve().then(async () => this.findOrphans(await Promise.all([...new Set(ask.map((c) => c.addrHex))].map(async (a) => ({ marcas: await marcasDaRaiz(this.roots.get(a)), chaves: ask.filter((c) => c.addrHex === a).map((c) => c.chave) }))))).catch(() => null);
-    if (!found) return;
+    if (!found) return; // nobody answered: asked again on the next payment
+    const complete = found.desde !== null && found.desde <= (chain.estadoRaiz().ativaEm ?? 0);
     const marks = new Map(), again = [];
-    for (const bytes of found) {
+    for (const bytes of found.transacoes) {
       let tx; try { const d = this.#decode(bytes); if (d.off !== bytes.length) continue; tx = d.tx; } catch { continue; }
       const id = await txidOf(tx);
       for (const [i, e] of (tx.inputs ?? []).entries()) {
@@ -1109,7 +1111,7 @@ export class ExchangeWallet {
       }
     }
     if (this.master !== master) throw werr(RPC.WALLET_UNLOCK_NEEDED, 'Wallet was locked while building the transaction');
-    for (const c of ask) this.orphansAsked.set(rootId(c.type, c.addrHex, c.chave), chain.height);
+    if (complete) for (const c of ask) this.orphansAsked.set(rootId(c.type, c.addrHex, c.chave), chain.height);
     const fresh = [...marks.values()].filter((m) => !this.rootUsed.has(m.a));
     if (fresh.length) this.#commitSync(...fresh);
     for (const bytes of again) await chain.addTx(bytes).catch(() => null);

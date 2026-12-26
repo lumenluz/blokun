@@ -124,7 +124,10 @@ export class KeyWallet {
   motoresDeRaiz = motoresPadrao; // os testes trocam
   guardarRaizACada = 10_000;      // ms entre gravações do progresso
   #trocosAte = null;
-  #orfasVistas = new Map(); // chave de raiz → altura em que o relay foi consultado
+  #orfasVistas = new Map(); // chave de raiz → altura em que um relay que guarda o histórico respondeu
+  #orfasTentada = 0; // hora da última consulta sem resposta completa
+  /** Há moeda de endereço fixo cujo histórico ainda não foi conferido com quem o guarda. A tela mostra; nada é retido. */
+  conferindoHistorico = false;
   /** O app liga na sincronização (NostrSync.buscarOrfas). Usado antes de cada pagamento, dentro de sincronizarRaizes. */
   buscarOrfas = null;
 
@@ -280,6 +283,8 @@ export class KeyWallet {
       }
       const projectKeys = await this.#findProjectPayments(master, state, owners, projectBatches);
       this.#checkSession(master, state);
+      // Endereço novo aqui, talvez já gasto por outro aparelho em bloco lido: a procura de trocos recomeça do zero.
+      if (found || projectKeys.some(([hex]) => !state.keys[hex])) this.#trocosAte = null;
       for (const [hex, index] of matches) state.keys[hex] ??= { index, used: null, label: 'recuperada' };
       for (const [hex, key] of projectKeys) state.keys[hex] ??= key;
       if (lastFound >= 0) state.nextKey = Math.max(state.nextKey, lastFound + 1);
@@ -633,10 +638,20 @@ export class KeyWallet {
       this.#checkSession(master, state);
       state.keys[toHex(troco.addr)] = { index: 0, troco: toHex(codigo), used: null, label: 'troco' };
     };
-    // Só os blocos novos desde a última vez, se eles ainda estão na cadeia.
-    const v = this.#trocosAte, desde = v?.state === state && chain.best[v.altura] === v.hex ? v.altura + 1 : 0;
-    for (const hex of chain.best.slice(desde)) for (const t of chain.entries.get(hex)?.txs ?? []) await olhar(t);
-    this.#trocosAte = { state, altura: chain.height, hex: chain.tipHex };
+    // Só os blocos novos desde a última vez. A leitura espera entre um bloco e outro, e nesse meio a cadeia pode crescer
+    // ou mudar de ramo: anota só o bloco que acabou de ler e continua até alcançar a ponta de verdade.
+    let v = this.#trocosAte?.state === state ? this.#trocosAte : null;
+    while (true) {
+      while (v && chain.best[v.altura] !== v.hex) { // mudou de ramo: volta ao último bloco lido que ainda vale
+        const pai = v.altura > 0 ? chain.entries.get(v.hex)?.prevHex : null;
+        v = pai ? { state, altura: v.altura - 1, hex: pai } : null;
+      }
+      const altura = v ? v.altura + 1 : 0, hex = chain.best[altura];
+      if (hex === undefined) break;
+      for (const t of chain.entries.get(hex)?.txs ?? []) await olhar(t);
+      this.#checkSession(master, state);
+      v = this.#trocosAte = { state, altura, hex };
+    }
     for (const m of chain.mempool.values()) await olhar(m);
   }
 
@@ -644,19 +659,21 @@ export class KeyWallet {
    * Antes de pagar ou destravar: aprende com a cadeia o que outro aparelho desta semente já fez. Trocos novos, e as
    * assinaturas de chaves de raiz, inclusive em blocos que saíram da cadeia, para nunca assinar outra coisa com elas.
    */
-  async sincronizarRaizes(chain) {
+  async sincronizarRaizes(chain, { agora = false } = {}) {
     if (!chain.net?.raiz || !this.master) return;
     await this.#acharTrocos(chain);
     this._syncUsedFromChain(chain);
-    await this.#conferirOrfas(chain);
+    await this.#conferirOrfas(chain, agora);
   }
 
   /**
    * Pergunta ao relay se as chaves das minhas moedas de raiz já assinaram em ramos que ele apagou e que este aparelho
    * não viu. Só acredita em assinatura feita pela chave certa desta carteira. Se o gasto era desta mesma moeda, o
-   * pagamento original volta para a fila: a chave não pode assinar outro. Sem resposta, segue e pergunta de novo depois.
+   * pagamento original volta para a fila: a chave não pode assinar outro. A chave só fica conferida quando um relay
+   * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, segue e pergunta
+   * de novo: a cada meio minuto sozinha, e sempre antes de assinar (agora).
    */
-  async #conferirOrfas(chain) {
+  async #conferirOrfas(chain, agora) {
     const { master, state } = this;
     if (!this.buscarOrfas || !state.raizes?.length) return;
     const naFila = chain._mempoolSpent(), porRaiz = new Map(), moedas = new Map();
@@ -669,13 +686,15 @@ export class KeyWallet {
       if (!porRaiz.has(nome)) porRaiz.set(nome, { r, chaves: [] });
       porRaiz.get(nome).chaves.push(u.chave); moedas.set(id, k);
     }
-    if (!porRaiz.size) return;
+    if (!porRaiz.size) { this.conferindoHistorico = false; return; }
+    if (!agora && this.conferindoHistorico && Date.now() - this.#orfasTentada < 30_000) return;
+    this.conferindoHistorico = true; this.#orfasTentada = Date.now();
     const pedidos = await Promise.all([...porRaiz.values()].map(async ({ r, chaves }) => ({ marcas: await marcasDaRaiz(r), chaves })));
-    const achadas = await Promise.resolve().then(() => this.buscarOrfas(pedidos)).catch(() => null);
+    const resposta = await Promise.resolve().then(() => this.buscarOrfas(pedidos)).catch(() => null);
     this.#checkSession(master, state);
-    if (!achadas) return;
+    if (!resposta) return;
     const novas = {}, voltar = [];
-    for (const bytes of achadas) {
+    for (const bytes of resposta.transacoes) {
       let tx; try { const l = decodeTx(bytes, 0, { raiz: true }); if (l.off !== bytes.length) continue; tx = l.tx; } catch { continue; }
       const txid = await txidOf(tx);
       for (const [i, e] of tx.inputs.entries()) {
@@ -693,7 +712,10 @@ export class KeyWallet {
       }
     }
     this.#checkSession(master, state);
-    for (const id of moedas.keys()) this.#orfasVistas.set(id, chain.height);
+    if (resposta.desde !== null && resposta.desde <= (chain.estadoRaiz().ativaEm ?? 0)) {
+      for (const id of moedas.keys()) this.#orfasVistas.set(id, chain.height);
+      this.conferindoHistorico = false;
+    }
     if (Object.keys(novas).length) { state.chavesDeRaiz = { ...state.chavesDeRaiz, ...novas }; this.save(); }
     for (const bytes of voltar) await chain.addTx(bytes).catch(() => {});
   }
@@ -802,7 +824,7 @@ export class KeyWallet {
     if (chain.trabalhoSuficiente === false) throw new Error(BAIXANDO_CADEIA);
     const { master, state } = this;
     if (!master) throw new Error('Carteira trancada');
-    await this.sincronizarRaizes(chain);
+    await this.sincronizarRaizes(chain, { agora: true });
     const { travadas } = this.coins(chain), prontas = [...await this.#devolverPresas(chain, travadas.filter((u) => u.chave === undefined && !u.segundo)), ...await this.#recuperarSegundos(chain, travadas.filter((u) => u.segundo))], naFila = chain._mempoolSpent();
     for (const { key, ...u } of travadas.filter((u) => u.chave !== undefined)) {
       if (naFila.has(key) || (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity)) continue;
@@ -975,7 +997,7 @@ export class KeyWallet {
       const naFila = [...chain.mempool.values()].reduce((n, m) => n + m.tx.outputs.filter((o) => o.type === toType && toHex(o.addr) === to).length, 0);
       if ((chain.raizes.get(nomeDaRaiz(toType, to))?.comum ?? 0) + naFila >= inicioFilaCoinbase(toType)) throw new Error(RAIZ_CHEIA);
     }
-    if (comRaiz) { await this.sincronizarRaizes(chain); this.#checkSession(master, state); }
+    if (comRaiz) { await this.sincronizarRaizes(chain, { agora: true }); this.#checkSession(master, state); }
     // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
     this._syncUsedFromChain(chain);
     const c = this.coins(chain);

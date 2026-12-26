@@ -312,7 +312,10 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - guarda as transações que gastaram raízes nos ramos que apaga, depois de 288 blocos. Consulta: `REQ` com
     `kinds: [4751]`, `#t` rede, `#m` marcas, `#k` números de chave e `#d` último item lido, 25 por página. O conteúdo é
     a transação inteira. A marca é o último nó do caminho ou, na multiprova, o endereço do grupo. O relay não assina
-    nem confere: quem lê confere a assinatura W-OTS+. Ninguém publica no tipo 4751;
+    nem confere: quem lê confere a assinatura W-OTS+. Ninguém publica no tipo 4751. O relay
+    acrescenta um registro com `desde` = altura a partir da qual viu todos os ramos nascerem (mais de um dia parado, ou
+    arquivo cheio, recomeça a contagem). A carteira só dá a chave como conferida se `desde` alcança a ativação: resposta
+    vazia de quem não guarda o histórico não prova nada, e a consulta se repete, com aviso na tela;
   - limite de 200 mil transações, as mais antigas saem. Encher de lixo custa a prova de trabalho de blocos perdidos, e
     não esconde a verdadeira, porque a carteira lê todas as páginas.
 - **Carteira e relay:** antes de cada pagamento, a carteira pergunta pelas chaves das suas moedas de raiz. Só acredita

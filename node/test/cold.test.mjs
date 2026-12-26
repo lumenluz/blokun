@@ -149,7 +149,7 @@ await t('a payment only the relays still have: its key is not used again; a fals
   for (const falsa of [false, true]) {
     const x = await ativo(), m = await moeda(x, 1), m2 = await moeda(x, 2), a = await x.w.depositAddress('ana'), base = x.chain.tip; await depositar(x, m, [[a.address, 40 * COIN], [a.address, 10 * COIN]]); const s = await sacar(x, [await comum(38, 49 * COIN)]);
     const pb = await pagar([m2], [{ value: 20 * COIN, addr: alvo(a.address).addr, type: 3 }, { value: 30 * COIN, addr: (await chave(947)).addr }]); let pai = base; for (let i = 0; i < 18; i++) pai = ok(await minerar(x.chain, { pai, txs: i === 0 ? [pb.bytes] : [] })).entry;
-    const y = await no({ cadeia: x.chain }), b = Uint8Array.from(s.bytes); if (falsa) b[300] ^= 1; let k = 0; y.w.findOrphans = async (p) => { k++; assert.equal(p[0].marcas[0], alvo(a.address).hex); assert.deepEqual(p[0].chaves, [0]); return [b, new Uint8Array(9)]; };
+    const y = await no({ cadeia: x.chain }), b = Uint8Array.from(s.bytes); if (falsa) b[300] ^= 1; let k = 0; y.w.findOrphans = async (p) => { k++; assert.equal(p[0].marcas[0], alvo(a.address).hex); assert.deepEqual(p[0].chaves, [0]); return { transacoes: [b, new Uint8Array(9)], desde: 0 }; };
     if (falsa) { assert.ok((await y.w.createUnsigned({ outputs: [await comum(39, COIN)] })).txid); assert.equal(k, 1); continue; }
     await falha(y.w.createUnsigned({ outputs: [await comum(39, COIN)] }), /already used|Insufficient/); assert.equal(k, 1); const [r] = await y.w.recover(y.enviar); assert.deepEqual([r.kind, r.error], ['unlock', undefined]); await y.bloco(); assert.ok(y.chain.txLoc.has(r.txid));
   }

@@ -71,7 +71,7 @@ await t('three deposits at one customer address: credited one by one, spent toge
 });
 
 await t('the coin changes key while the payment is being built: refused, nothing signed', async () => {
-  const x = await ativo(), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'), p = await depositar(x, m, [[d, 10 * COIN]], 13), u = x.chain.utxo.get(`${toHex(p.txid ?? x.chain.entries.get(x.chain.best[x.chain.height - 12]).txs[1].txid)}:0`); assert.equal(u.chave, 0); x.w.findOrphans = async () => { u.chave = 9; return []; };
+  const x = await ativo(), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'), p = await depositar(x, m, [[d, 10 * COIN]], 13), u = x.chain.utxo.get(`${toHex(p.txid ?? x.chain.entries.get(x.chain.best[x.chain.height - 12]).txs[1].txid)}:0`); assert.equal(u.chave, 0); x.w.findOrphans = async () => { u.chave = 9; return { transacoes: [], desde: 0 }; };
   await falha(x.w.send({ outputs: [await comum(39, COIN)] }, x.enviar), /changed/); assert.equal(x.w.rootUsed.size, 0); assert.equal(x.w.intents.size, 0);
 });
 
@@ -139,14 +139,22 @@ await t('another copy of the phrase signed: seen on chain, in a stale branch, or
     const app = new KeyWallet(memoryKeyStore()); await app.restore(await seedToPhrase(seed), x.chain); await app.recuperarRaizes(x.chain); const p = await app.pay(x.chain, (await chave(35)).addr, 5 * COIN, 1000), id = `3:${alvo(d).hex}:0`; assert.equal(x.w.rootUsed.has(id), false);
     if (onde === 'cadeia') { await x.enviar(p.bytes); await falha(x.w.send({ outputs: [await comum(36, COIN)] }, x.enviar), /Insufficient|changed/); await x.w.syncUsed(); assert.ok(x.w.rootUsed.has(id)); continue; }
     const pb = await pagar([m2], [{ value: 20 * COIN, addr: alvo(d).addr, type: 3 }, { value: 30 * COIN, addr: (await chave(941)).addr }]); if (onde === 'ramo') { await x.enviar(p.bytes); await x.bloco(); } let pai = base; for (let i = 0; i < 17; i++) pai = ok(await minerar(x.chain, { pai, txs: i === 0 ? [pb.bytes] : [] })).entry; assert.equal(x.chain.tipHex, pai.hex); void dep; x.chain.mempool.clear(); x.w.coinsCache = null;
-    let pedidos = 0; if (onde === 'relay') x.w.findOrphans = async () => { pedidos++; return [p.bytes, new Uint8Array(40), dep.bytes]; }; else await x.w.syncUsed();
+    let pedidos = 0; if (onde === 'relay') x.w.findOrphans = async () => { pedidos++; return { transacoes: [p.bytes, new Uint8Array(40), dep.bytes], desde: 0 }; }; else await x.w.syncUsed();
     if (onde === 'relay') { await falha(x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar), /already used|Insufficient/); assert.equal(pedidos, 1); } assert.ok(x.w.rootUsed.has(id), onde); const [v] = await x.w.recover(x.enviar); assert.equal(v.kind, 'unlock'); assert.equal(v.amount, 20 * COIN - 200_000); await x.bloco(); assert.ok(x.chain.txLoc.has(v.txid));
   }
 });
 
+await t('relay archive: an empty answer only counts from a relay that declares it kept the history since the activation', async () => {
+  const x = await ativo(), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'); await depositar(x, m, [[d, 40 * COIN]], 13);
+  let n = 0, answer; x.w.findOrphans = async () => { n++; return answer; };
+  const ativa = x.chain.estadoRaiz().ativaEm;
+  answer = { transacoes: [], desde: null }; await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(n, 1); assert.equal(x.w.orphansAsked.size, 0, 'no declaration: asks again next time');
+  for (const [desde, tamanho] of [[ativa + 1, 0], [ativa, 1]]) { const y = await ativo(), k = await fora(y, 1); await vazios(y.chain, 3); const e = await fixo(y.w, 'bia'); await depositar(y, k, [[e, 40 * COIN]], 13); y.w.findOrphans = async () => ({ transacoes: [], desde }); await y.w.send({ outputs: [await comum(38, COIN)] }, y.enviar); assert.equal(y.w.orphansAsked.size, tamanho); }
+});
+
 await t('a relay that lies: a payment with a false signature does not block the coin', async () => {
   const x = await ativo(), seed = Uint8Array.from(x.w.seedBytes), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'); await depositar(x, m, [[d, 40 * COIN]], 13); const app = new KeyWallet(memoryKeyStore()); await app.restore(await seedToPhrase(seed), x.chain); await app.recuperarRaizes(x.chain); const p = await app.pay(x.chain, (await chave(35)).addr, 5 * COIN, 1000); x.chain.mempool.clear(); x.w.coinsCache = null;
-  const { tx } = decodeTx(p.bytes, 0, { raiz: true }); tx.inputs[0].sig = tx.inputs[0].sigs[0].slice(); tx.inputs[0].sig[7] ^= 1; tx.inputs[0].sigs = [tx.inputs[0].sig]; const falsa = encodeTx(tx); assert.equal(falsa.length, p.bytes.length); let k = 0; x.w.findOrphans = async () => { k++; return [falsa]; };
+  const { tx } = decodeTx(p.bytes, 0, { raiz: true }); tx.inputs[0].sig = tx.inputs[0].sigs[0].slice(); tx.inputs[0].sig[7] ^= 1; tx.inputs[0].sigs = [tx.inputs[0].sig]; const falsa = encodeTx(tx); assert.equal(falsa.length, p.bytes.length); let k = 0; x.w.findOrphans = async () => { k++; return { transacoes: [falsa], desde: 0 }; };
   const r = await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(k, 1); await x.bloco(); assert.ok(x.chain.txLoc.has(r.txid));
 });
 
