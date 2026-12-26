@@ -101,7 +101,7 @@ test('a migração reinspeciona o histórico armazenado e mantém o id Nostr ant
   db.close();
 });
 
-test('retenção mantém o histórico da ponta e apaga um ramo superado fora da janela', () => {
+test('retenção mantém o histórico da ponta e apaga um ramo superado fora da janela', async () => {
   const { sql, db } = fresh();
   const index = new BlockIndex(sql, powHash);
   const network = net.id;
@@ -115,7 +115,7 @@ test('retenção mantém o histórico da ponta e apaga um ramo superado fora da 
   add('ramo-antigo', 'principal-1', 2);
   add('ramo-recente', 'principal-310', 311);
   sql.exec("INSERT INTO meta(k, v) VALUES (?, 'done')", 'headers-v1:' + network);
-  index.prune(network);
+  await index.prune(network); // com o Endereço Raiz nos parâmetros, guarda as assinaturas antes de apagar
   assert.equal(count(sql), 331);
   assert.ok(index.row(network, 'principal-1'));
   assert.ok(index.row(network, 'ramo-recente'));
