@@ -78,7 +78,9 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
   // conta rápida por endereço mostra que não são dela, e acabou.
   let taxaVista = null;
   async function rodadaDaTaxa() {
-    if (naPool || !pode() || taxaVista === wallet.state || wallet.procurandoRaizes || !ctx.walletChainCaughtUp()) return;
+    if (naPool || !pode() || taxaVista === wallet.state || !ctx.walletChainCaughtUp()) return;
+    // A busca pelos ganhos da pool vem antes, mas só existe com a proposta ativa: até lá, não segura esta.
+    if (wallet.procurandoRaizes && chain.net.raiz && chain.estadoRaiz().estado === 'ativa') return;
     naPool = true;
     const dona = wallet.state, mostrar = (busca) => { if (busca !== estado.busca) { estado.busca = busca; dispatchEvent(new Event('blokun:balance')); } };
     try {
