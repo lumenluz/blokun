@@ -1,5 +1,5 @@
 // Endereço Raiz · parte 2: as regras no consenso (docs/ENDERECO-RAIZ.md, seções 3 a 9).
-// A rede oficial fica com raiz: null (proposta desligada). Aqui a regra liga numa rede de teste.
+// A rede oficial só ativa pela contagem, a partir do bloco 3.200. Aqui a regra liga numa rede de teste.
 // Rode com: node tests/raiz-cadeia.test.mjs (sorteio grande: RAIZ_SEMENTES=40)
 import assert from 'node:assert/strict';
 import { criarRaiz, multiprova, estadoAtivacao, MATURIDADE_RAIZ } from '../src/core/raiz.js';
