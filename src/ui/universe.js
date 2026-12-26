@@ -781,7 +781,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const start=performance.now(),step=Math.log(4),q=zoom/step,index=Math.floor(q),f=q-index,blend=f*f*(3-2*f);
     const side=hh<=470&&w>hh?240:0,topSpace=side?64:Math.min(155,hh*.24),bottomSpace=side?0:Math.min(182,hh*.29);
     // a marca ocupa o vão entre o nome e os botões, com lugar embaixo para os atalhos do minerador
-    const alto=side?56:w<768?Math.min(190,hh*.225):Math.min(104,hh*.15),baixo=side?Math.min(hh-30,topoDoRodape-24):w<768?Math.min(hh-236,topoDoRodape-126):hh-(hh<620?120:244),marca=Math.max(60,baixo-alto);
+    // o aviso de atualizar o minerador é mais alto que os atalhos: a marca encolhe e ele nunca fica sob os botões
+    const aviso=minerUpdate.element.hidden?0:Math.max(0,minerUpdate.element.offsetHeight-(w<768?44:62));
+    const alto=side?56:w<768?Math.min(190,hh*.225):Math.min(104,hh*.15),baixo=(side?Math.min(hh-30,topoDoRodape-24):w<768?Math.min(hh-236,topoDoRodape-126):hh-(hh<620?120:244))-aviso,marca=Math.max(60,baixo-alto);
     const cx=(w-side)*.5,cy=alto+marca*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
     // Celular (26/12/2026, pedido do Batista): só a marca, menor, sem raízes, linhas nem blocos no fundo.
     const celular=w<768||!!side;
@@ -793,7 +795,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     const achou=foundAt&&!reduced()?Math.max(0,1-(now-foundAt)/1800):0;
     desenharMarca(g,{x:ox,y:oy,R,dpr:dpr,largura:Math.min(ox,(oy-R*.5<menu.y?menu.x:w)-ox)-6,agora:now,minerando:miningBlend,achou,parado:reduced(),simples:celular});
-    {const below=oy+R*1.1+10;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
+    {const below=Math.max(oy+R*1.1+10,!side&&w<768&&!minerUpdate.element.hidden?menu.y+2:0);const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
         const meia = Math.max(36, (poolDownloadShortcut.offsetWidth || 300) / 2 + 8);
