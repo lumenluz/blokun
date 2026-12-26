@@ -616,17 +616,22 @@ export class NostrSync {
   /**
    * Transações que gastaram estas chaves de raiz em ramos que saíram da cadeia. pedidos = [{ marcas, chaves }], uma raiz
    * por item (raiz.js: marcasDaRaiz). Devolve os bytes, sem conferir: quem usa confere a assinatura. Lê todas as páginas,
-   * para lixo no arquivo não esconder a verdadeira. null = nenhum relay respondeu tudo.
+   * para lixo no arquivo não esconder a verdadeira. null = nenhum relay respondeu tudo. desde = altura a partir da qual
+   * um relay que respondeu tudo declara guardar o histórico; null = respondeu, mas ninguém declarou (relay de terceiros).
    */
   async buscarOrfas(pedidos, prazo = 5_000) {
     const achadas = new Map(), partes = pedidos.flatMap(({ marcas, chaves }) => Array.from({ length: Math.ceil(chaves.length / 100) }, (_, i) => ({ marcas, chaves: chaves.slice(i * 100, i * 100 + 100) })));
     const ler = async (c) => {
+      let desde = 0;
       for (const { marcas, chaves } of partes) {
+        let declarado = null;
         for (let depois = 0; ;) {
           const pagina = await this._paginaOrfas(c, { kinds: [KIND_ORFAS], '#t': [this.tag], '#m': marcas, '#k': chaves.map(String), '#d': [String(depois)] }, prazo);
           if (!pagina) return false;
           let ultimo = depois;
           for (const ev of pagina) {
+            const altura = ev?.tags?.find((t) => t?.[0] === 'desde')?.[1];
+            if (ev?.kind === KIND_ORFAS && /^\d{1,9}$/.test(altura)) declarado = Number(altura);
             const d = Number(ev?.tags?.find((t) => t?.[0] === 'd')?.[1]);
             if (ev?.kind !== KIND_ORFAS || !Number.isSafeInteger(d) || typeof ev.content !== 'string' || ev.content.length > 90_000) continue;
             ultimo = Math.max(ultimo, d);
@@ -635,12 +640,14 @@ export class NostrSync {
           if (ultimo === depois) break; // página vazia, ou relay que não anda
           depois = ultimo;
         }
+        desde = declarado === null || desde === null ? null : Math.max(desde, declarado);
       }
-      return true;
+      return { desde };
     };
-    const respostas = await Promise.all([...this.conns.values()].filter((c) => c.state === 'conectado').map(ler));
-    if (!respostas.some(Boolean)) return null;
-    return [...achadas.keys()].flatMap((b) => { try { return [fromBase64(b)]; } catch { return []; } });
+    const respostas = (await Promise.all([...this.conns.values()].filter((c) => c.state === 'conectado').map(ler))).filter(Boolean);
+    if (!respostas.length) return null;
+    const alturas = respostas.flatMap(({ desde }) => (desde === null ? [] : [desde]));
+    return { transacoes: [...achadas.keys()].flatMap((b) => { try { return [fromBase64(b)]; } catch { return []; } }), desde: alturas.length ? Math.min(...alturas) : null };
   }
 
   _paginaOrfas(c, filtro, prazo) {

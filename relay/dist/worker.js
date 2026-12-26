@@ -2547,6 +2547,9 @@ class RelayBase {
     for (const f of filters) {
       if (f.kinds?.includes(KIND_ORFAS)) {
         for (const o of this.blockIndex?.orfas(f) ?? []) this.send(ws, ['EVENT', id, { kind: KIND_ORFAS, tags: [['t', o.t], ['x', o.x], ['d', String(o.cursor)]], content: o.bytes }]);
+        // Declara desde que altura o arquivo está completo. Carteira antiga ignora: o registro não tem número de página.
+        const rede = f['#t']?.[0], desde = this.blockIndex?.guardaDesde(rede) ?? null;
+        if (desde !== null) this.send(ws, ['EVENT', id, { kind: KIND_ORFAS, tags: [['t', rede], ['desde', String(desde)]], content: '' }]);
         continue;
       }
       const where = [], args = [];

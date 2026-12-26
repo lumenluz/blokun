@@ -7,7 +7,7 @@ import { txidOf } from '../src/core/tx.js';
 
 const HISTORY_WINDOW = 288;
 const MIGRATION_BATCH = 12;
-const ORFAS_POR_PAGINA = 25, MAX_ORFAS = 200_000;
+const ORFAS_POR_PAGINA = 25, MAX_ORFAS = 200_000, UM_DIA = 86_400;
 const orderedWork = (work) => work.toString(16).padStart(80, '0');
 
 export class BlockIndex {
@@ -132,6 +132,30 @@ export class BlockIndex {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(t, x) DO UPDATE SET event_id = excluded.event_id`,
     header.network, header.x, header.prev, header.height, header.time, header.bits, header.work, eventId);
+    this.acompanhar(header);
+  }
+
+  /**
+   * Endereço Raiz: desde que altura este relay viu todos os ramos nascerem, e portanto guarda as assinaturas dos que
+   * saíram da cadeia. Só conta bloco que chegou perto da hora em que foi minerado: quem copiou os blocos antigos não
+   * viu os ramos perdidos daquele tempo, e quem ficou mais de um dia parado recomeça a contagem.
+   */
+  acompanhar({ network, height, time }) {
+    const agora = this.clock();
+    if (!this.networks.get(network)?.raiz || Math.abs(agora - time) > UM_DIA) return;
+    const visto = Number(this.meta('orfas-visto:' + network) ?? 0);
+    if (this.guardaDesde(network) === null || agora - visto > UM_DIA) this.gravarMeta('orfas-desde:' + network, height);
+    this.gravarMeta('orfas-visto:' + network, agora);
+  }
+
+  meta(k) { return this.sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0]?.v ?? null; }
+
+  gravarMeta(k, v) { this.sql.exec('INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)', k, String(v)); }
+
+  /** Altura a partir da qual o arquivo de assinaturas está completo; null = não dá para garantir. */
+  guardaDesde(network) {
+    const v = this.networks.get(network)?.raiz ? this.meta('orfas-desde:' + network) : null;
+    return v === null ? null : Number(v);
   }
 
   best(network) {
@@ -190,6 +214,9 @@ export class BlockIndex {
     this.sql.exec('INSERT INTO raiz_orfas (t, x, bytes) VALUES (?, ?, ?)', network, x, toBase64(bytes));
     const { n } = this.sql.exec('SELECT n FROM raiz_orfas WHERE t = ? AND x = ?', network, x).toArray()[0];
     for (const [m, k] of chaves) this.sql.exec('INSERT OR IGNORE INTO raiz_orfas_chaves (m, k, n) VALUES (?, ?, ?)', m, k, n);
+    if (n <= MAX_ORFAS) return;
+    // Arquivo cheio: sai a mais antiga, e o relay deixa de garantir o que veio antes de agora.
+    this.gravarMeta('orfas-desde:' + network, this.best(network)?.h ?? 0);
     this.sql.exec('DELETE FROM raiz_orfas_chaves WHERE n <= ?', n - MAX_ORFAS);
     this.sql.exec('DELETE FROM raiz_orfas WHERE n <= ?', n - MAX_ORFAS);
   }

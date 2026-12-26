@@ -12,8 +12,8 @@ import { h } from './dom.js';
  */
 export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
   const { chain, wallet } = ctx;
-  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null, pool: null, busca: null };
-  let rodando = false, denovo = false, timer = null, parado = false, dono = null;
+  const estado = ctx.raizes = { fase: null, fracao: 0, raiz: null, erro: null, pool: null, busca: null, conferindo: false };
+  let rodando = false, denovo = false, timer = null, reconferir = null, parado = false, dono = null;
   wallet.buscarOrfas = (pedidos) => ctx.net.buscarOrfas(pedidos);
   const mudar = (novo) => {
     const antes = `${estado.fase}:${Math.floor(estado.fracao * 100)}:${estado.raiz?.addr}`;
@@ -24,7 +24,7 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
 
   async function rodada() {
     timer = null;
-    if (dono !== wallet.state) { dono = wallet.state; mudar({ fase: null, fracao: 0, raiz: null }); estado.busca = null; }
+    if (dono !== wallet.state) { dono = wallet.state; mudar({ fase: null, fracao: 0, raiz: null }); estado.busca = null; estado.conferindo = false; }
     if (!pode() || !chain.net.raiz || !ctx.walletChainCaughtUp()) return;
     if (chain.estadoRaiz().estado !== 'ativa') { mudar({ fase: null, raiz: null }); return; }
     if (rodando) { denovo = true; return; }
@@ -35,6 +35,7 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
         mudar({ fase: 'procurando', fracao: 0 });
         await wallet.recuperarRaizes(chain, { etapa: 'comum', onProgress: ({ fracao }) => mudar({ fase: 'procurando', fracao }) });
       }
+      estado.conferindo = wallet.conferindoHistorico;
       const raiz = await wallet.garantirRaiz(chain, { onProgress: (fracao) => mudar({ fase: 'criando', fracao }) });
       mudar({ fase: null, fracao: 0, raiz, erro: null });
       // Envio assinado que saiu da fila (relay fora, reorganização): volta com os mesmos bytes.
@@ -48,6 +49,8 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
       if (pode()) { console.warn('[Blokun] Endereço fixo:', error.message); mudar({ fase: null, erro: error.message }); }
     } finally {
       rodando = false;
+      clearTimeout(reconferir);
+      if (wallet.conferindoHistorico && !parado) reconferir = setTimeout(agendar, 31_000);
       if (denovo) { denovo = false; agendar(); }
     }
   }
@@ -74,12 +77,27 @@ export function cuidarDasRaizes(ctx, { isActive, intervalo = 1_500 }) {
     } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da pool:', error.message); }
     finally { naPool = false; mostrar(null); }
   }
-  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(buscarNaPool).then(rodadaDaPool); }, intervalo); }
+  // Carteira do projeto restaurada pelas 17 palavras: refaz os endereços fixos da taxa já publicados. Nas outras, uma
+  // conta rápida por endereço mostra que não são dela, e acabou.
+  let taxaVista = null;
+  async function rodadaDaTaxa() {
+    if (naPool || !pode() || taxaVista === wallet.state || !ctx.walletChainCaughtUp()) return;
+    // A busca pelos ganhos da pool vem antes, mas só existe com a proposta ativa: até lá, não segura esta.
+    if (wallet.procurandoRaizes && chain.net.raiz && chain.estadoRaiz().estado === 'ativa') return;
+    naPool = true;
+    const dona = wallet.state, mostrar = (busca) => { if (busca !== estado.busca) { estado.busca = busca; dispatchEvent(new Event('blokun:balance')); } };
+    try {
+      await wallet.recuperarRaizesDaTaxa(chain, { onProgress: ({ numero, total, fracao }) => mostrar(Math.floor((numero - 1 + fracao) / total * 100)) });
+      taxaVista = dona;
+    } catch (error) { if (pode()) console.warn('[Blokun] Endereço fixo da taxa:', error.message); }
+    finally { naPool = false; mostrar(null); }
+  }
+  function agendar() { if (timer === null && !parado) timer = setTimeout(() => { void rodada().then(buscarNaPool).then(rodadaDaPool).then(rodadaDaTaxa); }, intervalo); }
 
   const desligar = chain.onChange(agendar);
   addEventListener('blokun:net', agendar);
   agendar();
-  return () => { parado = true; clearTimeout(timer); desligar(); removeEventListener('blokun:net', agendar); };
+  return () => { parado = true; clearTimeout(timer); clearTimeout(reconferir); desligar(); removeEventListener('blokun:net', agendar); };
 }
 
 /** Andamento das raízes da pool para quem minera: criando, ou prontas e ainda fora do último arquivo baixado. */
@@ -126,7 +144,7 @@ export function avisoDasRaizes(ctx, cleanup) {
   function pintar() {
     const r = ctx.raizes ?? {}, presas = ctx.balanceHidden ? [] : wallet.balance(chain).coins.travadas;
     const total = presas.reduce((s, u) => s + u.value, 0), taxa = total ? wallet.taxaDasTravadas(chain) : 0;
-    const naFila = !total && !ctx.balanceHidden && enviada(), procura = r.fase === 'procurando' || r.busca != null, mostrar = procura || total > 0 || naFila;
+    const naFila = !total && !ctx.balanceHidden && enviada(), procura = r.fase === 'procurando' || r.busca != null, conferindo = !!r.conferindo && !ctx.balanceHidden, mostrar = procura || total > 0 || naFila || conferindo;
     root.hidden = !mostrar;
     if (!mostrar) return;
     const percent = r.fase === 'procurando' ? Math.round((r.fracao ?? 0) * 100) : r.busca ?? 0;
@@ -137,6 +155,7 @@ export function avisoDasRaizes(ctx, cleanup) {
         : t('Um envio antigo não pode mais entrar na cadeia. Recupere as moedas dele para o seu endereço.'))
       : naFila ? t('Recuperação enviada · entra no próximo bloco')
       : r.fase === 'procurando' ? t('Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.', { percent })
+      : !procura ? t('Conferindo o histórico dos endereços fixos. O saldo ainda pode mudar.')
       : t('Procurando ganhos da pool · {percent}%. A carteira já pode ser usada; o saldo ainda pode aumentar.', { percent });
     if (texto.textContent !== mensagem) texto.textContent = mensagem;
     const rotulo = ocupado ? t('Recuperando…') : t('Recuperar {amount} BLUN · taxa {fee}', { amount: formatPaymentAmount(total - taxa), fee: formatPaymentAmount(taxa) });
