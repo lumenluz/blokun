@@ -6,13 +6,17 @@ import { TAXA_TEXTO_COMPLETO } from '../pool/taxa.js';
 import { TAXA_CARTEIRA_001 } from '../pool/taxa-carteira-001.js';
 import { DOACAO_LISTA } from './donation.js';
 import { DOACAO_CARTEIRA_001 } from './doacao-carteira-001.js';
-import { downloadBlob, h, svgIcon } from './dom.js';
+import { copyText, downloadBlob, h, svgIcon } from './dom.js';
 import { t } from './i18n.js';
 
 export const PROJECT_PAYMENT_BATCHES = NET.hrp === 'blk1' ? [
   projectPaymentBatch(NET.id, 'pool-fee', TAXA_CARTEIRA_001),
   projectPaymentBatch(NET.id, 'donations', DOACAO_CARTEIRA_001),
 ] : [];
+
+/** Cada endereço fixo recebe a taxa de 32.768 blocos da pool, pelo menos 227 dias. Acrescentar outro depois obriga todos
+ *  os mineradores a atualizar: por isso a carteira já cria oito, mais de quatro anos. */
+export const RAIZES_DA_TAXA = 8;
 
 let publicRecipients;
 export async function projectRecipients(wallet) {
@@ -38,7 +42,8 @@ export async function projectRecipients(wallet) {
   return owned;
 }
 
-export function projectAddressesPanel({ wallet, chain }, cleanup, recipients) {
+export function projectAddressesPanel(ctx, cleanup, recipients) {
+  const { wallet, chain } = ctx;
   const controller = new AbortController();
   const { signal } = controller;
   cleanup.add(() => controller.abort());
@@ -77,5 +82,41 @@ export function projectAddressesPanel({ wallet, chain }, cleanup, recipients) {
       for (const button of buttons) button.disabled = false;
     }
   } }, svgIcon('download', 18), label));
+  if (recipients.has('pool-fee')) buttons.push(botaoDasRaizes());
   return h('div', { class: 'wallet-menu-stack' }, note, buttons);
+
+  /** Cria os endereços fixos da taxa (minutos, retoma se fechar) e entrega o texto público. */
+  function botaoDasRaizes() {
+    const prontas = () => wallet.raizesDaTaxa().length >= RAIZES_DA_TAXA, rotulo = h('span', {});
+    const pintar = () => { rotulo.textContent = prontas() ? t('Copiar endereços fixos da taxa') : t('Criar endereços fixos da taxa'); };
+    pintar();
+    return h('button', { type: 'button', class: 'wallet-menu-action', onclick: async () => {
+      if (busy || !wallet.ready || signal.aborted) return;
+      const { master, state } = wallet, mesma = () => !signal.aborted && wallet.master === master && wallet.state === state;
+      busy = true;
+      for (const button of buttons) button.disabled = true;
+      try {
+        if (!prontas()) {
+          ctx.segurarAberta?.(true); // leva mais que os 5 minutos da trava automática; some da tela e tranca em 1 minuto
+          await wallet.garantirRaizesDaTaxa(RAIZES_DA_TAXA, { onProgress: ({ numero, total, fracao }) => {
+            if (!mesma()) throw new Error('Carteira trancada');
+            note.textContent = t('Criando o endereço fixo da taxa {n} de {total} · {percent}%. Deixe esta tela aberta; se fechar, continua de onde parou.', { n: numero, total, percent: Math.floor(fracao * 100) });
+          } });
+          if (!mesma()) return;
+          note.textContent = t('Endereços fixos da taxa prontos. Toque para copiar; eles são públicos e podem ser enviados.');
+        } else {
+          const texto = await wallet.textoDasRaizesDaTaxa();
+          if (!mesma()) return;
+          if (!await copyText(texto, { notify: false })) downloadBlob(new Blob([texto], { type: 'text/plain' }), 'enderecos-fixos-da-taxa.txt');
+          note.textContent = t('Endereços fixos da taxa copiados. São públicos: pode colar e enviar.');
+        }
+      } catch (error) {
+        if (!signal.aborted) note.textContent = t(error.message);
+      } finally {
+        ctx.segurarAberta?.(false);
+        busy = false; pintar();
+        for (const button of buttons) button.disabled = false;
+      }
+    } }, svgIcon('vault', 18), rotulo);
+  }
 }

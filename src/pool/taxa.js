@@ -3,6 +3,7 @@
 // muda a impressão, e a pool desse aparelho deixa de concordar com as dos outros.
 // (Lista nova = nova versão do software, com nova impressão, anunciada publicamente.)
 
+import { fromHex, toHex } from '../core/bytes.js';
 import { TAXA_CARTEIRA_001, TAXA_CARTEIRA_001_IMPRESSAO } from './taxa-carteira-001.js';
 
 export const TAXA_LISTA = `
@@ -276,8 +277,22 @@ blk1afp2eer53dbwsy3lvtiavkolxumaloelrmxorjnkuudhhw3x5otmlsfeiixa
   { texto: TAXA_CARTEIRA_001, impressao: TAXA_CARTEIRA_001_IMPRESSAO },
 ];
 
-/** Endereço Raiz: raízes da taxa, em ordem, geradas pelo Batista antes da ativação. Vazio = segue a lista acima. */
-export const TAXA_RAIZES = [];
+/**
+ * Endereço Raiz: endereços fixos da taxa, na ordem de uso, criados pelo Batista na carteira do projeto. Uma linha por
+ * endereço: tipo, endereço e folha 0 (com ela a carteira dele se reconhece depois de restaurada). Vazio = segue a lista
+ * acima. Mudar isto muda a divisão: todos os programas da pool precisam ter a mesma lista.
+ */
+export const TAXA_RAIZES_TEXTO = '';
+export function lerRaizesDaTaxa(texto) {
+  const lista = texto.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const m = /^5 ([0-9a-f]{64}) ([0-9a-f]{64})$/.exec(l);
+    if (!m) throw new Error('Endereço fixo da taxa inválido');
+    return { tipo: 5, addr: fromHex(m[1]), folha: m[2] };
+  });
+  if (new Set(lista.map((r) => toHex(r.addr))).size !== lista.length) throw new Error('Endereço fixo da taxa repetido');
+  return lista;
+}
+export const TAXA_RAIZES = lerRaizesDaTaxa(TAXA_RAIZES_TEXTO);
 
 /** Todas as partes da lista, em ordem de uso: [texto, impressão]. */
 export const TAXA_PARTES = () => [[TAXA_LISTA, TAXA_IMPRESSAO], ...TAXA_CONTINUACOES.map((c) => [c.texto, c.impressao])];
