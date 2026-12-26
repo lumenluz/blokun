@@ -39,6 +39,7 @@ export const OPTIONS = {
   relayclaimwindow: 'Seconds a relay\'s proven higher block keeps behind_relays/not_synced raised (default 3600)',
   rpcbatchbudget: 'Milliseconds one JSON-RPC batch may run before its remaining calls are refused (default 30000)',
   spendminconf: 'Confirmations before received coins are spent (default 10)',
+  spendunverified: 'Spend fixed-address coins even when no relay can confirm their signature history (default 0)',
   paytxfee: 'Fee rate in BLUN per 1,000 bytes (default 0)',
   mintxfee: 'Minimum fee per transaction in BLUN (default 0)',
   maxtxinputs: 'Maximum inputs per transaction (default 40, maximum 50)',
@@ -177,6 +178,7 @@ export function loadConfig(argv) {
     requireEncryptedWallet: name !== 'regtest' && !flag(o.insecureplaintextwallet),
     walletPolicy: {
       spendMinConf: num(o.spendminconf, 10, 'spendminconf', 1, 10_000),
+      spendUnverified: flag(o.spendunverified),
       maxInputs: num(o.maxtxinputs, 40, 'maxtxinputs', 1, 50),
       feeRate, minFee,
       fixedPool: num(o.fixedpool, 20, 'fixedpool', 1, 1000),

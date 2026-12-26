@@ -65,7 +65,8 @@ A carteira gera as `2^h` chaves uma vez. Tempo medido num núcleo de servidor: c
 ## 4. Valores
 
 - Toda saída para uma raiz tem valor maior que zero. As regras de valor dos tipos 1 e 2 não mudam.
-- O mínimo por saída é regra dos nós (política), não do consenso: 1.000 kostab no início, ajustável sem fork.
+- O mínimo por saída é regra dos nós (política), não do consenso: 0,01 BLUN no início, ajustável sem fork. Encher a
+  fila comum de um endereço de 1.024 custa 5,12 BLUN, que ficam com o dono. Valor menor vai para endereço de uso único.
 
 ## 5. Maturidade
 
@@ -245,7 +246,7 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
 ## 10. Regras fora do consenso
 
 - **Nós e quem monta blocos:**
-  - recusam saídas abaixo de 1.000 kostab;
+  - recusam saídas abaixo de 0,01 BLUN (o destravamento é livre desse mínimo);
   - montam a coinbase primeiro;
   - adiam a transação ou o destravamento que estouraria alguma fila.
 - **Pool:**
@@ -315,7 +316,8 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     nem confere: quem lê confere a assinatura W-OTS+. Ninguém publica no tipo 4751. O relay
     acrescenta um registro com `desde` = altura a partir da qual viu todos os ramos nascerem (mais de um dia parado, ou
     arquivo cheio, recomeça a contagem). A carteira só dá a chave como conferida se `desde` alcança a ativação: resposta
-    vazia de quem não guarda o histórico não prova nada, e a consulta se repete, com aviso na tela;
+    vazia de quem não guarda o histórico não prova nada, e a consulta se repete, com aviso na tela. Até lá, a moeda de endereço
+    fixo só é enviada se a pessoa escolher "Enviar mesmo assim" (no nó, `-spendunverified`); as outras seguem normais;
   - limite de 200 mil transações, as mais antigas saem. Encher de lixo custa a prova de trabalho de blocos perdidos, e
     não esconde a verdadeira, porque a carteira lê todas as páginas.
 - **Carteira e relay:** antes de cada pagamento, a carteira pergunta pelas chaves das suas moedas de raiz. Só acredita

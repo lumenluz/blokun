@@ -71,7 +71,7 @@ export class ExchangeWallet {
     this.coinsCache = null;
     this.offChain = chain.onChange(() => { this.chainSeq++; });
     this.seen = seenAddresses;
-    this.policy = { spendMinConf: 10, maxInputs: DEFAULT_MAX_INPUTS, feeRate: 0, minFee: 0, keypool: 1000, fixedPool: 20, rootGap: ROOT_GAP, ...policy };
+    this.policy = { spendMinConf: 10, maxInputs: DEFAULT_MAX_INPUTS, feeRate: 0, minFee: 0, keypool: 1000, fixedPool: 20, rootGap: ROOT_GAP, spendUnverified: false, ...policy };
     this.log = log;
     this.journal = new Journal(file);
     this.keys = new Map();       // addrHex → { index, label, kind, created }
@@ -944,7 +944,7 @@ export class ExchangeWallet {
       if (this.isMine(o.addrHex)) throw werr(RPC.INVALID_ADDRESS_OR_KEY, `Address belongs to this wallet: ${o.text}`);
       if (isFixed(o.type)) {
         if (!this.#raizActive) throw werr(RPC.INVALID_ADDRESS_OR_KEY, `Fixed addresses are not active on this network yet: ${o.text}`);
-        if (o.value < BigInt(MIN_RAIZ_NOS)) throw werr(RPC.INVALID_PARAMETER, `Amount to a fixed address must be at least 0.00001 BLUN: ${o.text}`);
+        if (o.value < BigInt(MIN_RAIZ_NOS)) throw werr(RPC.INVALID_PARAMETER, `Amount to a fixed address must be at least 0.01 BLUN: ${o.text}`);
         if (this.roomAt(o.type, o.addrHex) < 1) throw werr(RPC.INVALID_ADDRESS_OR_KEY, `This fixed address is full; ask the recipient for a new one: ${o.text}`);
       } else if (this.seen.has(o.addrHex)) {
         throw werr(RPC.INVALID_ADDRESS_OR_KEY, `Address already received a payment and must not be reused (Blokun addresses are one-time post-quantum keys): ${o.text}`);
@@ -997,8 +997,7 @@ export class ExchangeWallet {
       if (existing) return existing;
       if (kind === 'send') this.checkDestinations(outputs);
       const coins = this.coins().filter((c) => c.status === 'spendable' && (!inputsFilter || inputsFilter(c)));
-      const plan = this.#select(coins, outputs, subtractFeeFrom, kind, Math.min(maxInputs, this.policy.maxInputs));
-      return this.#commitAndSign(plan, { requestId, requestDigest, kind }, broadcast);
+      return this.#withKnownHistory(coins, (from) => this.#commitAndSign(this.#select(from, outputs, subtractFeeFrom, kind, Math.min(maxInputs, this.policy.maxInputs)), { requestId, requestDigest, kind }, broadcast));
     });
   }
 
@@ -1084,13 +1083,15 @@ export class ExchangeWallet {
   /**
    * A reorganisation can give a coin a key that signed a payment this node never saw: made by another copy of the
    * phrase and mined in a branch that is gone. The relays keep those payments; ask once per key and per day, counting only an
-   * answer from a relay that declares it kept them since the activation: an empty answer from any other proves nothing.
+   * answer from a relay that declares it kept them since the activation: an empty answer from any other proves nothing. Without one,
+   * these coins wait (error with `unverified`), unless the operator set -spendunverified.
    */
   async #askOrphans(picked, open) {
-    const { chain } = this, ask = picked.filter((c) => { const at = c.chave === undefined ? 0 : this.orphansAsked.get(rootId(c.type, c.addrHex, c.chave)); return c.chave !== undefined && !(at !== undefined && chain.height >= at && chain.height - at < 144); });
+    const { chain } = this, ask = picked.filter((c) => !this.#historyKnown(c));
+    const wait = () => { if (!this.policy.spendUnverified) throw Object.assign(werr(RPC.WALLET_ERROR, 'No connected relay could confirm the signature history of these fixed addresses; retry later, or start the node with -spendunverified=1 to accept the risk'), { unverified: true }); };
     if (!ask.length || !this.findOrphans) return;
     const master = this.master, found = await Promise.resolve().then(async () => this.findOrphans(await Promise.all([...new Set(ask.map((c) => c.addrHex))].map(async (a) => ({ marcas: await marcasDaRaiz(this.roots.get(a)), chaves: ask.filter((c) => c.addrHex === a).map((c) => c.chave) }))))).catch(() => null);
-    if (!found) return; // nobody answered: asked again on the next payment
+    if (!found) return wait(); // nobody answered: asked again on the next payment
     const complete = found.desde !== null && found.desde <= (chain.estadoRaiz().ativaEm ?? 0);
     const marks = new Map(), again = [];
     for (const bytes of found.transacoes) {
@@ -1115,6 +1116,24 @@ export class ExchangeWallet {
     const fresh = [...marks.values()].filter((m) => !this.rootUsed.has(m.a));
     if (fresh.length) this.#commitSync(...fresh);
     for (const bytes of again) await chain.addTx(bytes).catch(() => null);
+    if (!complete) wait();
+  }
+
+  #historyKnown(c) {
+    if (c.chave === undefined) return true;
+    const at = this.orphansAsked.get(rootId(c.type, c.addrHex, c.chave)), { height } = this.chain;
+    return at !== undefined && height >= at && height - at < 144;
+  }
+
+  /** Runs a payment; if its fixed-address coins must wait for their history, tries once more with all the others. */
+  async #withKnownHistory(coins, pay) {
+    try { return await pay(coins); }
+    catch (error) {
+      if (!error.unverified) throw error;
+      const known = coins.filter((c) => this.#historyKnown(c));
+      try { return await pay(known); }
+      catch (e) { throw e.code === RPC.WALLET_INSUFFICIENT_FUNDS ? error : e; }
+    }
   }
 
   async #commitAndSign({ picked, outs, fee, change }, { requestId, requestDigest, kind }, broadcast) {
@@ -1240,10 +1259,8 @@ export class ExchangeWallet {
         && (!c.coinbase || next - c.height >= this.chain.net.coinbaseMaturity)
         && (c.chave !== undefined ? active && this.roots.has(c.addrHex) && next - c.height >= MATURIDADE_RAIZ && c.confirmations >= this.policy.spendMinConf
           : this.imported.get(c.addrHex)?.index != null && (this.intents.has(c.txid) || c.confirmations >= this.policy.spendMinConf)));
-      const plan = this.#select(coins, outputs, [], 'send');
       // Same checks as the hot path (#commitAndSign): live inputs, keys not bound, size limit.
-      this.#liveCheck(plan.picked);
-      await this.#askOrphans(plan.picked, null);
+      const plan = await this.#withKnownHistory(coins, async (from) => { const p = this.#select(from, outputs, [], 'send'); this.#liveCheck(p.picked); await this.#askOrphans(p.picked, null); return p; });
       for (const c of plan.picked) if (this.#signedBefore(c)) throw werr(RPC.WALLET_ERROR, 'internal: key already used');
       const outs = plan.outs.map((o) => ({ value: Number(o.value), type: o.type ?? ADDR_TYPE_WOTS, addr: fromHex(o.addrHex) }));
       const inputs = plan.picked.map((c) => ({ prevTxid: fromHex(c.txid), prevIndex: c.vout, ...(c.chave !== undefined ? { chave: c.chave, nos: null } : {}), sig: new Uint8Array(SIG_BYTES) }));

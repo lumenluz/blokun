@@ -4,7 +4,7 @@ import { addressToText, lerEndereco } from '../core/address.js';
 import { fromHex, toHex } from '../core/bytes.js';
 import { NET } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
-import { addressAlreadyReceived, BAIXANDO_CADEIA, ENDERECO_USADO } from '../core/keys.js';
+import { addressAlreadyReceived, BAIXANDO_CADEIA, ENDERECO_USADO, HISTORICO_PENDENTE } from '../core/keys.js';
 import { TIPOS_RAIZ } from '../core/raiz.js';
 import { CameraReceiver, drawQR } from '../transport/optical.js';
 import { copyText, downloadBlob, h, svgIcon } from './dom.js';
@@ -259,7 +259,9 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     const fullAddress = await addressToText(dest, tipo), toType = TIPOS_RAIZ.has(tipo) ? tipo : 0;
     if (!alive) return;
     const feedback = h('p', { class: 'payment-form-message', role: 'status' });
-    let signed = null;
+    let signed = null, semHistorico = false;
+    // Só aparece quando falta conferir o histórico do endereço fixo: a decisão é de quem envia.
+    const mesmoAssim = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => { if (busy || !alive) return; semHistorico = true; confirm.click(); } }, t('Enviar mesmo assim'));
     const edit = h('button', { type: 'button', class: 'link', onclick: () => {
       details.hidden = true;
       form.hidden = saved.hidden = false;
@@ -268,7 +270,8 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     } }, t(reservedId ? 'Voltar' : 'Editar'));
     const confirm = h('button', { type: 'button', class: 'cta', onclick: async () => {
       if (!alive || busy) return;
-      feedback.textContent = '';
+      const aceito = semHistorico; semHistorico = false;
+      feedback.textContent = ''; mesmoAssim.hidden = true;
       if (!internetReady(ctx)) { feedback.textContent = t('Conecte a internet para enviar.'); return; }
       busy = true;
       edit.disabled = confirm.disabled = true;
@@ -278,12 +281,12 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
         if (!internetReady(ctx)) throw Error(t('A conexão caiu. Conecte e tente de novo.'));
         feedback.textContent = t('Assinando…');
         signed ??= reservedId ? await wallet.resumePayment(chain, reservedId, 'internet')
-          : await wallet.pay(chain, dest, value, paymentFee, { channel: 'internet', toType });
+          : await wallet.pay(chain, dest, value, paymentFee, { channel: 'internet', toType, semHistorico: aceito });
         const res = await chain.addTx(signed.bytes);
         accepted = ['aceita', 'duplicada', 'confirmada'].includes(res.status);
         if (!accepted) throw Error(res.reason || `Transação não aceita (${res.status}).`);
       } catch (e) {
-        if (alive) feedback.textContent = t(e.message || 'Não foi possível enviar.');
+        if (alive) { feedback.textContent = t(e.message || 'Não foi possível enviar.'); mesmoAssim.hidden = e.message !== HISTORICO_PENDENTE; }
       } finally {
         busy = false;
         edit.disabled = confirm.disabled = accepted;
@@ -299,7 +302,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${formatPaymentAmount(value)} BLUN`),
       h('code', { class: 'payment-address', dir: 'ltr', translate: 'no' }, fullAddress),
       h('small', {}, t('Taxa {fee} BLUN · Total {total} BLUN', { fee: formatPaymentAmount(paymentFee), total: formatPaymentAmount(value + paymentFee) })),
-      feedback, h('div', { class: 'payment-review-actions' }, edit, confirm));
+      feedback, mesmoAssim, h('div', { class: 'payment-review-actions' }, edit, confirm));
     form.hidden = saved.hidden = true;
     details.hidden = false;
     confirm.focus();

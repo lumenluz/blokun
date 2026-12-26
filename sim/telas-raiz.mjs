@@ -63,19 +63,21 @@ try {
   const enviar = async (p, para, valor) => { await ir(p, 'universo'); await espera(600); await ir(p, 'enviar'); await ate(() => p.locator('input[placeholder^="blk1"]').isVisible(), 'tela de envio');
     await p.locator('input[placeholder^="blk1"]').fill(para); await p.locator('input[placeholder="0,00"]').fill(valor); await p.getByRole('button', { name: 'Revisar envio' }).click(); await espera(700); };
   const confirmar = async (p) => { await p.getByRole('button', { name: /^Enviar$/ }).last().click(); await espera(800); await pin(p); };
-  await enviar(A, b.texto, '0,000001'); await foto(A, '04-revisao'); assert.ok((await A.locator('.payment-review code').innerText()).trim() === b.texto, 'a revisão mostra o endereço fixo inteiro'); await confirmar(A);
-  await ate(async () => /pelo menos 0,00001 BLUN/.test(await A.locator('.payment-review').innerText()), 'recusa do valor mínimo'); assert.equal(c.mempool.size, 0); await A.getByRole('button', { name: 'Editar' }).click(); passo('valor que a rede recusaria: avisa antes de assinar');
-  await A.locator('input[placeholder="0,00"]').fill('15'); await A.getByRole('button', { name: 'Revisar envio' }).click(); await espera(700); await confirmar(A);
+  // o relay deste teste não guarda o histórico de assinaturas: moeda de endereço fixo só sai se a pessoa mandar
+  const mesmoAssim = async (p) => { const m = p.getByRole('button', { name: 'Enviar mesmo assim' }); await ate(() => m.isVisible(), 'pergunta antes de enviar'); assert.equal(c.mempool.size, 0, 'nada saiu antes da resposta'); await m.click(); await espera(800); await pin(p); };
+  await enviar(A, b.texto, '0,009'); await foto(A, '04-revisao'); assert.ok((await A.locator('.payment-review code').innerText()).trim() === b.texto, 'a revisão mostra o endereço fixo inteiro'); await confirmar(A);
+  await ate(async () => /pelo menos 0,01 BLUN/.test(await A.locator('.payment-review').innerText()), 'recusa do valor mínimo'); assert.equal(c.mempool.size, 0); await A.getByRole('button', { name: 'Editar' }).click(); passo('valor que a rede recusaria: avisa antes de assinar');
+  await A.locator('input[placeholder="0,00"]').fill('15'); await A.getByRole('button', { name: 'Revisar envio' }).click(); await espera(700); assert.equal(await A.getByRole('button', { name: 'Enviar mesmo assim' }).isVisible(), false); await confirmar(A); await ate(async () => /conferir o histórico/.test(await A.locator('.payment-review').innerText()), 'aviso do histórico', 30_000); await foto(A, '04b-historico'); await mesmoAssim(A); passo('sem relay que guarde o histórico: avisa, nada sai, e a pessoa decide');
   await ate(() => c.mempool.size === 1, 'pagamento no relay'); assert.equal([...c.mempool.values()][0].tx.version, 2); await ate(async () => /\+15/.test(await cartao(B).innerText()), 'B vê chegar'); await minerarFila(); await vazios(c, 12);
   await ate(async () => /^15\b/.test((await resumo(B)).trim()), 'saldo de B'); await foto(B, '05-b-recebeu'); passo('A paga o endereço fixo de B pela tela; B vê chegar e o saldo confirma');
 
   // moedas presas: o destino enche enquanto o pagamento de A espera
   const cheia = await criarRaiz(new Uint8Array(32).fill(7), 3), r3 = { tipo: 3, endereco: cheia.endereco };
-  for (const [i, q] of [[2, 254], [3, 254]]) await minerar(c, { txs: [(await pagar([ms[i]], Array.from({ length: q }, () => saidaRaiz(r3, 1000)).concat([{ value: 50 * COIN - q * 1000, addr: (await chave(60 + i)).addr }]))).bytes] });
-  await minerar(c, { txs: [(await pagar([ms[4]], [saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), saidaRaiz(r3, 1000), { value: 50 * COIN - 3000, addr: (await chave(66)).addr }])).bytes] });
+  for (const [i, q] of [[2, 254], [3, 254]]) await minerar(c, { txs: [(await pagar([ms[i]], Array.from({ length: q }, () => saidaRaiz(r3, COIN / 100)).concat([{ value: 50 * COIN - q * COIN / 100, addr: (await chave(60 + i)).addr }]))).bytes] });
+  await minerar(c, { txs: [(await pagar([ms[4]], [saidaRaiz(r3, COIN / 100), saidaRaiz(r3, COIN / 100), saidaRaiz(r3, COIN / 100), { value: 50 * COIN - 3 * COIN / 100, addr: (await chave(66)).addr }])).bytes] });
   // 40 precisa das duas moedas de A: a de raiz (30) volta pelo destravamento e a comum (quase 25), pela devolução, num toque só.
   await minerar(c, { txs: [(await pagar([ms[6]], [saidaRaiz(a, 30 * COIN), { value: 20 * COIN, addr: (await chave(67)).addr }])).bytes] }); await vazios(c, 12); await abrirCarteira(A); await ate(async () => /^(54,99|55\b)/.test((await resumo(A)).trim()), 'A alcança a cadeia e vê o saldo novo');
-  await enviar(A, await addressToText(cheia.endereco, 3), '40'); await confirmar(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
+  await enviar(A, await addressToText(cheia.endereco, 3), '40'); await confirmar(A); await mesmoAssim(A); await ate(() => c.mempool.size === 1, 'pagamento esperando');
   await minerar(c, { txs: [(await pagar([ms[5]], [saidaRaiz(r3, 50 * COIN)])).bytes] }); await vazios(c, 1);
   const A2 = A; await A2.goto(A2.url().split('#')[0]).catch(() => {}); await espera(1500);
   await A2.getByRole('button', { name: /entrar/i }).first().click().catch(() => {}); await espera(800); await pin(A2); await espera(2500); await abrirCarteira(A2);
@@ -84,7 +86,7 @@ try {
   await A2.locator('.raiz-recuperar').click(); await espera(2500); assert.match(await A2.locator(recusa).innerText(), /motivo do teste/, 'a recusa fica escrita na tela'); assert.equal(await A2.locator('.raiz-recuperar').isEnabled(), true);
   await A2.evaluate(() => { globalThis.recusarEnvios = false; });
   await A2.locator('.raiz-recuperar').click(); await ate(() => [3, 4].every((v) => [...c.mempool.values()].some((m) => m.tx.version === v)), 'as duas recuperações no relay'); await ate(async () => /entra no próximo bloco/.test(await total(A2)), 'aviso de recuperação enviada'); await foto(A2, '07-recuperando');
-  await minerarFila(); await vazios(c, 12); let fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.equal(await A2.locator('.raiz-aviso').isVisible(), false, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
+  await minerarFila(); await vazios(c, 12); let fim = await ate(async () => { const t = (await total(A2)).trim(); return /^54,99/.test(t) && !/recuperar/.test(t) ? t : null; }, 'saldo recuperado'); await foto(A2, '08-recuperado'); assert.doesNotMatch(await A2.locator('.raiz-aviso').innerText(), /Recupera/, 'depois do bloco, o aviso de recuperação enviada some'); passo('envio que morreu: o saldo mostra, um toque recupera, e o valor volta · ' + fim.split('\n')[0]);
 
   // quem minera ganha as duas raízes da pool, criadas em segundo plano
   const minerador = async (p) => { await abrirCarteira(p); await p.locator('.universe-wallet').getByRole('button', { name: 'Menu' }).click(); await p.getByRole('button', { name: 'Minerador do computador' }).click(); }, estadoPool = (p) => p.locator('.wallet-miner .mining-address-status').innerText();

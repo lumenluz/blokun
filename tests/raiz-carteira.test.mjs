@@ -171,11 +171,12 @@ await test('nada é assinado para um destino que a rede recusaria: valor abaixo 
   const d = await nova(), x = await carteira(), outra = await criarRaiz(new Uint8Array(32).fill(3), 3); await vazios(d, ATIVA_EM - 1);
   const m = await moedaSimples(d, 995), n = await moedaSimples(d, 996); await receber(d, alvo(await x.garantirRaiz(d)), [30 * COIN]); await vazios(d, 12);
   const paga = (v) => x.pay(d, outra.endereco, v, 1000, { toType: 3 }), k = `3:${toHex(outra.endereco)}`, intacta = () => { assert.equal(x.balance(d).spendable, 30 * COIN); assert.deepEqual(x.state.paymentIntents ?? [], []); assert.deepEqual(x.state.chavesDeRaiz ?? {}, {}); };
-  await assert.rejects(paga(999), /pelo menos 0,00001 BLUN/); intacta();
+  await assert.rejects(paga(COIN / 100 - 1), /pelo menos 0,01 BLUN/); intacta();
+  { const y = await pagar([m], [saidaRaiz(outra, COIN / 100 - 1), { value: 49 * COIN, addr: (await chave(986)).addr }]), r = await d.addTx(y.bytes); assert.equal(r.status, 'inválida'); assert.match(r.reason, /abaixo do mínimo/); }
   d.raizes.set(k, { comum: 512, coinbase: 0 }); await assert.rejects(paga(COIN), /já recebeu todos os pagamentos/); intacta();
   d.raizes.set(k, { comum: 510, coinbase: 0 }); for (const y of [m, n]) assert.equal((await d.addTx((await pagar([y], [saidaRaiz(outra, 50 * COIN)])).bytes)).status, 'aceita');
   await assert.rejects(paga(COIN), /já recebeu todos os pagamentos/); intacta();
-  d.raizes.set(k, { comum: 509, coinbase: 0 }); assert.equal((await d.addTx((await paga(1000)).bytes)).status, 'aceita');
+  d.raizes.set(k, { comum: 509, coinbase: 0 }); assert.equal((await d.addTx((await paga(COIN / 100)).bytes)).status, 'aceita');
 });
 
 await test('histórico: o destravamento aparece com o valor que voltou, não como envio de zero', async () => {

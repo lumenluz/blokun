@@ -14,6 +14,8 @@ Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has 
 * `blokun_submitsigned` verifies every signature before keeping the file (all networks).
 * A watch-only node marks imported signer keys spent on chain by another copy, and reports them in
   `blokun_signerreservations` (all networks).
+* Fixed-address coins are spent only after a relay that keeps the signature history confirms it; `-spendunverified=1` accepts
+  the risk. Minimum of 0.01 BLUN per payment to a fixed address.
 * `-regtestraiz=start,window,threshold` enables the proposal on regtest.
 
 ## 0.9.4 — 25 Dec 2026
