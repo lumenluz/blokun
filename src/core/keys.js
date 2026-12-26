@@ -666,12 +666,15 @@ export class KeyWallet {
     await this.#conferirOrfas(chain, agora);
   }
 
+  /** Um relay que guarda o histórico respondeu sobre esta chave há menos de um dia? */
+  #conferida(id, chain) { const visto = this.#orfasVistas.get(id); return visto !== undefined && chain.height >= visto && chain.height - visto < 144; }
+
   /**
    * Pergunta ao relay se as chaves das minhas moedas de raiz já assinaram em ramos que ele apagou e que este aparelho
    * não viu. Só acredita em assinatura feita pela chave certa desta carteira. Se o gasto era desta mesma moeda, o
    * pagamento original volta para a fila: a chave não pode assinar outro. A chave só fica conferida quando um relay
-   * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, segue e pergunta
-   * de novo: a cada meio minuto sozinha, e sempre antes de assinar (agora).
+   * declara guardar o histórico desde a ativação; vazio de quem não guarda não prova nada. Sem isso, pergunta de
+   * novo: a cada meio minuto sozinha, e sempre antes de assinar (agora). Até lá, #signPayment não usa a moeda.
    */
   async #conferirOrfas(chain, agora) {
     const { master, state } = this;
@@ -679,8 +682,8 @@ export class KeyWallet {
     const naFila = chain._mempoolSpent(), porRaiz = new Map(), moedas = new Map();
     for (const [k, u] of chain.utxo) {
       if (u.chave === undefined || naFila.has(k)) continue;
-      const nome = nomeDaRaiz(u.type, u.addrHex), id = `${nome}:${u.chave}`, antes = state.chavesDeRaiz?.[id], visto = this.#orfasVistas.get(id);
-      if ((antes && antes.gasto !== k) || (visto !== undefined && chain.height - visto < 144 && chain.height >= visto)) continue;
+      const nome = nomeDaRaiz(u.type, u.addrHex), id = `${nome}:${u.chave}`, antes = state.chavesDeRaiz?.[id];
+      if ((antes && antes.gasto !== k) || this.#conferida(id, chain)) continue;
       const r = state.raizes.find((x) => x.tipo === u.type && x.addr === u.addrHex);
       if (!r) continue;
       if (!porRaiz.has(nome)) porRaiz.set(nome, { r, chaves: [] });
@@ -981,7 +984,7 @@ export class KeyWallet {
     if (changed && persist) this.save();
   }
 
-  async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null, toType = 0 }) {
+  async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null, toType = 0, semHistorico = false }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (chain.trabalhoSuficiente === false) throw new Error(BAIXANDO_CADEIA);
@@ -1002,7 +1005,11 @@ export class KeyWallet {
     this._syncUsedFromChain(chain);
     const c = this.coins(chain);
     const candidates = channel === 'internet' ? c.spendable : [...c.spendable, ...c.incoming.filter(u=>!u.raizNaFila)];
-    const pool = candidates.filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
+    let pool = candidates.filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
+    // Moeda de endereço fixo só sai com o histórico conferido, ou se a pessoa mandar assim mesmo. As outras seguem.
+    const saldoTodo = pool.reduce((s, u) => s + BigInt(u.value), 0n);
+    if (comRaiz && this.buscarOrfas && !semHistorico) pool = pool.filter((u) => u.chave === undefined || this.#conferida(`${nomeDaRaiz(u.type, u.addrHex)}:${u.chave}`, chain));
+    const esperando = saldoTodo - pool.reduce((s, u) => s + BigInt(u.value), 0n);
     const neededBig = BigInt(amount) + BigInt(fee);
     const escolher = (ordem) => {
       const picked = [], usados = new Set();
@@ -1032,6 +1039,7 @@ export class KeyWallet {
     }
     const { picked, soma: totalBig } = escolha ?? escolher(pool);
     const total = Number(totalBig);
+    if (totalBig < neededBig && esperando > 0n && saldoTodo >= neededBig) throw new Error(HISTORICO_PENDENTE);
     if (totalBig < neededBig) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} kostab)`);
     const change = total - amount - fee;
     const payment = { t: Date.now(), amount, to, fee, channel, inputs: picked.map(({ key, addrHex, chave, type }) => ({ key, addr: addrHex, ...(chave === undefined ? {} : { tipo: type, chave }) })) };
@@ -1231,7 +1239,9 @@ export class KeyWallet {
 }
 
 /** Mensagem única para endereço já usado (mostrada na carteira e no envio). */
-export const VALOR_MINIMO_RAIZ = 'Para este endereço, envie pelo menos 0,00001 BLUN.';
+export const VALOR_MINIMO_RAIZ = 'Para este endereço, envie pelo menos 0,01 BLUN.';
+/** Falta um relay que guarde o histórico: a tela oferece "Enviar mesmo assim" (pay com semHistorico). */
+export const HISTORICO_PENDENTE = 'Ainda não deu para conferir o histórico deste endereço fixo. O mais seguro é esperar alguns minutos e tentar de novo.';
 export const RAIZ_CHEIA = 'Este endereço já recebeu todos os pagamentos que podia. Peça um novo a quem vai receber.';
 export const ENDERECO_USADO = 'Esse endereço já recebeu um pagamento. No Blokun cada endereço vale para um recebimento só (segurança pós-quântica): peça um endereço novo a quem vai receber.';
 

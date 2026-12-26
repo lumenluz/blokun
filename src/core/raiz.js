@@ -17,8 +17,9 @@ export const SINAL_RAIZ = '/raiz1/';
 /** Maturidade das moedas de raiz, em blocos. */
 export const MATURIDADE_RAIZ = 12;
 
-/** Menor saída para uma raiz que os nós repassam, em kostab. Regra dos nós, fora do consenso. */
-export const MIN_RAIZ_NOS = 1_000;
+/** Menor saída para uma raiz que os nós repassam, em kostab: 0,01 BLUN. Regra dos nós, fora do consenso. Encher
+ * os 512 lugares de um endereço alheio passa a custar 5,12 BLUN, que ficam com o dono dele. */
+export const MIN_RAIZ_NOS = 1_000_000;
 
 const no32 = (n) => n instanceof Uint8Array && n.length === 32;
 const u8 = (n) => Uint8Array.of(n);

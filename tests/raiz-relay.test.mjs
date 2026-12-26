@@ -131,14 +131,14 @@ await t('pagamento perdido numa reorganização: a carteira acha o original no r
   aceito(await minerar(B, { txs: [g], taxas: 1000 })); await w2.sincronizarRaizes(B); assert.equal(w2.balance(B).spendable, 40 * COIN - 1000); s.destroy();
 });
 
-await t('relay mentiroso ou calado: nada falso entra na carteira, e a falta de resposta não trava', async () => {
+await t('relay mentiroso ou calado: nada falso entra na carteira, e a falta de resposta avisa antes de enviar', async () => {
   const c = await nova(); await vazios(c, ATIVA_EM - 1); const v = new KeyWallet(memoryKeyStore()); await v.createNew(); const rz = await v.garantirRaiz(c), m = await moedaSimples(c, 31); await vazios(c, 3);
   aceito(await minerar(c, { txs: [(await pagar([m], [saidaRaiz(alvo(rz), 50 * COIN)])).bytes] })); await vazios(c, 12);
   const falso = encodeTx({ version: 2, coinbase: null, inputs: [{ prevTxid: h32('y'), prevIndex: 0, chave: 0, nos: Array.from({ length: 10 }, () => h32('n')), sigs: [new Uint8Array(1120).fill(7)] }], outputs: [{ value: 5, type: 1, addr: h32('z') }], grupos: [] });
   v.buscarOrfas = async (p) => { assert.deepEqual(p, [{ marcas: await marcasDaRaiz(rz), chaves: [0] }]); return { transacoes: [falso, new Uint8Array([2, 1])], desde: 0 }; };
   await v.sincronizarRaizes(c); assert.equal(v.balance(c).spendable, 50 * COIN); assert.equal(v.state.chavesDeRaiz, undefined);
   const u = new KeyWallet(memoryKeyStore()); await u.restore(v.phrase); await u.recuperarRaizes(c); u.buscarOrfas = async () => { throw new Error('sem internet'); };
-  assert.equal((await u.pay(c, (await chave(33)).addr, COIN, 1000)).bytes[0], 2);
+  await assert.rejects(u.pay(c, (await chave(33)).addr, COIN, 1000), /histórico/); assert.equal((await u.pay(c, (await chave(33)).addr, COIN, 1000, { semHistorico: true })).bytes[0], 2);
   const mudo = { relays: ['wss://mudo'], WebSocketImpl: class { constructor() { setTimeout(() => this.onopen?.(), 0); } send() {} close() {} }, store: guarda() }, s = new NostrSync(c, mudo); s.start(); await new Promise((q) => setTimeout(q, 20));
   const t0 = Date.now(); assert.deepEqual(await s.buscarOrfas([{ marcas: ['00'.repeat(32)], chaves: [0] }], 200), null, 'ninguém respondeu é diferente de nada achado'); assert.ok(Date.now() - t0 < 2000); s.destroy();
 });
@@ -169,12 +169,19 @@ await t('histórico conferido só com quem o guarda: calado, sem suporte, incomp
   const perguntar = async (...rs) => { const s = new NostrSync(c, { relays: rs.map((_, i) => 'wss://r' + i), WebSocketImpl: class { constructor(u) { return new rs[Number(u.match(/r(\d)/)[1])].WS(); } }, store: guarda() }); s.start(); assert.ok(await ate(() => [...s.conns.values()].filter((x) => x.state === 'conectado').length === rs.length)); const x = await s.buscarOrfas(pedido, 300); s.destroy(); return x; };
   assert.equal((await perguntar(vivo)).desde <= ativa, true); assert.equal((await perguntar(copia)).desde, null, 'copiou os blocos, mas não viu os ramos que saíram'); assert.equal((await perguntar(terceiro)).desde, null); assert.equal(await perguntar(cai), null);
   assert.equal((await perguntar(terceiro, cai, vivo)).desde <= ativa, true, 'basta um que guarde');
-  // na carteira: sem quem guarde, a busca continua pendente e é refeita; o pagamento segue como hoje
+  // na carteira: sem quem guarde, a busca continua pendente e é refeita; o pagamento com ela pergunta antes
   const u = new KeyWallet(memoryKeyStore()); await u.restore(v.phrase); await u.recuperarRaizes(c); let n = 0, resposta = { transacoes: [], desde: null }; u.buscarOrfas = async () => { n++; return resposta; };
   await u.sincronizarRaizes(c); assert.equal(u.conferindoHistorico, true); await u.sincronizarRaizes(c); assert.equal(n, 1, 'não repete a cada bloco: espera um pouco'); await u.sincronizarRaizes(c, { agora: true }); assert.equal(n, 2);
   for (const r of [null, { transacoes: [], desde: ativa + 1 }]) { resposta = r; await u.sincronizarRaizes(c, { agora: true }); assert.equal(u.conferindoHistorico, true); }
   resposta = { transacoes: [], desde: ativa }; await u.sincronizarRaizes(c, { agora: true }); assert.equal(u.conferindoHistorico, false); await u.sincronizarRaizes(c, { agora: true }); assert.equal(n, 5, 'conferida: não pergunta de novo');
-  const outra = new KeyWallet(memoryKeyStore()); await outra.restore(v.phrase); await outra.recuperarRaizes(c); outra.buscarOrfas = async () => null; await outra.sincronizarRaizes(c); assert.equal(outra.balance(c).spendable, 50 * COIN); assert.equal((await outra.pay(c, (await chave(53)).addr, COIN, 1000)).bytes[0], 2);
+  const outra = new KeyWallet(memoryKeyStore()); await outra.restore(v.phrase); await outra.recuperarRaizes(c); outra.buscarOrfas = async () => null; await outra.sincronizarRaizes(c); assert.equal(outra.balance(c).spendable, 50 * COIN); await assert.rejects(outra.pay(c, (await chave(53)).addr, COIN, 1000), /histórico/);
+  assert.deepEqual([outra.balance(c).spendable, outra.state.paymentIntents ?? [], outra.state.chavesDeRaiz ?? {}], [50 * COIN, [], {}], 'nada foi assinado nem reservado');
+  await assert.rejects(outra.pay(c, (await chave(53)).addr, 60 * COIN, 1000, { semHistorico: true }), /insuficiente/); await assert.rejects(outra.pay(c, (await chave(53)).addr, 60 * COIN, 1000), /insuficiente/, 'falta de saldo continua sendo falta de saldo');
+  assert.equal((await outra.pay(c, (await chave(53)).addr, COIN, 1000, { semHistorico: true })).bytes[0], 2, 'enviar mesmo assim');
+  // quem respondeu guarda o histórico: paga sem perguntar. E moeda de uso único nunca espera.
+  const calma = new KeyWallet(memoryKeyStore()); await calma.restore(v.phrase); await calma.recuperarRaizes(c); calma.buscarOrfas = async () => ({ transacoes: [], desde: ativa }); assert.equal((await calma.pay(c, (await chave(54)).addr, COIN, 1000)).bytes[0], 2);
+  const mista = new KeyWallet(memoryKeyStore()); await mista.restore(v.phrase); await mista.recuperarRaizes(c); mista.buscarOrfas = async () => null; const d2 = await nova(); for (let h = 1; h <= c.height; h++) await d2.addBlock(c.entryAt(h).bytes);
+  aceito(await minerar(d2, { cb: [{ value: 50 * COIN, addr: await mista.minerAddress() }] })); await vazios(d2, 13); const soUso = await mista.pay(d2, (await chave(55)).addr, 45 * COIN, 1000); assert.ok(decodeTx(soUso.bytes, 0, { raiz: true }).tx.inputs.every((e) => e.chave === undefined)); await d2.addTx(soUso.bytes); await assert.rejects(mista.pay(d2, (await chave(56)).addr, 45 * COIN, 1000), /histórico/);
   // relay parado mais de um dia pode ter perdido ramos: volta a declarar só dali em diante. O limite do arquivo também conta.
   const antes = (await perguntar(vivo)).desde; await vazios(c, 1); relogio.agora = c.tip.header.time + 5; vivo.relay.blockIndex.sql.exec("UPDATE meta SET v = ? WHERE k = ?", String(relogio.agora - 90_000), 'orfas-visto:' + NET.id);
   assert.equal((await vivo.enviarBloco(c.entryAt(c.height).bytes, c.height)).accepted, true); assert.equal((await perguntar(vivo)).desde, c.height); assert.ok(antes < c.height);

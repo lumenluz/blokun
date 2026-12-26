@@ -58,7 +58,7 @@ The proposal in [ENDERECO-RAIZ.md](ENDERECO-RAIZ.md) adds fixed addresses, which
 activate it, the rules above apply and the node behaves exactly as described. Once active, this node:
 
 * **pays fixed addresses.** `validateaddress` returns `blokun_fixed: true`, `blokun_room` (payments it can still
-  receive) and `blokun_active`. The minimum is 0.00001 BLUN. Paying the same fixed address again is allowed;
+  receive) and `blokun_active`. The minimum is 0.01 BLUN. Paying the same fixed address again is allowed;
 * **signs a return address on every withdrawal** (34 bytes more). If the withdrawal can never confirm, for example
   because the fixed address filled first, the coins can only go back to this wallet;
 * **reports `blokun_status: "recoverable"`** (`getbalances` → `blokun_recoverable`) for coins of a dead withdrawal, and
@@ -152,6 +152,7 @@ node pins the mainnet genesis hash at start-up.
 | `-rpcbatchbudget` | 30000 | milliseconds one JSON-RPC batch may run; calls that would start later return error −1 "Batch time budget exceeded" with their own `id` and are **not run** (send them again) |
 | `-relayclaimwindow` | 3600 | seconds a relay's proven higher block keeps `behind_relays`/`not_synced` raised |
 | `-spendminconf` | 10 | confirmations before received coins are spent by the wallet |
+| `-spendunverified` | 0 | spend fixed-address coins even when no connected relay can confirm their signature history. By default they wait (error `-4`, safe to retry) and other coins are used |
 | `-paytxfee`, `-mintxfee` | 0 | fee rate (BLUN per 1,000 bytes) and minimum fee |
 | `-maxtxinputs` | 40 | inputs per transaction (≤ 50; transactions are capped at 64,000 bytes) |
 | `-keypool` | 1000 | addresses derived ahead of time (on worker threads) |

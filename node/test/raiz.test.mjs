@@ -65,7 +65,7 @@ await t('withdrawal to a fixed address, twice to the same one; every payment car
   const x = await ativo(); for (let i = 0; i < 3; i++) await x.ganhar(await novo(x.w)); await vazios(x.chain, 3); const voltas = new Set();
   for (const v of [30, 20]) { const r = await x.w.send({ outputs: [alvo(LOJA, v * COIN)] }, x.enviar), tx = lerTx(x.w.intents.get(r.txid).signedHex); assert.equal(tx.version, 2); assert.equal(tx.devolucao.type, 1); voltas.add(toHex(tx.devolucao.addr)); assert.ok(x.w.isMine(toHex(tx.devolucao.addr))); await x.bloco(); assert.ok(x.chain.txLoc.has(r.txid)); }
   assert.equal(voltas.size, 2); assert.deepEqual(moedasDaRaiz(x.chain, LOJA).map((m) => m.value).sort(), [20 * COIN, 30 * COIN]);
-  await falha(x.w.send({ outputs: [alvo(LOJA, 999)] }, x.enviar), /at least 0\.00001/, -8); const usadas = x.w.used.size;
+  await falha(x.w.send({ outputs: [alvo(LOJA, 999)] }, x.enviar), /at least 0\.01/, -8); const usadas = x.w.used.size;
   x.chain.raizes.set(kLoja, { comum: 512, coinbase: 0 }); await falha(x.w.send({ outputs: [alvo(LOJA, COIN)] }, x.enviar), /full/, -5); x.chain.raizes.set(kLoja, { comum: 510, coinbase: 0 });
   await x.w.send({ outputs: [alvo(LOJA, COIN)] }, x.enviar); await x.w.send({ outputs: [alvo(LOJA, COIN)] }, x.enviar); await falha(x.w.send({ outputs: [alvo(LOJA, COIN)] }, x.enviar), /full/, -5); assert.equal(x.w.used.size, usadas + 2, 'counts payments still waiting');
 });

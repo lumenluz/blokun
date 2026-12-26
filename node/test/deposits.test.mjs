@@ -148,8 +148,10 @@ await t('relay archive: an empty answer only counts from a relay that declares i
   const x = await ativo(), m = await fora(x, 1); await vazios(x.chain, 3); const d = await fixo(x.w, 'ana'); await depositar(x, m, [[d, 40 * COIN]], 13);
   let n = 0, answer; x.w.findOrphans = async () => { n++; return answer; };
   const ativa = x.chain.estadoRaiz().ativaEm;
-  answer = { transacoes: [], desde: null }; await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(n, 1); assert.equal(x.w.orphansAsked.size, 0, 'no declaration: asks again next time');
-  for (const [desde, tamanho] of [[ativa + 1, 0], [ativa, 1]]) { const y = await ativo(), k = await fora(y, 1); await vazios(y.chain, 3); const e = await fixo(y.w, 'bia'); await depositar(y, k, [[e, 40 * COIN]], 13); y.w.findOrphans = async () => ({ transacoes: [], desde }); await y.w.send({ outputs: [await comum(38, COIN)] }, y.enviar); assert.equal(y.w.orphansAsked.size, tamanho); }
+  for (const r of [null, { transacoes: [], desde: null }]) { answer = r; await falha(x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar), /history.*spendunverified/s); assert.equal(x.w.intents.size, 0, 'nothing signed'); }
+  assert.equal(n, 2, 'asked every time'); assert.equal(x.w.orphansAsked.size, 0);
+  x.w.policy.spendUnverified = true; await x.w.send({ outputs: [await comum(37, COIN)] }, x.enviar); assert.equal(x.w.intents.size, 1, 'the operator can accept the risk');
+  for (const [desde, tamanho] of [[ativa + 1, 0], [ativa, 1]]) { const y = await ativo(), k = await fora(y, 1); await vazios(y.chain, 3); const e = await fixo(y.w, 'bia'); await depositar(y, k, [[e, 40 * COIN]], 13); y.w.findOrphans = async () => ({ transacoes: [], desde }); const s = y.w.send({ outputs: [await comum(38, COIN)] }, y.enviar); if (tamanho) await s; else await falha(s, /history/); assert.equal(y.w.orphansAsked.size, tamanho); }
 });
 
 await t('a relay that lies: a payment with a false signature does not block the coin', async () => {
@@ -163,7 +165,7 @@ await t('60 deposits: a payment never passes the transaction size limit', async 
 });
 
 await t('over RPC: two deposits from another node to one customer address, credited by label, then withdrawn', async () => {
-  const relay = await startRelay({ ratePerMinute: 100_000, raiz: ['blokun-regtest'] }), args = ['-regtestraiz=1,4,4', '-spendminconf=1', '-fixedpool=2', '-verifythreads=2']; const a = await startNode({ relays: [relay.url], args, name: 'a' }), b = await startNode({ relays: [relay.url], args, name: 'b' });
+  const relay = await startRelay({ ratePerMinute: 100_000, raiz: ['blokun-regtest'] }), args = ['-regtestraiz=1,4,4', '-spendunverified=1', '-spendminconf=1', '-fixedpool=2', '-verifythreads=2']; const a = await startNode({ relays: [relay.url], args, name: 'a' }), b = await startNode({ relays: [relay.url], args, name: 'b' });
   try {
     await b.rpc('blokun_generate', 25); await waitFor(async () => (await a.rpc('getblockcount')) === 25, { what: 'sync' }); const d = await waitFor(async () => { const r = await a.rpc('blokun_getdepositaddress', 'user-7'); return r.fixed ? r : null; }, { what: 'fixed address', timeout: 120_000 });
     for (const [v, id] of [['1.5', 'x1'], ['2.25', 'x2']]) await b.rpc('blokun_send', { [d.address]: v }, id); await waitFor(async () => (await a.rpc('getrawmempool')).length === 2, { what: 'deposits' }); await b.rpc('blokun_generate', 13); await waitFor(async () => (await a.rpc('getblockcount')) === 38, { what: 'blocks' });

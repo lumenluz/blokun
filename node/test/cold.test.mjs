@@ -156,7 +156,7 @@ await t('a payment only the relays still have: its key is not used again; a fals
 });
 
 await t('over RPC, real processes: import, two deposits, offline withdrawal, recovery call', async () => {
-  const relay = await startRelay({ ratePerMinute: 100_000, raiz: ['blokun-regtest'] }), args = ['-regtestraiz=1,4,4', '-spendminconf=1', '-verifythreads=2'], cold = await startNode({ relays: [relay.url], args: [...args, '-watchonly'], name: 'cold' }), b = await startNode({ relays: [relay.url], args, name: 'b' }), x = { s: copia() };
+  const relay = await startRelay({ ratePerMinute: 100_000, raiz: ['blokun-regtest'] }), args = ['-regtestraiz=1,4,4', '-spendunverified=1', '-spendminconf=1', '-verifythreads=2'], cold = await startNode({ relays: [relay.url], args: [...args, '-watchonly'], name: 'cold' }), b = await startNode({ relays: [relay.url], args, name: 'b' }), x = { s: copia() };
   try {
     await b.rpc('blokun_generate', 25); await waitFor(async () => (await cold.rpc('getblockcount')) === 25, { what: 'sync' }); assert.equal((await cold.rpc('blokun_importsignerkeys', [...CHAVES, ...FIXOS])).imported, 43); const d = await cold.rpc('blokun_getdepositaddress', 'user-9'); assert.ok(d.fixed);
     for (const [v, id] of [['1.5', 'x1'], ['2.25', 'x2']]) await b.rpc('blokun_send', { [d.address]: v }, id); await waitFor(async () => (await cold.rpc('getrawmempool')).length === 2, { what: 'deposits' }); await b.rpc('blokun_generate', 13); await waitFor(async () => (await cold.rpc('getblockcount')) === 38, { what: 'blocks' });
