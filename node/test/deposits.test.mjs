@@ -107,7 +107,7 @@ await t('restored when no fixed address had received yet: old addresses are stil
 });
 
 await t('scale: 200,000 customers with fixed addresses, each request stays fast', async () => {
-  const x = await ativo({ motor: falso }), w = x.w; await fixo(w, 'c0'); const base = w.roots.get(w.customers.get('c0').root); await w.fillRoots(); for (let i = 0; i < 200_000; i++) { const a = i.toString(16).padStart(40, 'a'); w.roots.set(a, { ...base, addr: a, conta: -1 - i, taken: true, owner: `v${i}` }); } const t0 = performance.now(); assert.ok((await w.depositAddress('novo')).fixed); const ms = performance.now() - t0; console.log(`    ${ms.toFixed(3)} ms for a new customer`); assert.ok(ms < 2, `${ms} ms`);
+  const x = await ativo({ motor: falso }), w = x.w; await fixo(w, 'c0'); const base = w.roots.get(w.customers.get('c0').root); await w.fillRoots(); const medir = async (nome) => { const l = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); assert.ok((await w.depositAddress(nome + i)).fixed); l.push(performance.now() - t0); } return Math.min(...l); }; w.policy = { ...w.policy, fixedPool: 12 }; await w.fillRoots(); const vazio = await medir('antes'); await w.fillRoots(); for (let i = 0; i < 200_000; i++) { const a = i.toString(16).padStart(40, 'a'); w.roots.set(a, { ...base, addr: a, conta: -1 - i, taken: true, owner: `v${i}` }); } w.policy.fixedPool = 0; const cheio = await medir('novo'); console.log(`    best of 3: ${vazio.toFixed(3)} ms for a new customer in an empty wallet, ${cheio.toFixed(3)} ms with 200,000`); assert.ok(cheio < 3 * vazio + 1, `grew with the number of customers: ${vazio} -> ${cheio} ms`);
 });
 
 await t('an old copy of the wallet file: an address that already received is not given to another customer', async () => {
