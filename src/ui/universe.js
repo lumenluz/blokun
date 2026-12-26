@@ -7,6 +7,7 @@ import { projectAddressesPanel, projectRecipients } from './project-addresses.js
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
+import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
 import { desenharMarca } from './brand-hero.js';
 import { sceneBlocks, sceneSignature, wrap } from './universe-model.js';
@@ -713,6 +714,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   if(!g){root.classList.add('no-canvas');details.textContent=t('Visualização indisponível. Use Carteira ou Operações.');return root;}
   const tiles=new Map();
+  const fundoDeBlocos = new BlockNetwork();
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
   const show=b=>{
     selected=b.id;
@@ -773,9 +775,19 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       : Math.min(130,Math.max(30,Math.min(marca*.4,w*.175))*escala);
     g.clearRect(0,0,w,hh);
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length);
+    const parado = reduced();
+    if (!compacto) {
+      fundoDeBlocos.draw(g, w, hh, now, {
+        px, py,
+        scale: Math.exp(Math.max(-1, Math.min(1, zoom)) * .3),
+        opacity: .72,
+        active,
+        still: parado,
+      });
+    }
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
-    const achou=foundAt&&!reduced()?Math.max(0,1-(now-foundAt)/1800):0;
-    desenharMarca(g,{x:ox,y:oy,R:raio,dpr,agora:now,minerando:miningBlend,achou,parado:reduced()});
+    const achou=foundAt&&!parado?Math.max(0,1-(now-foundAt)/1800):0;
+    desenharMarca(g,{x:ox,y:oy,R:raio,dpr,agora:now,minerando:miningBlend,achou,parado});
     {const below=Math.max(oy+raio+(compacto?raio*.1+10:14),!side&&w<768&&!minerUpdate.element.hidden?fundoDoMenu+2:0);const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
