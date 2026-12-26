@@ -214,8 +214,8 @@ CVE-2012-2459 do Bitcoin. Corrigido antes de existir em qualquer rede (`tests/ra
 
 ## 8. Estado dos nós
 
-- **Por endereço de raiz:** dois contadores, 90 bytes na memória (medido com 20 milhões de raízes em 25/12/2026;
-  `tests/filas-raiz.test.mjs`). 100 milhões de raízes dariam cerca de 9 GB; em disco, com chave de 33 bytes, uns 4,5 GB
+- **Por endereço de raiz:** dois contadores, 200 bytes na memória (medido com 20 milhões de raízes em 25/12/2026;
+  `tests/filas-raiz.test.mjs`). 100 milhões de raízes dariam cerca de 20 GB; em disco, com chave de 33 bytes, uns 4,5 GB
   (conta). Uma raiz cheia nunca sai do estado, porque precisa continuar recusando saídas.
 - **Sem teto na tabela:** um `Map` do JavaScript para em 16.777.216 itens. `src/core/filas-raiz.js` abre outra parte
   quando uma enche. Quem escrever outro nó também não pode ter limite de quantidade de raízes.
