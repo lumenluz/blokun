@@ -9,6 +9,7 @@ import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
+import { desenharMarca } from './brand-hero.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
 import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
@@ -84,7 +85,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     h('summary',{class:'product-command'},svgIcon('chain',22),h('span',{},t('Blocos locais'))),list);
   const commands=productCommands(true,localBlocks);
   let disposed=false,raf=0,dirty=true,last=0,w=1,hh=1,dpr=1,quality=1,slow=0,fast=0,zoom=0,target=0,px=0,py=0,gx=0,gy=0;
-  let blocks=[],signature='',positions=[],selected=null,cubeBoundary=0;
+  let blocks=[],signature='',positions=[],selected=null,cubeBoundary=0,topoDoRodape=1e9,menu={x:1e9,y:0};
   const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
@@ -755,6 +756,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(rect.width<16||rect.height<16)return;
     w=rect.width;hh=rect.height;
     cubeBoundary=tools.getBoundingClientRect().left-rect.left-12;
+    topoDoRodape=foot.getBoundingClientRect().top-rect.top;
+    {const m=tools.getBoundingClientRect();menu={x:m.left-rect.left,y:m.bottom-rect.top};}
     dpr=Math.min(window.devicePixelRatio||1,1.5*quality,Math.sqrt(1250000/(w*hh)));
     const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(hh*dpr));
     if(canvas.width!==bw||canvas.height!==bh){canvas.width=bw;canvas.height=bh;}
@@ -773,104 +776,22 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     for(let k=0;k<Math.round(l.stars.length*quality);k++){const st=l.stars[k],f=.25+st.z*.65,x=wrap(st.x*w+px*f,w),y=wrap(st.y*hh+py*f,hh),r=st.r*(.65+Math.min(1.2,scale)*.35);g.globalAlpha=opacity*st.a;g.fillStyle=st.z>.94?'#ddd4bc':'#c3c8ce';g.fillRect(x,y,r,r);}
     g.restore();
   }
-  const CUBE_VERTS=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
-  const CUBE_FACES=[
-    [4,5,6,7],[1,0,3,2],[0,4,7,3],[5,1,2,6],[3,7,6,2],[0,1,5,4]
-  ];
-  const SUB_CUBES=[];
-  for(let ix=-1;ix<=1;ix++)for(let iy=-1;iy<=1;iy++)for(let iz=-1;iz<=1;iz++){
-    const d=Math.hypot(ix,iy,iz);
-    SUB_CUBES.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:d,phase:(ix*1.7+iy*2.3+iz*3.1)});
-  }
-  const LIGHT={x:-0.45,y:-0.72,z:0.53};
-  function drawHole(cx,cy,size,angle,now,active){
-    if(size<8)return;
-    const isMobile=w<768;
-    const scale=size*(isMobile?.068:.085);
-    const t=(now||0)*.00038*(active?1.7:1);
-    const rotY=t+angle*.7,rotX=.54+Math.sin(t*.55)*.14,rotZ=Math.cos(t*.38)*.08;
-    const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
-    // Parado: bloco fechado, o cubo de dentro escondido. Minerando: pulsa (batimento a cada
-    // 1,6 s) e as frestas revelam o cubo dourado — uma nova mineração recomeçando.
-    const beat=reduced()?0:Math.pow(Math.max(0,Math.sin((now||0)*TAU/1600)),3);
-    const close=foundAt?Math.min(1,(performance.now()-foundAt)/1800):1;
-    const open=reduced()?0:miningBlend*close*(.16+.34*beat);
-    const pulse=0;
-    const faces=[];
-    for(let ci=0;ci<SUB_CUBES.length;ci++){
-      const c=SUB_CUBES[ci];
-      const half=c.core?(0.43+open*0.22):(0.43-open*0.06);
-      const sp=0.89+open*(0.50+c.dist*0.30);
-      const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
-      const pts=new Array(8);
-      for(let vi=0;vi<8;vi++){
-        const v=CUBE_VERTS[vi];
-        const vx=bx+v[0]*half,vy=by+v[1]*half,vz=bz+v[2]*half;
-        const x1=vx*cyR-vz*syR,z1=vx*syR+vz*cyR;
-        const y2=vy*cxR-z1*sxR,z2=vy*sxR+z1*cxR;
-        const x3=x1*czR-y2*szR,y3=x1*szR+y2*czR;
-        const persp=6.4/(6.4-z2*.48);
-        pts[vi]={x:x3*scale*persp,y:y3*scale*persp,z:z2,rx:x3,ry:y3,rz:z2};
-      }
-      for(let fi=0;fi<6;fi++){
-        const f=CUBE_FACES[fi];
-        const p0=pts[f[0]],p1=pts[f[1]],p2=pts[f[2]],p3=pts[f[3]];
-        const ux=p1.rx-p0.rx,uy=p1.ry-p0.ry,uz=p1.rz-p0.rz;
-        const wx=p2.rx-p0.rx,wy=p2.ry-p0.ry,wz=p2.rz-p0.rz;
-        const nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;
-        if(nz<=0)continue;
-        const nl=Math.hypot(nx,ny,nz)||1;
-        const lum=Math.max(0.06,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.72+.32);
-        faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core,ci,fi,ry:by});
-      }
-    }
-    faces.sort((a,b)=>a.z-b.z);
-    g.save();
-    g.translate(cx,cy);
-    const glow=g.createRadialGradient(0,0,scale*.2,0,0,scale*2.8);
-    glow.addColorStop(0,active?'rgba(201,187,146,0.20)':'rgba(166,155,130,0.09)');
-    glow.addColorStop(1,'rgba(8,10,13,0)');
-    g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*2.8,0,TAU);g.fill();
-    // Bloco achado: o cubo de dentro brilha e o bloco se fecha de novo.
-    const found=foundAt&&!reduced()?Math.max(0,1-(performance.now()-foundAt)/1800):0;
-    for(let i=0;i<faces.length;i++){
-      const f=faces[i],l=f.lum,heat=f.gold?found:0;
-      const grad=g.createLinearGradient(f.p0.x,f.p0.y,f.p2.x,f.p2.y);
-      if(f.gold){
-        const r1=Math.round(68+150*l),g1=Math.round(60+134*l),b1=Math.round(46+98*l);
-        const r2=Math.round(42+110*l),g2=Math.round(38+98*l),b2=Math.round(30+70*l);
-        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
-      }else{
-        const r1=Math.round(36+132*l),g1=Math.round(40+134*l),b1=Math.round(44+134*l);
-        const r2=Math.round(18+90*l),g2=Math.round(21+92*l),b2=Math.round(24+94*l);
-        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
-      }
-      g.beginPath();
-      g.moveTo(f.p0.x,f.p0.y);g.lineTo(f.p1.x,f.p1.y);g.lineTo(f.p2.x,f.p2.y);g.lineTo(f.p3.x,f.p3.y);
-      g.closePath();
-      g.fillStyle=grad;
-      g.fill();
-      if(heat>0){g.fillStyle=`rgba(255,226,160,${(heat*.6).toFixed(3)})`;g.fill();}
-      g.strokeStyle=f.gold?`rgba(225,210,172,${(0.22+l*.35).toFixed(2)})`:`rgba(200,206,212,${(0.14+l*.24).toFixed(2)})`;
-      g.lineWidth=0.65;
-      g.stroke();
-    }
-    if(open>.01){const cg=g.createRadialGradient(0,0,0,0,0,scale*1.4);cg.addColorStop(0,`rgba(255,214,140,${(open*.55).toFixed(3)})`);cg.addColorStop(1,'rgba(255,214,140,0)');g.globalCompositeOperation='lighter';g.fillStyle=cg;g.beginPath();g.arc(0,0,scale*1.4,0,TAU);g.fill();g.globalCompositeOperation='source-over';}
-    g.restore();
-  }
   function draw(){
     if(w<16||hh<16)return;
     const start=performance.now(),step=Math.log(4),q=zoom/step,index=Math.floor(q),f=q-index,blend=f*f*(3-2*f);
     const side=hh<=470&&w>hh?240:0,topSpace=side?64:Math.min(155,hh*.24),bottomSpace=side?0:Math.min(182,hh*.29);
-    const cx=(w-side)*.5,cy=(topSpace+hh-bottomSpace)*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
+    // a marca ocupa o vão entre o nome e os botões, com lugar embaixo para os atalhos do minerador
+    const alto=side?56:w<768?Math.min(190,hh*.225):Math.min(104,hh*.15),baixo=side?Math.min(hh-30,topoDoRodape-24):w<768?Math.min(hh-236,topoDoRodape-126):hh-(hh<620?120:244),marca=Math.max(60,baixo-alto);
+    const cx=(w-side)*.5,cy=alto+marca*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
+    const R=Math.max(34,Math.min(marca*.43,(w-side)*.285,230))*(1+.12*Math.sin(f*Math.PI));
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     blockNet.draw(g,w,hh,performance.now(),{px,py,scale:Math.exp(Math.max(-1,Math.min(1,zoom))*.3),active:!!(miner.running&&miner.workers?.length),still:reduced()});
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
-    const holeSize=extent*(.85+.24*Math.sin(f*Math.PI));
-    g.save();drawHole(ox,oy,holeSize,-.32+Math.sin(index*.7)*.22,now,active);g.restore();
-    {const below=oy+holeSize*(w<768?.068:.085)*2.3+8;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
+    const achou=foundAt&&!reduced()?Math.max(0,1-(now-foundAt)/1800):0;
+    desenharMarca(g,{x:ox,y:oy,R,dpr:dpr,largura:Math.min(ox,(oy-R*.5<menu.y?menu.x:w)-ox)-6,agora:now,minerando:miningBlend,achou,parado:reduced()});
+    {const below=oy+R*1.1+10;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
         const meia = Math.max(36, (poolDownloadShortcut.offsetWidth || 300) / 2 + 8);
