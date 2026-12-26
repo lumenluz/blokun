@@ -781,17 +781,21 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const start=performance.now(),step=Math.log(4),q=zoom/step,index=Math.floor(q),f=q-index,blend=f*f*(3-2*f);
     const side=hh<=470&&w>hh?240:0,topSpace=side?64:Math.min(155,hh*.24),bottomSpace=side?0:Math.min(182,hh*.29);
     // a marca ocupa o vão entre o nome e os botões, com lugar embaixo para os atalhos do minerador
-    const alto=side?56:w<768?Math.min(190,hh*.225):Math.min(104,hh*.15),baixo=side?Math.min(hh-30,topoDoRodape-24):w<768?Math.min(hh-236,topoDoRodape-126):hh-(hh<620?120:244),marca=Math.max(60,baixo-alto);
+    // o aviso de atualizar o minerador é mais alto que os atalhos: a marca encolhe e ele nunca fica sob os botões
+    const aviso=minerUpdate.element.hidden?0:Math.max(0,minerUpdate.element.offsetHeight-(w<768?44:62));
+    const alto=side?56:w<768?Math.min(190,hh*.225):Math.min(104,hh*.15),baixo=(side?Math.min(hh-30,topoDoRodape-24):w<768?Math.min(hh-236,topoDoRodape-126):hh-(hh<620?120:244))-aviso,marca=Math.max(60,baixo-alto);
     const cx=(w-side)*.5,cy=alto+marca*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
-    const R=Math.max(34,Math.min(marca*.43,(w-side)*.285,230))*(1+.12*Math.sin(f*Math.PI));
+    // Celular (26/12/2026, pedido do Batista): só a marca, menor, sem raízes, linhas nem blocos no fundo.
+    const celular=w<768||!!side;
+    const R=(celular?Math.max(30,Math.min(marca*(side?.3:.26),(w-side)*.175,96)):Math.max(34,Math.min(marca*.43,(w-side)*.285,230)))*(1+.12*Math.sin(f*Math.PI));
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
-    blockNet.draw(g,w,hh,performance.now(),{px,py,scale:Math.exp(Math.max(-1,Math.min(1,zoom))*.3),active:!!(miner.running&&miner.workers?.length),still:reduced()});
+    if(!celular)blockNet.draw(g,w,hh,performance.now(),{px,py,scale:Math.exp(Math.max(-1,Math.min(1,zoom))*.3),active:!!(miner.running&&miner.workers?.length),still:reduced()});
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     const achou=foundAt&&!reduced()?Math.max(0,1-(now-foundAt)/1800):0;
-    desenharMarca(g,{x:ox,y:oy,R,dpr:dpr,largura:Math.min(ox,(oy-R*.5<menu.y?menu.x:w)-ox)-6,agora:now,minerando:miningBlend,achou,parado:reduced()});
-    {const below=oy+R*1.1+10;const L=Math.round(ox)+'px',T=Math.round(below)+'px';
+    desenharMarca(g,{x:ox,y:oy,R,dpr:dpr,largura:Math.min(ox,(oy-R*.5<menu.y?menu.x:w)-ox)-6,agora:now,minerando:miningBlend,achou,parado:reduced(),simples:celular});
+    {const below=Math.max(oy+R*1.1+10,!side&&w<768&&!minerUpdate.element.hidden?menu.y+2:0);const L=Math.round(ox)+'px',T=Math.round(below)+'px';
       if(miningActions.style.top!==T||miningActions.style.left!==L){miningActions.style.left=L;miningActions.style.top=T;}
       if(poolDownloadShortcut) {
         const meia = Math.max(36, (poolDownloadShortcut.offsetWidth || 300) / 2 + 8);
