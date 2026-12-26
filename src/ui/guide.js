@@ -661,7 +661,7 @@ export function guideView({ publicMode = false } = {}) {
         h('div', { class: 'guide-card' }, h('b', {}, text('Espaço para muitos pagamentos')), h('p', {}, text('Um endereço comum terá 1.024 chaves: 512 para pagamentos e 512 para mineração. Quando acabarem, a carteira cria outro.'))),
         h('div', { class: 'guide-card' }, h('b', {}, text('Suas moedas continuam suas')), h('p', {}, text('Os endereços e as 17 palavras de hoje continuam valendo. O histórico, o limite de 21 milhões e a prova de trabalho não mudam.'))),
         h('div', { class: 'guide-card' }, h('b', {}, text('Só com a rede pronta')), h('p', {}, text('A ativação depende de 90% dos blocos sinalizarem que atualizaram. A data ainda não foi definida e será avisada com antecedência.')))),
-      h('p', { class: 'guide-note' }, text('Ainda não está valendo na rede oficial. Reunir chaves de uso único em uma árvore é uma técnica conhecida, usada no XMSS e pela QRL. No Endereço Raiz do Blokun, é a cadeia que escolhe a chave de cada moeda.'))),
+      h('p', { class: 'guide-note' }, text('Ainda não está valendo. A contagem dos mineradores começa no bloco 3.200: quando 90% dos blocos de uma semana estiverem a favor, ele liga uma semana depois. Reunir chaves de uso único em uma árvore é uma técnica conhecida, usada no XMSS e pela QRL. No Endereço Raiz do Blokun, é a cadeia que escolhe a chave de cada moeda.'))),
 
     h('section', { id: 'guide-caminhos', class: 'panel guide-section' },
       h('div', { class: 'guide-head' },

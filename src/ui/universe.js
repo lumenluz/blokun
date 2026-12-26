@@ -21,7 +21,7 @@ import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '
 import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
 import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_BATCH_COUNT, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
-import { ALTURA_REGRA_2, REGRA_POOL } from '../pool/regra.js';
+import { ALTURA_REGRA_3, REGRA_POOL } from '../pool/regra.js';
 import { derivarListaDaPool, exportarEnderecosDeMineracao, lerEnderecosExportados, LIMITE_RESTAURACAO } from './mining-addresses.js';
 
 const TAU=Math.PI*2;
@@ -511,8 +511,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const owner = wallet.state;
       element.hidden = wallet.locked || !owner.pcMiningAddresses?.length || (owner.pcMinerRegra ?? 1) >= REGRA_POOL;
       if (element.hidden) return;
-      const message = chain.height + 1 < ALTURA_REGRA_2
-        ? t('Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.', { height: number(ALTURA_REGRA_2) })
+      // Quem parou antes da regra 2 já está fora; quem segue a 2 divide até o bloco da 3.
+      const message = (owner.pcMinerRegra ?? 1) >= 2 && chain.height + 1 < ALTURA_REGRA_3
+        ? t('Troque o programa do PC ou da nuvem antes do bloco #{height} para continuar dividindo com a pool.', { height: number(ALTURA_REGRA_3) })
         : t('Seu programa do PC ou da nuvem é antigo e já não divide com a pool. Baixe de novo ou copie o comando novo.');
       if (text.textContent !== message) text.textContent = message;
     }

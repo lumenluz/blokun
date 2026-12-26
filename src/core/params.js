@@ -43,9 +43,9 @@ export const NETWORKS = {
     // rede verdadeira inteira, e por isso não confirma, não paga e não minera.
     trabalhoMinimo: 1_242_276_970_091n,
     coinbaseMaturity: 100,
-    // Endereço Raiz: proposta desligada. Liga só com { inicio, janela: 1008, limiar: 907 }, por decisão do Batista,
-    // e mesmo assim depende do sinal dos mineradores (docs/ENDERECO-RAIZ.md, seção 9).
-    raiz: null,
+    // Endereço Raiz, decisão do Batista em 26/12/2026: a contagem do sinal começa no bloco 3.200. Só vale uma janela depois
+    // de 907 dos 1.008 blocos de uma janela sinalizarem; sem isso, nada muda (docs/ENDERECO-RAIZ.md, seção 9).
+    raiz: { inicio: 3_200, janela: 1_008, limiar: 907 },
     genesisTime: 1796958060,     // 11/12/2026 00:01 (Brasília) = 03:01 UTC — antes disso ninguém minera
     // Bloco 979.621 do Bitcoin (hash 00000000000000000001c47fda8af7f5c265f0f69e371d86d8131c372e4d23d3),
     // minerado às 22:1x de 10/12/2026 (Brasília): prova de que ninguém minerou o Blokun antes disso.

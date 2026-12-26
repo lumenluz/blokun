@@ -1,8 +1,11 @@
 # blokund changelog
 
-## Unreleased
+## 0.10.0
 
-Root Address proposal (`docs/ENDERECO-RAIZ.md`), dormant: no public network has it in its parameters.
+Root Address (`docs/ENDERECO-RAIZ.md`) on mainnet, by miner signalling. Counting starts at block 3,200 in windows of 1,008
+blocks. When 907 blocks of a window carry `/raiz1/`, the rule is locked in and applies one window later. Until then nothing
+changes: payments stay version 1 and fixed addresses are refused. Update before activation; older versions reject blocks
+that use fixed addresses.
 
 * Reads transaction versions 2 to 5 and fixed addresses; `testmempoolaccept` asks the consensus code for them.
 * Withdrawals to fixed addresses, a signed return address on every withdrawal, and `blokun_recover`.

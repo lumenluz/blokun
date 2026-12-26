@@ -93,11 +93,11 @@ await t('arquivo de órfãs: ninguém publica direto nele, a consulta é limitad
   for (const f of [{ kinds: [4751], '#t': [NET.id] }, { kinds: [4751], '#t': [NET.id], '#m': [topo] }, { kinds: [4751], '#t': [NET.id], '#m': [topo], '#k': ['6'] }, { kinds: [4751], '#t': [NET.id], '#m': ["' OR 1=1"], '#k': ['5'] }]) assert.equal(pedir(f).filter((x) => x[0] === 'EVENT').length, 0);
 });
 
-await t('regra 3 no relay: mesmo número do programa, sem data; com data, recusa quem não sinaliza só dali em diante', async () => {
-  assert.equal(POOL_REGRA_3['blokun-1'] ?? Infinity, ALTURA_REGRA_3); assert.equal(NETWORKS.principal.raiz, null);
+await t('regra 3 no relay: mesmo número do programa e da contagem; recusa quem não sinaliza só dali em diante', async () => {
+  assert.equal(POOL_REGRA_3['blokun-1'], ALTURA_REGRA_3); assert.equal(NETWORKS.principal.raiz.inicio, ALTURA_REGRA_3);
   const sql = { exec: (q) => ({ toArray: () => (/kind = 4749 AND x/.test(q) ? [1] : []) }) }, parte = async (altura, sinal) => { const meta = { anterior: new Uint8Array(32), altura: 0, raiz: h32('l'), bits: 0x207fffff, tios: [] }; return encodeParte({ cabecalho: concatBytes(new Uint8Array(69), Uint8Array.of(0x20, 0x7f, 0xff, 0xff), new Uint8Array(8)), coinbase: encodeTx({ coinbase: { height: altura, extra: await extraDaParte(meta, sinal) }, outputs: [{ value: 5, type: 5, addr: h32('r') }] }), ramo: [], meta }); };
   const v = criarVerificadorDeParte({ sql, netTag: 'x', hash: null, alturaRegra3: 10 }), sem = criarVerificadorDeParte({ sql, netTag: 'blokun-1', hash: null });
-  assert.equal(await v(await parte(9, false), 3), null); assert.equal(await v(await parte(10, true), 0), null); assert.match(await v(await parte(10, false), 3), /atualize em blokun\.org/); assert.equal(await sem(await parte(99999, false), 2), null);
+  assert.equal(await v(await parte(9, false), 3), null); assert.equal(await v(await parte(10, true), 0), null); assert.match(await v(await parte(10, false), 3), /atualize em blokun\.org/); assert.equal(await sem(await parte(3199, false), 2), null); assert.equal(await sem(await parte(3200, true), 3), null); assert.match(await sem(await parte(3200, false), 2), /atualize/);
 });
 
 console.log(`\n${ok} testes do Endereço Raiz (relay) passaram`);

@@ -19,8 +19,8 @@ const simples = async (i, value) => ({ value, addr: (await chave(i)).addr });
 /** Cadeia com a regra ativa e a ponta na altura pedida. */
 async function ativa() { const c = await nova(); await vazios(c, ATIVA_EM - 1); return c; }
 
-await test('rede oficial e de testes: proposta desligada; tipos e versões novas recusados na leitura, como hoje', async () => {
-  assert.equal(NETWORKS.principal.raiz, null); assert.equal(NETWORKS.teste.raiz, null);
+await test('rede oficial com a contagem no bloco 3.200; sem a proposta, tipos e versões novas recusados na leitura', async () => {
+  assert.deepEqual({ ...NETWORKS.principal.raiz }, { inicio: 3200, janela: 1008, limiar: 907 }); assert.equal(NETWORKS.teste.raiz, null);
   const c = await nova({ ...NET, raiz: null });
   await vazios(c, 12);
   recusado(await minerar(c, { cb: [saidaRaiz(R, 50 * COIN)] }), /Tipo de endereço desconhecido/);
@@ -28,7 +28,7 @@ await test('rede oficial e de testes: proposta desligada; tipos e versões novas
   const v2 = await gastarRaiz([m], [await simples(2, 50 * COIN)]);
   recusado(await minerar(c, { txs: [v2.bytes] }), /Versão de transação desconhecida/);
   assert.equal((await c.addTx(v2.bytes)).status, 'inválida');
-  assert.throws(() => decodeTx(v2.bytes), /Versão de transação desconhecida/);
+  assert.throws(() => decodeTx(v2.bytes, 0, { raiz: false }), /Versão de transação desconhecida/); assert.equal(decodeTx(v2.bytes).tx.version, 2, 'a rede oficial já lê o formato; aceitar depende da ativação');
 });
 
 await test('ativação: recusa até o bloco anterior, aceita na altura certa, e concorda com a função de referência', async () => {

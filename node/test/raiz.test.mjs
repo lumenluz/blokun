@@ -47,8 +47,8 @@ const ativo = async (o) => { const x = await no(o); await vazios(x.chain, ATIVA_
 const novo = async (w) => (await w.newAddress()).addrHex;
 const lerTx = (hex) => decodeTx(fromHex(hex), 0, { raiz: true }).tx;
 
-await t('public networks: nothing changes; fixed addresses and new transactions are still unknown', async () => {
-  const main = networkParams('mainnet'); assert.equal(main.raiz, null); assert.equal(networkParams('testnet').raiz, null); assert.equal(networkParams('regtest', { genesisTime: 1 }).raiz, null);
+await t('public networks: mainnet counts from block 3,200; without the proposal, fixed addresses are unknown', async () => {
+  assert.deepEqual({ ...networkParams('mainnet').raiz }, { inicio: 3200, janela: 1008, limiar: 907 }); const main = { ...networkParams('mainnet'), raiz: null }; assert.equal(networkParams('testnet').raiz, null); assert.equal(networkParams('regtest', { genesisTime: 1 }).raiz, null);
   assert.throws(() => encodeAddress(main, LOJA.endereco, 3), /unknown address type/);
   const comRaiz = { ...main, raiz: { inicio: 1, janela: 4, limiar: 4 } }, texto = encodeAddress(comRaiz, LOJA.endereco, 3); assert.equal(decodeAddress(main, texto).error, 'unsupported address type'); assert.equal(decodeAddress(comRaiz, texto).type, 3);
   for (const tipo of [3, 4, 5]) { const { addressToText } = await import('../../src/core/address.js'); assert.equal(encodeAddress({ ...comRaiz }, LOJA.endereco, tipo), await addressToText(LOJA.endereco, tipo), 'same text as the app'); }

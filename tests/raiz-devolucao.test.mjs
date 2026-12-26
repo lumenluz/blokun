@@ -122,9 +122,9 @@ await test('quem monta o bloco: se um pai do pagamento antigo está na fila, a d
   assert.equal((await d.c.addTx(p2.bytes)).status, 'aceita'); assert.match((await d.c.addTx(V2.bytes)).reason, /ainda pode valer/, 'o pai chegou antes: a devolução nem entra na fila');
 });
 
-await test('antes da ativação e na rede oficial: versão 4 recusada', async () => {
-  const { ms, T } = await cenario(1), V = await devolver(T, ms), { NETWORKS } = await import('../src/core/params.js'); assert.equal(NETWORKS.principal.raiz, null); assert.equal(NETWORKS.teste.raiz, null);
-  const c = await nova(); await vazios(c, 3); assert.match((await c.addTx(V.bytes)).reason, /ainda não está ativo/); recusado(await minerar(c, { txs: [V.bytes] }), /./); assert.throws(() => decodeTx(V.bytes), /Versão/);
+await test('antes da ativação: versão 4 recusada', async () => {
+  const { ms, T } = await cenario(1), V = await devolver(T, ms), { NETWORKS } = await import('../src/core/params.js'); assert.equal(NETWORKS.teste.raiz, null);
+  const c = await nova(); await vazios(c, 3); assert.match((await c.addTx(V.bytes)).reason, /ainda não está ativo/); recusado(await minerar(c, { txs: [V.bytes] }), /./); assert.throws(() => decodeTx(V.bytes, 0, { raiz: false }), /Versão/);
 });
 
 await test('carteira: sem devolução antes da ativação; depois, sempre que há moeda de uso único', async () => {
