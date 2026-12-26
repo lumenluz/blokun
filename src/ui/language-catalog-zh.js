@@ -1165,6 +1165,7 @@ export const zhHansTranslations = [
   ["Este aparelho errou contas ao criar o endereço fixo. Reinicie o aparelho e tente de novo.", "此设备在创建固定地址时出现计算错误。请重启设备后重试。"],
   ["Recuperação enviada · entra no próximo bloco", "找回请求已发送 · 将进入下一个区块"],
   ["Ainda não dá para recuperar. Tente depois do próximo bloco.", "暂时无法找回。请在下一个区块后重试。"],
+  ["Conferindo o histórico dos endereços fixos. O saldo ainda pode mudar.", "正在核对固定地址的历史记录。余额可能还会变化。"],
   ["Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.", "正在固定地址中查找币 · {percent}%。余额可能还会增加。"],
   ["Este tipo de endereço ainda não está ativo na rede", "该地址类型尚未在网络上启用"],
   ["Para este endereço, envie pelo menos 0,00001 BLUN.", "向该地址付款至少需要 0.00001 BLUN。"],

@@ -26,12 +26,12 @@ let ok = 0;
 const t = async (n, fn) => { const t0 = performance.now(); await fn(); ok++; console.log(`  ✓ ${n} (${(performance.now() - t0).toFixed(0)} ms)`); };
 
 /** Relay em memória, com índice de blocos de verdade e conexões que falam com o NostrSync. */
-function relayLocal({ raiz = true, redes = [[NET.id, raiz ? NET : { ...NET, raiz: null }]] } = {}) {
+function relayLocal({ raiz = true, relogio = () => 2_100_000_000, redes = [[NET.id, raiz ? NET : { ...NET, raiz: null }]] } = {}) {
   const db = new DatabaseSync(':memory:'), socks = new Set();
   const sql = { exec: (q, ...a) => { const st = db.prepare(q), rows = /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); return { toArray: () => rows }; } };
   const relay = new Relay({ storage: { sql }, getWebSockets: () => [...socks] }, { POOL: '1', leitorRaiz: leitorRaiz(redes.map(([, n]) => n)) });
   relay.rate.take = relay.writeBudget.take = relay.readBudget.take = () => true;
-  relay.blockIndex = new BlockIndex(sql, powHash, { networks: redes, clock: () => 2_100_000_000 });
+  relay.blockIndex = new BlockIndex(sql, powHash, { networks: redes, clock: relogio });
   for (const [id] of redes) sql.exec("INSERT INTO meta(k, v) VALUES (?, 'done')", 'headers-v1:' + id);
   class WS {
     constructor() { let att = { ip: '1.1.1.1', subs: {} }; this.lado = { send: (m) => setTimeout(() => this.onmessage?.({ data: m }), 0), serializeAttachment: (a) => { att = a; }, deserializeAttachment: () => att }; socks.add(this.lado); setTimeout(() => this.onopen?.(), 0); }
@@ -135,7 +135,7 @@ await t('relay mentiroso ou calado: nada falso entra na carteira, e a falta de r
   const c = await nova(); await vazios(c, ATIVA_EM - 1); const v = new KeyWallet(memoryKeyStore()); await v.createNew(); const rz = await v.garantirRaiz(c), m = await moedaSimples(c, 31); await vazios(c, 3);
   aceito(await minerar(c, { txs: [(await pagar([m], [saidaRaiz(alvo(rz), 50 * COIN)])).bytes] })); await vazios(c, 12);
   const falso = encodeTx({ version: 2, coinbase: null, inputs: [{ prevTxid: h32('y'), prevIndex: 0, chave: 0, nos: Array.from({ length: 10 }, () => h32('n')), sigs: [new Uint8Array(1120).fill(7)] }], outputs: [{ value: 5, type: 1, addr: h32('z') }], grupos: [] });
-  v.buscarOrfas = async (p) => { assert.deepEqual(p, [{ marcas: await marcasDaRaiz(rz), chaves: [0] }]); return [falso, new Uint8Array([2, 1])]; };
+  v.buscarOrfas = async (p) => { assert.deepEqual(p, [{ marcas: await marcasDaRaiz(rz), chaves: [0] }]); return { transacoes: [falso, new Uint8Array([2, 1])], desde: 0 }; };
   await v.sincronizarRaizes(c); assert.equal(v.balance(c).spendable, 50 * COIN); assert.equal(v.state.chavesDeRaiz, undefined);
   const u = new KeyWallet(memoryKeyStore()); await u.restore(v.phrase); await u.recuperarRaizes(c); u.buscarOrfas = async () => { throw new Error('sem internet'); };
   assert.equal((await u.pay(c, (await chave(33)).addr, COIN, 1000)).bytes[0], 2);
@@ -152,8 +152,32 @@ await t('arquivo de órfãs: ninguém publica direto nele, a consulta é limitad
   const topo = toHex(h32('topo')), cheio = pedir({ kinds: [4751], '#t': [NET.id], '#m': [topo], '#k': ['5'] });
   assert.equal(cheio.filter((x) => x[0] === 'EVENT').length, 25); assert.equal(cheio.at(-1)[0], 'EOSE');
   // quem pagar um bloco para encher o arquivo de lixo não esconde a assinatura verdadeira: o aparelho lê todas as páginas
-  const c = await nova(), s = cliente(c, q); await ate(() => s.connected); const todas = await s.buscarOrfas([{ marcas: [topo], chaves: [5] }]); assert.equal(todas.length, 700); s.destroy();
+  const c = await nova(), s = cliente(c, q); await ate(() => s.connected); const { transacoes: todas } = await s.buscarOrfas([{ marcas: [topo], chaves: [5] }]); assert.equal(todas.length, 700); s.destroy();
   for (const f of [{ kinds: [4751], '#t': [NET.id] }, { kinds: [4751], '#t': [NET.id], '#m': [topo] }, { kinds: [4751], '#t': [NET.id], '#m': [topo], '#k': ['6'] }, { kinds: [4751], '#t': [NET.id], '#m': ["' OR 1=1"], '#k': ['5'] }]) assert.equal(pedir(f).filter((x) => x[0] === 'EVENT').length, 0);
+});
+
+await t('histórico conferido só com quem o guarda: calado, sem suporte, incompleto e queda no meio não contam', async () => {
+  const c = await nova(); await vazios(c, ATIVA_EM - 1); const v = new KeyWallet(memoryKeyStore()); await v.createNew(); const rz = await v.garantirRaiz(c), m = await moedaSimples(c, 51); await vazios(c, 3);
+  aceito(await minerar(c, { txs: [(await pagar([m], [saidaRaiz(alvo(rz), 50 * COIN)])).bytes] })); await vazios(c, 12);
+  const pedido = [{ marcas: await marcasDaRaiz(rz), chaves: [0] }], ativa = c.estadoRaiz().ativaEm;
+  // relay que acompanhou a rede ao vivo desde antes da ativação; o que só copiou os blocos antigos; o de terceiros; o que cai na segunda página
+  const relogio = { agora: 0 }, vivo = relayLocal({ relogio: () => relogio.agora }), copia = relayLocal(), terceiro = relayLocal({ raiz: false }), cai = relayLocal();
+  for (let h = 1; h <= c.height; h++) { const e = c.entryAt(h); relogio.agora = e.header.time + 5; for (const q of [vivo, copia]) assert.equal((await q.enviarBloco(e.bytes, h)).accepted, true); }
+  const linha = (q, i) => q.relay.blockIndex.guardarOrfas(NET.id, { inputs: [{ chave: 0, nos: [fromHex(pedido[0].marcas[0])] }], grupos: [] }, toHex(h32('lixo' + i)), Uint8Array.of(9, i));
+  for (let i = 0; i < 30; i++) linha(cai, i);
+  let paginas = 0; const req = cai.relay.onReq.bind(cai.relay); cai.relay.onReq = (ws, id, f) => { if (f[0]?.kinds?.[0] === 4751 && ++paginas % 2 === 0) return; req(ws, id, f); };
+  const perguntar = async (...rs) => { const s = new NostrSync(c, { relays: rs.map((_, i) => 'wss://r' + i), WebSocketImpl: class { constructor(u) { return new rs[Number(u.match(/r(\d)/)[1])].WS(); } }, store: guarda() }); s.start(); assert.ok(await ate(() => [...s.conns.values()].filter((x) => x.state === 'conectado').length === rs.length)); const x = await s.buscarOrfas(pedido, 300); s.destroy(); return x; };
+  assert.equal((await perguntar(vivo)).desde <= ativa, true); assert.equal((await perguntar(copia)).desde, null, 'copiou os blocos, mas não viu os ramos que saíram'); assert.equal((await perguntar(terceiro)).desde, null); assert.equal(await perguntar(cai), null);
+  assert.equal((await perguntar(terceiro, cai, vivo)).desde <= ativa, true, 'basta um que guarde');
+  // na carteira: sem quem guarde, a busca continua pendente e é refeita; o pagamento segue como hoje
+  const u = new KeyWallet(memoryKeyStore()); await u.restore(v.phrase); await u.recuperarRaizes(c); let n = 0, resposta = { transacoes: [], desde: null }; u.buscarOrfas = async () => { n++; return resposta; };
+  await u.sincronizarRaizes(c); assert.equal(u.conferindoHistorico, true); await u.sincronizarRaizes(c); assert.equal(n, 1, 'não repete a cada bloco: espera um pouco'); await u.sincronizarRaizes(c, { agora: true }); assert.equal(n, 2);
+  for (const r of [null, { transacoes: [], desde: ativa + 1 }]) { resposta = r; await u.sincronizarRaizes(c, { agora: true }); assert.equal(u.conferindoHistorico, true); }
+  resposta = { transacoes: [], desde: ativa }; await u.sincronizarRaizes(c, { agora: true }); assert.equal(u.conferindoHistorico, false); await u.sincronizarRaizes(c, { agora: true }); assert.equal(n, 5, 'conferida: não pergunta de novo');
+  const outra = new KeyWallet(memoryKeyStore()); await outra.restore(v.phrase); await outra.recuperarRaizes(c); outra.buscarOrfas = async () => null; await outra.sincronizarRaizes(c); assert.equal(outra.balance(c).spendable, 50 * COIN); assert.equal((await outra.pay(c, (await chave(53)).addr, COIN, 1000)).bytes[0], 2);
+  // relay parado mais de um dia pode ter perdido ramos: volta a declarar só dali em diante. O limite do arquivo também conta.
+  const antes = (await perguntar(vivo)).desde; await vazios(c, 1); relogio.agora = c.tip.header.time + 5; vivo.relay.blockIndex.sql.exec("UPDATE meta SET v = ? WHERE k = ?", String(relogio.agora - 90_000), 'orfas-visto:' + NET.id);
+  assert.equal((await vivo.enviarBloco(c.entryAt(c.height).bytes, c.height)).accepted, true); assert.equal((await perguntar(vivo)).desde, c.height); assert.ok(antes < c.height);
 });
 
 await t('regra 3 no relay: mesmo número do programa, sem data; com data, recusa quem não sinaliza só dali em diante', async () => {

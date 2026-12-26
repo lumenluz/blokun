@@ -878,6 +878,7 @@ export const translations = [
   ["Este aparelho errou contas ao criar o endereço fixo. Reinicie o aparelho e tente de novo.", "This device made calculation errors while creating the fixed address. Restart it and try again.", "Este dispositivo cometió errores de cálculo al crear la dirección fija. Reinícialo e inténtalo de nuevo."],
   ["Recuperação enviada · entra no próximo bloco", "Recovery sent · it enters the next block", "Recuperación enviada · entra en el próximo bloque"],
   ["Ainda não dá para recuperar. Tente depois do próximo bloco.", "Recovery is not possible yet. Try again after the next block.", "Todavía no se puede recuperar. Inténtalo después del próximo bloque."],
+  ["Conferindo o histórico dos endereços fixos. O saldo ainda pode mudar.", "Checking the history of your permanent addresses. Your balance may still change.", "Comprobando el historial de las direcciones fijas. El saldo aún puede cambiar."],
   ["Procurando moedas em endereços fixos · {percent}%. O saldo ainda pode aumentar.", "Looking for coins in permanent addresses · {percent}%. Your balance may still increase.", "Buscando monedas en direcciones fijas · {percent}%. Tu saldo aún puede aumentar."],
   ["Este tipo de endereço ainda não está ativo na rede", "This address type is not active on the network yet", "Este tipo de dirección todavía no está activo en la red"],
   ["Para este endereço, envie pelo menos 0,00001 BLUN.", "Send at least 0.00001 BLUN to this address.", "Para esta dirección, envía al menos 0,00001 BLUN."],
