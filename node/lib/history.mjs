@@ -45,7 +45,8 @@ export class History {
       if (fromMe && !mine) rows.push({ ...base, category: 'send', amount: -o.value, fee: fee === null ? null : -fee });
       if (mine) {
         const kind = w.keys.get(o.addrHex)?.kind;
-        if (fromMe && (kind === 'change' || kind === 'consolidation')) continue; // own change is not a receipt
+        if (fromMe && t.tx.version >= 3) continue; // an unlocked or returned coin was credited when it first arrived
+        if (fromMe && (kind === 'change' || kind === 'consolidation' || kind === 'return')) continue; // own change and returned coins are not receipts
         rows.push({ ...base, category: t.tx.coinbase ? 'generate' : 'receive', amount: o.value, watch });
       }
     }
@@ -99,7 +100,7 @@ export class History {
     const s = new Set();
     // Unspendable for this wallet: a later output at an address that already received ('stranded'),
     // or any output at an address whose one-time key already signed ('key-used').
-    for (const c of this.wallet.coins()) if (c.status === 'stranded' || c.status === 'key-used') s.add(c.key);
+    for (const c of this.wallet.coins()) if (c.chave === undefined && (c.status === 'stranded' || c.status === 'key-used' || c.status === 'recoverable')) s.add(c.key);
     return s;
   }
 
@@ -212,7 +213,7 @@ export class History {
     res.trusted = conf > 0 || (conf === 0 && tpl.fromMe);
     res.details = rows.map(({ address, category, amount: a, label, vout, fee, involvesWatchonly }) => ({ address, category, amount: a, label, vout, ...(fee !== undefined ? { fee } : {}), ...(involvesWatchonly ? { involvesWatchonly } : {}) }));
     res.hex = Buffer.from(t.bytes).toString('hex');
-    res.blokun_state = ctx.height != null ? 'confirmed' : ctx.inMempool ? 'mempool' : ctx.staleBlock ? 'reorged-out' : 'not-in-mempool';
+    res.blokun_state = this.wallet.isDead(txid) ? 'dead' : ctx.height != null ? 'confirmed' : ctx.inMempool ? 'mempool' : ctx.staleBlock ? 'reorged-out' : 'not-in-mempool';
     if (ctx.staleBlock) res.blokun_stale_block = ctx.staleBlock;
     if (conf < 0) res.walletconflicts = this.conflictsOf(t);
     return res;

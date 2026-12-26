@@ -764,6 +764,15 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 .wallet-balance{font:350 clamp(23px,7vw,36px) var(--sans);color:#eae6de;overflow-wrap:anywhere}
 .wallet-held{color:#b5b4ad;font-size:11px}
 .wallet-held:empty{display:none}
+.raiz-aviso{display:grid;gap:12px;margin-top:6px;padding:14px;border:1px solid #d8b06a2e;border-radius:16px;background:linear-gradient(150deg,#d8b06a1c,#d8b06a08)}
+.raiz-aviso[hidden]{display:none}
+.raiz-texto{margin:0;font:400 12.5px/1.5 var(--sans);color:#d6d0c4}
+.raiz-trilho{height:3px;border-radius:3px;background:#ffffff14;overflow:hidden}
+.raiz-trilho i{display:block;height:100%;width:0;background:#e5bf7a;transition:width .3s linear}
+.raiz-recuperar{justify-self:start;min-height:44px;padding:8px 16px;border:1px solid #d8b06a66;border-radius:12px;background:#d8b06a1f;color:#f2d9a6;font:500 13px/1.3 var(--sans);cursor:pointer}
+.raiz-recuperar:hover{background:#d8b06a33}
+.raiz-recuperar:disabled{opacity:.6;cursor:default}
+.raiz-recuperar:focus-visible{outline:2px solid #f2d9a6;outline-offset:2px}
 .wallet-security{display:grid;gap:8px;min-width:0}
 .wallet-security .wallet-key-action{min-height:52px;border-radius:17px;display:flex;justify-content:center;align-items:center;gap:10px;width:100%;font:13px var(--sans)}
 .wallet-secret-warning{font-size:10px;text-align:center;margin:0}
@@ -1497,7 +1506,11 @@ body.single-return .top .net{font-size:10px}
 .tp-conf i{width:16px;height:5px;border-radius:3px;background:#ffffff14}
 .tp-conf i.on{background:#3fcf8e;box-shadow:0 0 8px #3fcf8e66}
 .tp-io-row{align-items:center}
-.tp-io-who{display:grid;gap:2px;min-width:0}
+.tp-io-who{display:grid;gap:2px;min-width:0;justify-items:start}
+.nw-marcos .tp-stat:nth-child(5){grid-column:1/-1}
+.tp-fixo{margin-left:8px;padding:2px 7px;border-radius:9px;background:#e6b25f1f;color:#e6b25f;font:500 10px/1.4 var(--sans);font-style:normal;letter-spacing:.04em}
+.tp-explica{margin:0;color:#c9c3b6;font:400 13px/1.5 var(--sans)}
+.tp-cheio{display:block;margin-top:3px;color:#e6b25f;font-size:11.5px}
 .tp-io-who small,.tp-io-who .tp-link{font-size:11px;color:#8e8f8c}
 .tp-arrow{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#e6b25f14;color:#e6b25f;box-shadow:inset 0 0 0 1px #e6b25f33}
 .donate{display:grid;gap:14px;align-items:center;margin-top:10px;padding:20px;border-radius:20px;background:radial-gradient(90% 160% at 100% 0%,#e6b25f14,transparent 60%),#14171bb8;box-shadow:inset 0 1px 0 #ffffff0d}

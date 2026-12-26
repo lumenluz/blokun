@@ -6,16 +6,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 
-export async function startRelay(port = 7777) {
+/**
+ * env: opções do relay (ex.: leitorRaiz). livre: sem limite de eventos por minuto, para testes com um IP só.
+ * banco: arquivo do banco, para religar com o mesmo histórico. conferirParte(sql): conferência das partes da pool.
+ */
+export async function startRelay(port = 7777, { livre = false, banco = ':memory:', conferirParte = null, ...env } = {}) {
   const lib = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
   globalThis.nobleSchnorr = new Function(`${lib}; return nobleSchnorr;`)();
   const file = join(mkdtempSync(join(tmpdir(), 'blokun-relay-')), 'relay.mjs');
   writeFileSync(file, readFileSync(new URL('../relay/relay.js', import.meta.url), 'utf8').replace(/nobleSchnorr\./g, 'globalThis.nobleSchnorr.'));
   const { Relay } = await import(file);
-  const db = new DatabaseSync(':memory:');
+  const db = new DatabaseSync(banco);
   const sql = { exec: (q, ...a) => { const st = db.prepare(q); const rows = /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); return { toArray: () => rows }; } };
   const sockets = new Set();
-  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, {});
+  if (conferirParte) env.verificarParte = conferirParte(sql);
+  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, env);
+  if (livre) relay.rate.take = relay.writeBudget.take = relay.readBudget.take = () => true;
   const stats = { events: 0, blocks: 0, txs: 0 };
   const wss = new WebSocketServer({ port });
   wss.on('connection', (raw) => {
@@ -30,7 +36,7 @@ export async function startRelay(port = 7777) {
     raw.on('close', () => sockets.delete(ws));
   });
   await new Promise((r) => wss.on('listening', r));
-  return { url: `ws://localhost:${port}`, stats, count: () => db.prepare('SELECT kind, COUNT(*) n FROM events GROUP BY kind').all(), close: () => wss.close() };
+  return { url: `ws://localhost:${port}`, stats, count: () => db.prepare('SELECT kind, COUNT(*) n FROM events GROUP BY kind').all(), close: () => { wss.close(); if (banco !== ':memory:') { for (const c of wss.clients) c.terminate(); db.close(); } } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

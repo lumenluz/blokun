@@ -1174,10 +1174,10 @@ export function chainTab(ctx, refresh, cleanup) {
     const block = (cls, head, rows) => h('div', { class: `block ${cls}` }, h('header', {}, head), h('dl', { class: 'facts' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])));
     const txBlocks = [];
     for (const item of e.txs) {
-      const outs = await Promise.all(item.tx.outputs.map(async (o) => `${formatPaymentAmount(o.value)} → ${shortHex(await addressToText(o.addr), 6)}${ctx.wallet.isMine(toHex(o.addr)) ? t(' (você)') : ''}`));
+      const outs = await Promise.all(item.tx.outputs.map(async (o) => `${formatPaymentAmount(o.value)} → ${shortHex(await addressToText(o.addr, o.type), 6)}${ctx.wallet.isMine(toHex(o.addr)) ? t(' (você)') : ''}`));
       txBlocks.push(block('b-link', h('span', {}, h('i'), item.tx.coinbase ? t('coinbase · recompensa') : `transação · ${item.tx.inputs.length} entrada(s)`), [
         ['txid', `${item.txidHex.slice(0, 24)}…`],
-        ...(item.tx.coinbase ? [['texto', textDecoder.decode(item.tx.coinbase.extra) || '—']] : [['assinaturas', `${item.tx.inputs.length} × W-OTS+ (304 B)`]]),
+        ...(item.tx.coinbase ? [['texto', textDecoder.decode(item.tx.coinbase.extra) || '—']] : [['assinaturas', `${item.tx.sigs?.length ?? item.tx.inputs.length} × W-OTS+`]]),
         [t('saídas'), h('span', {}, ...outs.map((o) => h('div', {}, o)))],
       ]));
     }

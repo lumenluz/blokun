@@ -128,7 +128,7 @@ try {
     const src = readFileSync(new URL('../lib/rpc-methods.mjs', import.meta.url), 'utf8');
     const all = [...src.matchAll(/def\('([a-z_]+)'/g)].map((m) => m[1]);
     const ADMIN = new Set(['stop', 'encryptwallet', 'walletpassphrase', 'walletlock', 'backupwallet', 'blokun_backupphrase', 'importaddress',
-      'blokun_importsignerkeys', 'blokun_importprojectkeys', 'keypoolrefill', 'settxfee', 'generatetoaddress', 'blokun_generate', 'setmocktime']);
+      'blokun_importsignerkeys', 'blokun_importprojectkeys', 'blokun_assignfixed', 'keypoolrefill', 'settxfee', 'generatetoaddress', 'blokun_generate', 'setmocktime']);
     const unclassified = all.filter((m) => !READ_METHODS.has(m) && !SEND_METHODS.has(m) && !ADMIN.has(m));
     check(!unclassified.length, `new methods must be classified on purpose (rpc-server.mjs and this test): ${unclassified.join(', ')}`);
     for (const m of ADMIN) check(!READ_METHODS.has(m) && !SEND_METHODS.has(m), `${m} must stay admin-only`);

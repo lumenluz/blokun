@@ -1,9 +1,10 @@
-node_modules/
+node_modules
 dist/
 .DS_Store
 !relay/dist/
 sim/www/
 sim/*.png
 sim/resultado-*.json
-relay/node_modules/
+relay/node_modules
 node/sim/*-result.json
+__pycache__/

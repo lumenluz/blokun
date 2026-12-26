@@ -13,8 +13,9 @@ const ROOT = new URL('../../', import.meta.url);
 /**
  * Starts the production relay code (relay/relay.js) in-process.
  * @param {{ ratePerMinute?: number }} o  ratePerMinute overrides the production limit (60/min per IP) for speed.
+ *   raiz: network ids that already carry the Root Address proposal (tests only)
  */
-export async function startRelay({ ratePerMinute = null } = {}) {
+export async function startRelay({ ratePerMinute = null, raiz = null } = {}) {
   const lib = readFileSync(new URL('src/vendor/noble-schnorr.js', ROOT), 'utf8');
   globalThis.nobleSchnorr ??= new Function(`${lib}; return nobleSchnorr;`)();
   let src = readFileSync(new URL('relay/relay.js', ROOT), 'utf8').replace(/nobleSchnorr\./g, 'globalThis.nobleSchnorr.');
@@ -25,7 +26,7 @@ export async function startRelay({ ratePerMinute = null } = {}) {
   const db = new DatabaseSync(':memory:');
   const sql = { exec: (q, ...a) => { const st = db.prepare(q); const rows = /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); return { toArray: () => rows }; } };
   const sockets = new Set();
-  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, {});
+  const relay = new Relay({ storage: { sql }, acceptWebSocket() {}, getWebSockets: () => [...sockets] }, raiz ? { leitorRaiz: (await import('../../relay/raiz.js')).leitorRaiz(raiz.map((id) => ({ id, raiz: {} }))) } : {});
   const wss = new WebSocketServer({ port: 0, maxPayload: 400_000 });
   let ipSeq = 0;
   wss.on('connection', (raw) => {

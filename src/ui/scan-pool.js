@@ -6,7 +6,7 @@ import { formatPaymentAmount } from './payment-locale.js';
 import { toHex } from '../core/bytes.js';
 import { compactToTarget } from '../core/block.js';
 import { addressFromText } from '../core/address.js';
-import { TAXA_TEXTO_COMPLETO } from '../pool/taxa.js';
+import { TAXA_RAIZES, TAXA_TEXTO_COMPLETO } from '../pool/taxa.js';
 import { POOL_RELAYS, KIND_PARTE } from '../pool/transporte.js';
 
 const ZERO = '0'.repeat(64);
@@ -20,6 +20,7 @@ async function enderecosTaxa() {
     const t = line.trim(); if (!t || t.startsWith('#')) continue;
     try { out.add(toHex(await addressFromText(t))); } catch {}
   }
+  for (const r of TAXA_RAIZES) out.add(toHex(r.addr));
   return (taxaSet = out);
 }
 const ehPool = (e) => { const x = e?.txs?.[0]?.tx?.coinbase?.extra; return !!x && x[0] === 66 && x[1] === 75 && x[2] === 80 && x[3] === 49; };

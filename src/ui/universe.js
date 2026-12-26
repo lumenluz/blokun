@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
+import { avisoDaPool, avisoDasRaizes, notasDoSaldo } from './raizes.js';
 import { projectAddressesPanel, projectRecipients } from './project-addresses.js';
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
@@ -133,7 +134,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(ctx.pool&&(reiniciar||semPonta)){ctx.pool.parar();ctx.pool=null;}
     if(ctx.pool)return ctx.pool;
     const guarda={get:k=>wallet.state['pool.'+k]??null,set:(k,v)=>{wallet.state['pool.'+k]=v;wallet.save();}};
-    const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},
+    const s=new PoolSessao({chain,sk:ctx.net.sk,guarda,aoMudar:()=>{if(poolOpen)refreshPool();},raizesDaCarteira:()=>wallet.raizesDaPool(),
       novosEnderecos:n=>derivarListaDaPool(wallet,chain,n)});
     await s.iniciar();
     ctx.pool=s;return s;
@@ -242,9 +243,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       el.hidden = !conteudo;
       el.classList.toggle('warning', !!alerta);
     };
-    const modoPool = !!(miner.pool || problemaEnderecos);
-    paint(mainAddressStatus, [modoPool && poolText, modoPool && estadoPool, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
-    paint(walletAddressStatus, [poolText, estadoPool, pcText, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+    const modoPool = !!(miner.pool || problemaEnderecos), fixos = avisoDaPool(ctx);
+    paint(mainAddressStatus, [modoPool && poolText, modoPool && estadoPool, fixos.pronto && fixos.texto, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
+    paint(walletAddressStatus, [poolText, estadoPool, pcText, fixos.texto, avisoPC && t(RENOVAR_ENDERECOS)], avisoPC || problemaEnderecos);
   }
 
   // Tentativas passando: soma real da força medida (H/s × tempo), não números sorteados.
@@ -280,7 +281,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     function paintWalletBalance(b=wallet.balance(chain)) {
       total.textContent = balanceText(ctx, b.spendable, number(b.spendable / 100000000)) + ' BLUN';
-      balanceAmounts = ctx.balanceHidden ? [] : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''];
+      balanceAmounts = ctx.balanceHidden ? [] : [b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':'',...notasDoSaldo(b)];
       paintWalletStatus();
     }
     function paintWallet(){
@@ -290,13 +291,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const miningRows=allRows.filter(x=>x.kind==='minerado');
       const filtered=historyTab==='transferencias'?transferRows:miningRows;
       const visible=filtered.slice(0,historyPage);
-      const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
+      const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.travado,b.aguardando,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
       if(sig===previous)return;previous=sig;
       tabTransfers.classList.toggle('on',historyTab==='transferencias');
       tabMining.classList.toggle('on',historyTab==='mineracao');
       tabTransfers.textContent=`Transferências (${number(transferRows.length)})`;
       tabMining.textContent=`Mineração (${number(miningRows.length)})`;
-      const nodes=visible.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'Bloco #'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000))));
+      const nodes=visible.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='enviado'?'send':it.kind==='destravado'?'retry':'receive',23),h('span',{},it.kind==='minerado'?'Bloco #'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000))));
       if(filtered.length>visible.length){
         nodes.push(h('button',{type:'button',class:'wallet-load-more',onclick:()=>{historyPage+=40;previous='';paintWallet();}},`Mostrar mais (${number(filtered.length-visible.length)} restantes)`));
       }
@@ -305,7 +306,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     }
     const vault = buildSecurity(walletCleanup);
     const overview = h('div', { class: 'wallet-overview' },
-      h('div', { class:'wallet-summary' }, h('div', { class:'wallet-balance-line' }, total, controls.element), sub),
+      h('div', { class:'wallet-summary' }, h('div', { class:'wallet-balance-line' }, total, controls.element), sub, avisoDasRaizes(ctx, walletCleanup)),
       receiveAddressCard(ctx, walletCleanup), vault.overview);
     const history = h('div', { class: 'wallet-history' }, historyTabs, activity);
     const syncStatus = h('p', { class: 'wallet-miner-note', role: 'status' });
@@ -466,7 +467,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       const lines = await exportarEnderecosDeMineracao(wallet, chain, owner, { onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; else if (!withProgram) button.textContent = msg; } });
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-      const file = ['# Blokun · endereços públicos de mineração', ...lines];
+      const raizes = await wallet.linhasDasRaizesDaPool();
+      if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
+      const file = ['# Blokun · endereços públicos de mineração', ...raizes, ...lines];
       if (base) {
         downloadBlob(poolZipWithAddresses(base, file), 'blokun-minerador-pool.zip');
         owner.pcMinerRegra = REGRA_POOL;
@@ -475,6 +478,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         else toast(nextStep, 'ok');
       } else downloadBlob(new Blob([file.join('\r\n') + '\r\n'], { type: 'text/plain' }), 'enderecos.txt');
       owner.pcMiningExportSize = lines.length;
+      owner.pcMinerRaizes = raizes.length;
       wallet.save();
       paintAddressStatus();
     } catch (error) {
@@ -551,10 +555,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     pcMinerBusy = true;
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
+    let raizes = [];
     try {
-      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { quantidade: SERVER_BATCH_COUNT, onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(lines => {
+      const command = exportarEnderecosDeMineracao(wallet, chain, owner, { quantidade: SERVER_BATCH_COUNT, onProgress: (done, total) => { const msg = t('Gerando endereços ({done}/{total})…').replace('{done}', done.toLocaleString('pt-BR')).replace('{total}', total.toLocaleString('pt-BR')); if (note) note.textContent = msg; } }).then(async lines => {
+        raizes = await wallet.linhasDasRaizesDaPool();
         if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
-        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin);
+        return serverMinerCommand(lines, linuxMinerDownloadHash, location.origin, raizes);
       });
       // WebKit requires a user gesture for clipboard.write, before address generation yields.
       let clipboard;
@@ -569,6 +575,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const copied = !download && (await clipboard || await copyText(text, { notify: false }));
       if (wallet.locked || owner !== wallet.state) throw new Error(t('Destrave a carteira primeiro'));
       owner.pcMiningExportSize = SERVER_MINING_ADDRESS_COUNT;
+      owner.pcMinerRaizes = raizes.length;
       owner.pcMinerRegra = REGRA_POOL;
       wallet.save();
       paintAddressStatus();
@@ -695,7 +702,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const formatted = (bal.spendable / 100000000).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     const value = balanceText(ctx, bal.spendable, formatted);
     if (balance.textContent !== value) balance.textContent = value;
-    const detail = ctx.balanceHidden ? '' : [bal.incoming?number(bal.incoming/100000000)+' BLUN pendentes':'',bal.immature?number(bal.immature/100000000)+' BLUN em maturação':''].filter(Boolean).join(' · ');
+    const detail = ctx.balanceHidden ? '' : [bal.incoming?number(bal.incoming/100000000)+' BLUN pendentes':'',bal.immature?number(bal.immature/100000000)+' BLUN em maturação':'',...notasDoSaldo(bal)].filter(Boolean).join(' · ');
     if (pending.textContent !== detail) pending.textContent = detail;
   }
   const updateBalance = () => { paintBalance(); homeBalanceControls.refresh(); };

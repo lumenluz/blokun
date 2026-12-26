@@ -8,8 +8,13 @@
 import { createHash } from 'node:crypto';
 import { base32Encode, base32Decode, toHex } from '../../src/core/bytes.js';
 import { ADDR_TYPE_WOTS, ADDR_TYPE_2FA } from '../../src/core/tx.js';
+import { TIPOS_RAIZ } from '../../src/core/raiz.js';
 
-export const ADDRESS_TYPES = { [ADDR_TYPE_WOTS]: 'wots', [ADDR_TYPE_2FA]: 'wots-2of2' };
+export const ADDRESS_TYPES = { [ADDR_TYPE_WOTS]: 'wots', [ADDR_TYPE_2FA]: 'wots-2of2', 3: 'fixed-1024', 4: 'fixed-4096', 5: 'fixed-65536' };
+/** Fixed address (Root Address proposal): one address, many payments. */
+export const isFixed = (type) => TIPOS_RAIZ.has(type);
+/** Fixed types exist only on a network whose parameters carry the proposal. Today no public network does. */
+const known = (net, type) => !!ADDRESS_TYPES[type] && (!isFixed(type) || !!net.raiz);
 
 function checksum(net, type, addr) {
   return createHash('sha256').update('blokun/addrcheck/v2').update(net.hrp).update(Uint8Array.of(type)).update(addr).digest().subarray(0, 4);
@@ -17,7 +22,7 @@ function checksum(net, type, addr) {
 
 export function encodeAddress(net, addr, type = ADDR_TYPE_WOTS) {
   if (!(addr instanceof Uint8Array) || addr.length !== 32) throw new Error('address must be 32 bytes');
-  if (!ADDRESS_TYPES[type]) throw new Error('unknown address type');
+  if (!known(net, type)) throw new Error('unknown address type');
   const raw = new Uint8Array(37);
   raw[0] = type; raw.set(addr, 1); raw.set(checksum(net, type, addr), 33);
   return net.hrp + base32Encode(raw);
@@ -44,7 +49,7 @@ export function decodeAddress(net, input) {
   const addr = raw.slice(1, 33);
   const expect = checksum(net, type, addr);
   for (let i = 0; i < 4; i++) if (expect[i] !== raw[33 + i]) return { error: 'checksum mismatch' };
-  if (!ADDRESS_TYPES[type]) return { error: 'unsupported address type' };
+  if (!known(net, type)) return { error: 'unsupported address type' };
   // Canonical form only: re-encoding must give back exactly the same text.
   if (encodeAddress(net, addr, type) !== text) return { error: 'non-canonical encoding' };
   return { type, addr, hex: toHex(addr), text };

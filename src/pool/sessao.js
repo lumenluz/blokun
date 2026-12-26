@@ -6,10 +6,11 @@ import { compactToTarget, workOf, hashMeetsTarget } from '../core/block.js';
 import { blockReward } from '../core/params.js';
 import { CadeiaDePartes } from './cadeia-partes.js';
 import { criarContexto, carregarListaTaxa, carregarListasTaxa, montarCandidato, chaveEnd } from './rede.js';
-import { decodeLista, encodeLista } from './parte.js';
+import { decodeLista, encodeLista, encodeListaRaizes } from './parte.js';
+import { inicioFilaCoinbase } from '../core/raiz.js';
 import { PoolRelay } from './transporte.js';
-import { TAXA_LISTA, TAXA_PARTES } from './taxa.js';
-import { blocoDaPool, enderecosInsuficientes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
+import { TAXA_LISTA, TAXA_PARTES, TAXA_RAIZES } from './taxa.js';
+import { blocoDaPool, enderecosInsuficientes, escolherRaizes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
 // Uma lista recebe um pagamento por bloco da pool enquanto houver parte dela na janela PPLNS (720 partes ≈ 6 h).
@@ -23,10 +24,12 @@ export class PoolSessao {
    * @param {object} o.chain    Chain da rede (só leitura)
    * @param {Uint8Array} o.sk   chave Nostr do aparelho (envelope dos eventos)
    * @param {(max:number, min:number) => Promise<{tipo:number, addr:Uint8Array}[]>} o.novosEnderecos
+   * @param {() => {tipo:number, addr:Uint8Array}[]} [o.raizesDaCarteira]  raízes de 65.536 desta carteira, na ordem
+   *   em que foram criadas; usadas só com a proposta ativa. Quando acabam, a sessão volta para novosEnderecos
    * @param {{get(k), set(k,v)}} o.guarda  onde guardar a lista atual (localStorage / arquivo)
    */
-  constructor({ chain, sk, novosEnderecos, guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null, alturaRegra2 }) {
-    Object.assign(this, { chain, sk, novosEnderecos, guarda, relays, aoMudar, taxaTexto, taxaImpressao, alturaRegra2 });
+  constructor({ chain, sk, novosEnderecos, raizesDaCarteira = () => [], guarda, relays, aoMudar = () => {}, taxaTexto = null, taxaImpressao = null, alturaRegra2, alturaRegra3 }) {
+    Object.assign(this, { chain, sk, novosEnderecos, raizesDaCarteira, guarda, relays, aoMudar, taxaTexto, taxaImpressao, alturaRegra2, alturaRegra3 });
     this.minhas = 0;          // partes minhas aceitas nesta sessão
     this.blocosAchados = 0;   // blocos da pool achados por este aparelho
     this.raizes = new Set(guarda.get('pool.raizes') ?? []);
@@ -35,7 +38,7 @@ export class PoolSessao {
   async iniciar() {
     if (!this.taxaTexto && !POOL_LIGADA()) throw new Error('A pool ainda não está disponível nesta versão');
     const { lista } = this.taxaTexto ? await carregarListaTaxa(this.taxaTexto, this.taxaImpressao) : await carregarListasTaxa(TAXA_PARTES());
-    this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista, alturaRegra2: this.alturaRegra2 });
+    this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista, raizesTaxa: TAXA_RAIZES, alturaRegra2: this.alturaRegra2, alturaRegra3: this.alturaRegra3 });
     this.cadeia = new CadeiaDePartes({ limite: (1n << 256n) - 1n, contexto: this.ctx });
     this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, aoMudar: () => this.aoMudar() });
     this.relay.start();
@@ -56,6 +59,16 @@ export class PoolSessao {
 
   async _atualizarLista() {
     if (!this.listaBytes) {
+      const salva = this.guarda.get('pool.lista');
+      if (salva) await this._adotarLista(fromHex(salva), false);
+    }
+    const par = this._parDeRaizes();
+    if (par) {
+      if (this._precisaDeLista()) await this._adotarLista(encodeListaRaizes(...par), true);
+      return;
+    }
+    if (this.usandoRaizes) { // acabaram, ou uma reorganização desfez a ativação: volta para a lista guardada
+      this.listaBytes = this.raizHex = this.raiz = null;
       const salva = this.guarda.get('pool.lista');
       if (salva) await this._adotarLista(fromHex(salva), false);
     }
@@ -80,11 +93,35 @@ export class PoolSessao {
       this.raizes.add(r.raiz);
       this.guarda.set('pool.raizes', [...this.raizes]);
     }
-    if (nova) this.guarda.set('pool.lista', toHex(bytes));
+    // a lista de raízes não é guardada: sai da cadeia a cada início, e a versão antiga do programa não saberia lê-la
+    if (nova && !enderecos[0].raiz) this.guarda.set('pool.lista', toHex(bytes));
     this.listaBytes = bytes;
     this.raizHex = r.raiz;
     this.raiz = fromHex(r.raiz);
     await this.relay.publicarLista(bytes);
+  }
+
+  /** [principal, reserva] da vez, ou null: proposta inativa, carteira sem raízes, ou raízes perto do fim. */
+  _parDeRaizes() {
+    const minhas = this.raizesDaCarteira();
+    if (!minhas.length || this.chain.estadoRaiz().estado !== 'ativa') return null;
+    const par = escolherRaizes(minhas, (r) => this.chavesGastas(r))?.map((r) => ({ ...r, raiz: true }));
+    return par && !precisaTrocar(this._livres(par), this.reservaCauda()) ? par : null;
+  }
+  get usandoRaizes() { return !!this._listaAtual()?.[0].raiz; }
+  _listaAtual() { return this.cadeia.listas.get(this.raizHex) ?? null; }
+  chavesGastas(r) { return this.ctx.indice.usosAte(`${r.tipo}:${toHex(r.addr)}`, this.chain.height); }
+  enderecosAtuais() { return this._listaAtual() ?? []; }
+  /** Últimos recebimentos de uma raiz na fila da coinbase: [número da chave, altura]. */
+  recebimentos(r, ultimos = 100) {
+    const n = this.chavesGastas(r), alturas = this.ctx.indice.usos.get(`${r.tipo}:${toHex(r.addr)}`) ?? [];
+    return alturas.slice(-ultimos).map((altura, i, l) => [n - l.length + i, altura]);
+  }
+  /** A lista em uso ainda serve? Se não, _garantirLista() troca. */
+  _precisaDeLista() {
+    const par = this._parDeRaizes(), atual = this._listaAtual();
+    if (par) return !this.usandoRaizes || par.some((r, i) => toHex(r.addr) !== toHex(atual[i].addr));
+    return this.usandoRaizes || precisaTrocar(this.livres(), this.reservaCauda());
   }
 
   /** Endereços que a lista em uso precisa guardar para pagar as partes dela que ainda estão na janela. */
@@ -101,13 +138,14 @@ export class PoolSessao {
   }
 
   _livres(lista) {
+    if (lista[0]?.raiz) return lista.reduce((s, r) => s + inicioFilaCoinbase(r.tipo) - this.chavesGastas(r), 0);
     const pagos = this.pagamentos();
     return lista.filter(({ tipo, addr }) => !pagos.has(chaveEnd(tipo, addr))).length;
   }
 
   /** Quantos endereços da lista ainda não receberam nada. */
   livres(bytes = this.listaBytes) {
-    return bytes ? this._livres(bytes === this.listaBytes ? this.cadeia.listas.get(this.raizHex) : decodeLista(bytes)) : 0;
+    return bytes ? this._livres(bytes === this.listaBytes ? this.cadeia.listas.get(this.raizHex) : decodeLista(bytes, { raiz: !!this.ctx.comRaiz })) : 0;
   }
 
   _enderecosSeguros(meta, reserva = this.reservaCauda()) {
@@ -136,7 +174,7 @@ export class PoolSessao {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
     if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
-    if (this.trocaLista || precisaTrocar(this.livres(), this.reservaCauda())) await this._garantirLista();
+    if (this.trocaLista || this._precisaDeLista()) await this._garantirLista();
     const cand = await montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
     if (!this._enderecosSeguros(cand.meta)) throw enderecosInsuficientes();
     return cand;

@@ -9,7 +9,8 @@ import { blockReward } from '../core/params.js';
 import { addressFromText } from '../core/address.js';
 import { extraDaParte, ramoDaCoinbase, encodeParte } from './parte.js';
 import { PAGAMENTO_MINIMO } from './divisao.js';
-import { ALTURA_REGRA_2 } from './regra.js';
+import { ALTURA_REGRA_2, ALTURA_REGRA_3 } from './regra.js';
+import { TIPOS_RAIZ, inicioFilaCoinbase } from '../core/raiz.js';
 import { escolherPagamentos } from '../core/fila.js';
 
 export const MAX_ATRASO_S = 2 * 3600; // regra 4: a parte é feita no máximo 2 h depois do bloco que ela aponta
@@ -74,6 +75,7 @@ export class IndicePagos {
     this.chain = chain;
     this.primeira = new Map(); // chave → altura
     this.hexEm = [];           // altura → hex do bloco já indexado
+    this.usos = new Map();     // 'tipo:raiz' → alturas em que a fila da coinbase dela gastou uma chave, em ordem
   }
 
   atualizar() {
@@ -82,17 +84,35 @@ export class IndicePagos {
     while (h < this.hexEm.length && h < best.length && this.hexEm[h] === best[h]) h++;
     if (h < this.hexEm.length) {
       for (const [k, alt] of this.primeira) if (alt >= h) this.primeira.delete(k);
+      for (const [k, alturas] of this.usos) { while (alturas.length && alturas.at(-1) >= h) alturas.pop(); if (!alturas.length) this.usos.delete(k); }
       this.hexEm.length = h;
     }
     for (; h < best.length; h++) {
       const e = this.chain.entries.get(best[h]);
       for (const t of e.txs) for (const o of t.tx.coinbase ? t.tx.outputs : []) {
+        if (TIPOS_RAIZ.has(o.type)) { this._usar(`${o.type}:${toHex(o.addr)}`, h); continue; } // raiz: conta toda saída, porque toda saída gasta uma chave
         if (BigInt(o.value) < PAGAMENTO_MINIMO) continue;
         const k = chaveEnd(o.type, o.addr);
         if (!this.primeira.has(k)) this.primeira.set(k, h);
       }
+      // destravamentos que gastaram chave dessa metade (a cadeia anota ao aplicar o bloco)
+      for (const k of e.naCoinbase ?? []) this._usar(k, h);
       this.hexEm[h] = best[h];
     }
+  }
+
+  _usar(k, h) {
+    if (!this.usos.has(k)) this.usos.set(k, []);
+    this.usos.get(k).push(h);
+  }
+
+  /** Quantas chaves da fila da coinbase desta raiz ('tipo:endereço') já foram gastas até a altura (inclusive). */
+  usosAte(nome, altura) {
+    this.atualizar();
+    const a = this.usos.get(nome) ?? [];
+    let lo = 0, hi = a.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= altura) lo = m + 1; else hi = m; }
+    return lo;
   }
 
   /** O endereço já tinha recebido até a altura `altura` (inclusive)? */
@@ -110,17 +130,23 @@ export class IndicePagos {
 
 // ---------- contexto para a CadeiaDePartes ----------
 
-export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 = ALTURA_REGRA_2 }) {
+export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 = ALTURA_REGRA_2, alturaRegra3 = ALTURA_REGRA_3, raizesTaxa = [] }) {
   const indice = new IndicePagos(chain);
   const taxaIndexada = listaTaxa.map((end) => [chaveEnd(end.tipo, end.addr), end]);
-  const chavesTaxa = new Set(taxaIndexada.map(([chave]) => chave));
+  const chavesTaxa = new Set([...taxaIndexada.map(([chave]) => chave), ...raizesTaxa.map((r) => chaveEnd(r.tipo, r.addr))]);
   const blocoAnterior = (header) => {
     const e = chain.entries.get(toHex(header.prev));
     return e && e.status === 'valid' ? e : null;
   };
 
+  /** Raiz que pode receber no bloco depois de `e`: proposta ativa nesse ramo e chave livre na fila da coinbase. */
+  const raizLivreEm = (r, e) => chain._raizAtiva(e) && indice.usosAte(`${r.tipo}:${toHex(r.addr)}`, e.height) < inicioFilaCoinbase(r.tipo);
+
   return {
     indice,
+    comRaiz: !!net.raiz,
+    sinaliza: (altura) => altura >= alturaRegra3,
+    raizLivre(r, header) { const e = blocoAnterior(header); return !!e && raizLivreEm(r, e); },
     powHash: (bytes) => powHash(bytes, net),
     recompensa: (altura) => blockReward(altura, net),
     agora: () => chain.clock(),
@@ -165,6 +191,7 @@ export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 
     enderecoTaxa(header) {
       const e = blocoAnterior(header);
       if (!e) throw new Error('bloco anterior da rede desconhecido');
+      for (const r of raizesTaxa) if (this.raizLivre(r, header)) return r;
       indice.atualizar();
       for (const [chave, end] of taxaIndexada) if (!indice.pagoNoIndiceAte(chave, e.height)) return end;
       throw new Error('lista da taxa esgotada');
@@ -189,7 +216,7 @@ export function criarContexto({ chain, listaTaxa, net = chain.net, alturaRegra2 
 export async function montarCandidato({ chain, cadeia, raiz, tempo }) {
   const tip = chain.tip;
   const altura = tip.height + 1;
-  const picked = escolherPagamentos(chain, chain.net.maxBlockBytes - 81 - 200 - 255 * 41);
+  const picked = chain._semEstourarRaizes(escolherPagamentos(chain, chain.net.maxBlockBytes - 81 - 200 - 255 * 41));
   const taxas = picked.reduce((s, m) => s + m.fee, 0);
   const total = BigInt(blockReward(altura, chain.net) + taxas);
   const bitsRede = chain.nextBits(tip);
@@ -204,7 +231,7 @@ export async function montarCandidato({ chain, cadeia, raiz, tempo }) {
     tios: escolherTios(cadeia, ant),
   };
   const { saidas } = await cadeia.coinbaseEsperada({ anterior: ant, meta, header: { prev: tip.hash, bits: bitsRede }, total });
-  const cbTx = { coinbase: { height: altura, extra: await extraDaParte(meta) }, outputs: saidas };
+  const cbTx = { coinbase: { height: altura, extra: await extraDaParte(meta, cadeia.ctx.sinaliza?.(altura)) }, outputs: saidas };
   const coinbase = encodeTx(cbTx);
   const txids = [await txidOf(cbTx), ...picked.map((m) => m.txid)];
   const header = { version: BLOCK_VERSION, prev: tip.hash, merkle: await merkleRoot(txids), time, bits: bitsRede, nonce: new Uint8Array(8) };

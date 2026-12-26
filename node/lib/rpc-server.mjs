@@ -88,12 +88,12 @@ export const READ_METHODS = new Set([
   'help', 'uptime', 'ping', 'getblockchaininfo', 'getblockcount', 'getbestblockhash', 'getblockhash', 'getblockheader',
   'getblock', 'getchaintips', 'getdifficulty', 'getmempoolinfo', 'getrawmempool', 'getmempoolentry', 'gettxout',
   'getrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'validateaddress', 'getconnectioncount', 'getpeerinfo',
-  'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'getaddressinfo', 'getbalance',
+  'getnetworkinfo', 'blokun_status', 'getwalletinfo', 'getnewaddress', 'blokun_getdepositaddress', 'getaddressinfo', 'getbalance',
   'getunconfirmedbalance', 'getbalances', 'listunspent', 'listtransactions', 'listsinceblock', 'gettransaction',
   'getreceivedbyaddress', 'estimatesmartfee', 'blokun_blockreward', 'blokun_networkhealth', 'blokun_walletrestore', 'blokun_signerreservations',
 ]);
 export const SEND_METHODS = new Set([
-  'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_createunsigned', 'blokun_submitsigned',
+  'sendtoaddress', 'sendmany', 'blokun_send', 'blokun_consolidate', 'blokun_recover', 'blokun_createunsigned', 'blokun_getunsigned', 'blokun_submitsigned',
   'sendrawtransaction', 'getrawchangeaddress', 'setlabel',
 ]);
 export function roleAllows(role, method) {

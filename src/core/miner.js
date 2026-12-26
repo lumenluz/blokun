@@ -6,6 +6,7 @@
 
 import { encodeBlock, targetBytes } from './block.js';
 import { NET, launchWait } from './params.js';
+import { textoDoBloco } from './raiz.js';
 import { NOBLE_ARGON2_SRC } from '../vendor/noble-argon2-src.js';
 
 function workerMain() {
@@ -115,7 +116,7 @@ export class Miner {
       const addr = this.addr || await this.wallet.minerAddress();
       if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
       this.addr = addr;
-      tpl = await this.chain.template(addr, 'Blokun');
+      tpl = await this.chain.template(addr, textoDoBloco(this.chain.net));
     }
     if (!this.running || token !== this.roundEpoch || generation !== this.epoch) return;
     this.template = tpl; this.templateTip = this.chain.tipHex;

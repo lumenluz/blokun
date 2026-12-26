@@ -1,3 +1,4 @@
+import { SINAL_RAIZ } from '../core/raiz.js';
 import { toHex, fromHex, toBase64, textEncoder } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { workOf } from '../core/block.js';
@@ -101,7 +102,7 @@ export function scanBlockSignature(block) {
   const x = block?.txs?.[0]?.tx?.coinbase?.extra;
   if (!x || !x.length) return '—';
   if (x[0] === 66 && x[1] === 75 && x[2] === 80 && x[3] === 49) return 'Pool Blokun';
-  const t = Array.from(x, (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '')).join('').trim();
+  const t = Array.from(x, (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '')).join('').replaceAll(SINAL_RAIZ, '').trim(); // o sinal da ativação não diz quem minerou
   return t ? (t.length > 16 ? t.slice(0, 15) + '…' : t) : '—';
 }
 /** Assinaturas usadas por todo mundo (site, minerador oficial, pool): não indicam um dono só. */

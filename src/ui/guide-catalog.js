@@ -292,7 +292,6 @@ export const guideTranslations = [
   ["Endereço Raiz: um endereço fixo, uma chave nova para cada moeda","Root Address: one fixed address, a new key for every coin","Dirección Raíz: una dirección fija, una clave nueva para cada moneda"],
   ["Hoje cada endereço do Blokun recebe uma vez, porque cada chave pós-quântica só pode assinar uma vez. O Endereço Raiz junta muitas chaves de uso único em um só endereço, que você passa sempre igual.","Today each Blokun address receives once, because each post-quantum key can sign only once. The Root Address gathers many one-time keys under a single address that you can share again and again.","Hoy cada dirección de Blokun recibe una vez, porque cada clave poscuántica solo puede firmar una vez. La Dirección Raíz reúne muchas claves de un solo uso en una única dirección que compartes siempre igual."],
   ["Um endereço fixo no topo, ligado a várias chaves de uso único; cada moeda recebida fica guardada por uma chave diferente","A fixed address at the top linked to many one-time keys; each coin received is kept by a different key","Una dirección fija arriba, unida a muchas claves de un solo uso; cada moneda recibida queda guardada por una clave distinta"],
-  ["Endereço fixo","Fixed address","Dirección fija"],
   ["chave 1","key 1","clave 1"],
   ["chave 2","key 2","clave 2"],
   ["chave 3","key 3","clave 3"],

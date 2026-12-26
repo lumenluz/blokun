@@ -52,8 +52,62 @@ private key for an attacker to forge signatures. Consequences for an exchange:
 How the wallet guarantees that its keys never sign twice, even across crashes, is described in
 [§7](#7-durability-and-crash-safety).
 
-A protocol upgrade that lets one signature authorise every output of an address is planned; until it
-is activated, the rules above apply.
+### Planned upgrade: Root Address (not active on any public network)
+
+The proposal in [ENDERECO-RAIZ.md](ENDERECO-RAIZ.md) adds fixed addresses, which receive many payments. Until miners
+activate it, the rules above apply and the node behaves exactly as described. Once active, this node:
+
+* **pays fixed addresses.** `validateaddress` returns `blokun_fixed: true`, `blokun_room` (payments it can still
+  receive) and `blokun_active`. The minimum is 0.00001 BLUN. Paying the same fixed address again is allowed;
+* **signs a return address on every withdrawal** (34 bytes more). If the withdrawal can never confirm, for example
+  because the fixed address filled first, the coins can only go back to this wallet;
+* **reports `blokun_status: "recoverable"`** (`getbalances` → `blokun_recoverable`) for coins of a dead withdrawal, and
+  for a second deposit to an address that already paid. `blokun_recover` returns them to the wallet; the miner receives
+  0.01%. It is safe to repeat;
+* **reports a withdrawal that cannot confirm as `dead`** (`gettransaction` → `blokun_state`, `blokun_send` → `state`).
+  Do not pay the customer again on `dead` alone: a reorganisation can still revive it. Run `blokun_recover`, wait for that
+  transaction to reach your confirmation policy, then create a withdrawal with a **new** `request_id`.
+
+* **gives each customer a fixed deposit address.** `blokun_getdepositaddress "<user id>"` returns
+  `{ address, fixed, deposits_left }`. Call it every time you show the address: it returns the same one until it should
+  change. Store **every** address it returned and keep crediting all of them. `getnewaddress` does not change.
+  * Each address receives 512 deposits. At half, the customer gets a new one and the old one keeps working.
+  * At most 1,000 addresses in a row may be waiting for a first deposit. Past that, or while new ones are being
+    prepared, the answer is `fixed: false` with a `reason`: a one-time address, **one deposit only**, as today.
+  * Creating one costs about 11 seconds of one CPU core, in the background; `-fixedpool` (default 20) are kept ready.
+    An encrypted wallet creates them only while unlocked; one already created can be handed out while locked.
+  * Deposits to a fixed address can be spent after 12 confirmations. Credit them by `txid` + `vout`, as always.
+  * Hand out addresses from **one** node only. Two nodes with the same phrase would give the same address to two customers.
+* **After a restore from the phrase** the node searches 1,000 addresses past the last one used (hours of one core;
+  `blokun_walletrestore` → `fixed_addresses`) and gives one-time addresses meanwhile. The phrase does not know your
+  customers. Send your records with `blokun_assignfixed '{"<address>": "<user id>", …}' true`. The second argument reuses
+  the ones after the last assigned: use it only if the list has every address you ever gave out. Until then no new fixed
+  address may be available. After putting back an **old copy** of `wallet.log`, restore from the phrase in a new data
+  directory instead: the old copy does not know which addresses were given out after it was made.
+* Restore a node phrase in the node, not in the app: the app stops at the first unused fixed address.
+
+**With cold storage** (`-watchonly` and `blokun-signer`) all of this works with no key online:
+
+```
+offline: blokun-signer export-fixed -count=1000 -out=fixed.json    about 11 s of one core each; a stop resumes
+online:  blokun_importsignerkeys  ◄── fixed.json                   then blokun_getdepositaddress "<user id>"
+online:  blokun_createunsigned  ── unsigned.json ─► blokun-signer sign ── signed.json ─► blokun_submitsigned
+```
+
+* Import one-time addresses too (`export`): each withdrawal uses up to two, for the change and for the return address.
+  The signer proves both with its own seed and refuses a withdrawal without its return address.
+* When imported fixed addresses run out, `blokun_getdepositaddress` answers `reason: "import-needed"` with a one-time
+  address. Export and import more.
+* **`blokun_recover` does not need the signer**: it repeats signatures the node keeps. If a withdrawal died before being
+  signed, it returns `error` with its `txid`: get the package with `blokun_getunsigned`, sign, submit and recover again.
+* `blokun_submitsigned` checks every signature before keeping the file.
+* **Node rebuilt, or signer restored from its phrase:** export the same ranges again with
+  `blokun-signer` (`-from=0`) and import those files. **Never import the old files into a new node**: addresses exported
+  again are marked `held`, so they are watched and not handed out until `blokun_assignfixed` says who owns them; the old
+  files lack that mark, and an address could go to a second customer. The node finds on the chain the keys that were
+  already used, and `blokun-signer reconcile` loads them. For one-time addresses the node cannot
+  tell which ones you gave to customers: import a **new** range (`export -from=<next index>`) before handing out any.
+* Update the signer together with the node: withdrawals use the `blokun-unsigned-v2` format after activation.
 
 ## 3. Running the node
 
@@ -163,6 +217,7 @@ point) and returns them as JSON numbers with 8 decimals.
 | --- | --- |
 | `blokun_send outputs request_id [subtract_fee_from]` | **Idempotent withdrawal.** Retry the original request to recover its txid after a crash or restart. `outputs` is `{address: amount}` or `[{address, amount}]`. Use this for exchange withdrawals. |
 | `blokun_consolidate [max_inputs]` | Merges small spendable outputs into one. |
+| `blokun_recover` | After the Root Address upgrade: moves `recoverable` coins to this wallet's return addresses (see §2). |
 | `blokun_backupphrase` | The 17-word recovery phrase (compatible with the Blokun app). |
 | `blokun_importsignerkeys keys` | Watch-only import of `{address, index}` exported by `blokun-signer`. |
 | `blokun_importprojectkeys keys` | Watch-only import of public project addresses, reserved against general receiving and change allocation. |
@@ -177,7 +232,7 @@ Differences from Bitcoin Core worth knowing:
 * `getbalance` returns what can be **spent now** (respects `-spendminconf` and coinbase maturity,
   excludes stranded outputs). `getbalances.mine` breaks the rest down.
 * `listunspent` adds `blokun_status`: `spendable`, `pending-confirmations`, `immature`,
-  `unconfirmed`, `unconfirmed-own`, `stranded`, `key-used`, `watch-only`.
+  `unconfirmed`, `unconfirmed-own`, `stranded`, `key-used`, `recoverable`, `watch-only`.
 * `gettransaction` adds `blokun_state`: `confirmed`, `mempool`, `not-in-mempool`, `reorged-out`
   (with `walletconflicts` and `confirmations: -1` when a double spend replaced it).
 * There is no RBF and no fee market yet: miners include transactions in arrival order.
