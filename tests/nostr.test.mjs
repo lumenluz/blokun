@@ -223,6 +223,38 @@ await test('um pagamento passa à frente dos blocos e conta o aceite de um segun
   } finally { d.sync.destroy(); }
 });
 
+// Achado de 27/12/2026: servidor novo reenviava 200 blocos públicos, e o bloco recém-minerado saiu mais de 2 min depois.
+await test('bloco recém-minerado sai na frente da fila, em ordem, e antes de pagamentos', async () => {
+  const relay = new FakeRelay(), d = await device('frente', relay); await mine(d, 40); d.sync.destroy();
+  const { bytes, txidHex } = await d.wallet.pay(d.chain, await B.wallet.newAddress(), COIN), ordem = [], h0 = relay.handle.bind(relay);
+  relay.handle = (ws, m) => { if (m[0] === 'EVENT') ordem.push(m[1].tags.find((t) => t[0] === 'x')[1]); return h0(ws, m); };
+  d.sync = new NostrSync(d.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(relay), store: kv(), gapMs: 60 }); d.sync.start();
+  try {
+    assert.ok(await waitFor(() => ordem.length >= 2)); const antes = ordem.length; assert.ok(d.sync.queue.length > 20, 'fila cheia de blocos antigos');
+    await mine(d, 2); const [n1, n2] = [d.chain.best[41], d.chain.best[42]]; assert.equal((await d.chain.addTx(bytes)).status, 'aceita');
+    assert.ok(await waitFor(() => ordem.includes(txidHex) && ordem.includes(n2)));
+    assert.ok(ordem.indexOf(n1) <= antes + 2, `saiu na posição ${ordem.indexOf(n1)} de ${antes}`); assert.ok(ordem.indexOf(n2) > ordem.indexOf(n1) && ordem.indexOf(n2) <= ordem.indexOf(n1) + 4, 'o segundo só espera o tempo de ser minerado'); assert.ok(ordem.indexOf(txidHex) > ordem.indexOf(n2));
+    assert.ok(await waitFor(() => new Set(ordem).size === 43, 20_000), 'os antigos também chegam'); assert.equal(ordem.length, 43, 'nenhum repetido');
+  } finally { d.sync.destroy(); }
+});
+
+await test('bloco novo recusado por limite de taxa é o primeiro a tentar de novo', async () => {
+  const relay = new FakeRelay(), d = await device('limite', relay); await mine(d, 30); d.sync.destroy(); let alvo = null, vezes = 0; const depois = [], h0 = relay.handle.bind(relay);
+  relay.handle = (ws, m) => { if (m[0] === 'EVENT') { const x = m[1].tags.find((t) => t[0] === 'x')[1]; if (x === alvo) { if (!vezes++) { ws._recv(['OK', m[1].id, false, 'rate-limited: devagar']); return; } } if (vezes === 1 && x !== alvo) depois.push(x); } return h0(ws, m); };
+  d.sync = new NostrSync(d.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(relay), store: kv(), gapMs: 500 }); d.sync.start();
+  try {
+    d.now += 60; const tip = d.chain.tipHex; const off = d.chain.onChange((e) => { if (e.type === 'block' && e.hex !== tip) alvo ??= e.hex; }); await mine(d, 1); off?.();
+    assert.ok(await waitFor(() => d.sync.published.has(alvo), 25_000)); assert.ok(d.sync.queue.length > 0, 'passou na frente dos que ainda esperam'); assert.ok(depois.length < 29);
+  } finally { d.sync.destroy(); }
+});
+
+await test('blocos da cópia pública não são reenviados; só o que é novo sai', async () => {
+  const relay = new FakeRelay(), d = await device('copia', relay); await mine(d, 25); d.sync.destroy(); const ordem = [], h0 = relay.handle.bind(relay);
+  relay.handle = (ws, m) => { if (m[0] === 'EVENT') ordem.push(m[1].tags.find((t) => t[0] === 'x')[1]); return h0(ws, m); };
+  d.sync = new NostrSync(d.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(relay), store: kv(), gapMs: 5 }); d.sync.jaPublicos(d.chain.best.slice(1, 24)); d.sync.start();
+  try { await mine(d, 1); assert.ok(await waitFor(() => ordem.length >= 3)); await tick(300); assert.deepEqual(new Set(ordem), new Set(d.chain.best.slice(24, 27))); assert.equal(ordem.length, 3); } finally { d.sync.destroy(); }
+});
+
 await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', async () => {
   C.sync.stop();
   await mine(C, 4); await mine(A, 2);

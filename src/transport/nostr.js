@@ -285,7 +285,7 @@ export class NostrSync {
     if (!this.running) return;
     const now = Date.now();
     for (const [evId, p] of this.inflight) {
-      if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); if (this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
+      if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); if (this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes, p.q.novo); }
     }
     this.publishBacklog();
     // Puxa de novo só os últimos 20 minutos, sem derrubar conexões saudáveis ociosas. (Antes eram
@@ -932,7 +932,7 @@ export class NostrSync {
     this.inflight.delete(evId);
     if (!this._falta(p.q.id)) return;
     const wait = p.rateLimited ? 10_000 : 30_000;
-    setTimeout(() => { if (this.running && this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }, wait);
+    setTimeout(() => { if (this.running && this._falta(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes, p.q.novo); }, wait);
   }
 
   /** Ainda falta mandar isto? Sem nenhum "recebi", sim. Com algum, só o que é próprio e recente, ao relay que não confirmou. */
@@ -1060,16 +1060,20 @@ export class NostrSync {
     if (ev.type === 'block' && this.chain.height >= this.reportedHeight && !this.chain.orphans.size && !this._separada()) {
       this.heightCursor = Math.max(this.heightCursor, this.chain.height);
     }
-    if (ev.type === 'block' && ev.hex) this.publishBlock(ev.hex);
+    if (ev.type === 'block' && ev.hex) this.publishBlock(ev.hex, true);
     if (ev.type === 'sync') this.publishBacklog();
     if (ev.type === 'tx' && ev.txidHex) this.publishTx(ev.txidHex);
   }
 
-  publishBlock(hex) {
+  /** Blocos que vieram de fonte pública (cópia do site, histórico de um relay): a rede já tem, não há o que reenviar. */
+  jaPublicos(hexes) { for (const hex of hexes) this.known.add(hex); }
+
+  /** novo: acabou de nascer neste aparelho. Cada segundo de atraso dele é chance de outro bloco ganhar a altura. */
+  publishBlock(hex, novo = false) {
     if (this.known.has(hex) || this.published.has(hex)) return; // veio de um relay = já está lá
     const e = this.chain.entries.get(hex);
     if (!e || e.status !== 'valid') return;
-    this._proprio(hex, KIND_BLOCK, [['t', this.tag], ['x', hex], ['h', String(e.height)]], e.bytes);
+    this._proprio(hex, KIND_BLOCK, [['t', this.tag], ['x', hex], ['h', String(e.height)]], e.bytes, novo);
   }
 
   publishTx(txidHex) {
@@ -1085,18 +1089,18 @@ export class NostrSync {
     const from = Math.max(1, this.chain.height - this.backlogSize + 1);
     for (let h = from; h <= this.chain.height; h++) this.publishBlock(this.chain.best[h]);
     for (const txid of this.chain.mempool.keys()) this.publishTx(txid);
-    for (const [id, { q }] of this.proprios) if (this.published.has(id) && this._falta(id)) this._enqueue(q.id, q.kind, q.tags, q.bytes);
+    for (const [id, { q }] of this.proprios) if (this.published.has(id) && this._falta(id)) this._enqueue(q.id, q.kind, q.tags, q.bytes, q.novo);
   }
 
-  _proprio(id, kind, tags, bytes) {
-    if (!this.proprios.has(id)) this.proprios.set(id, { q: { id, kind, tags, bytes }, tentativas: new Map() });
+  _proprio(id, kind, tags, bytes, novo = false) {
+    if (!this.proprios.has(id)) this.proprios.set(id, { q: { id, kind, tags, bytes, novo }, tentativas: new Map() });
     if (this.proprios.size > MAX_PROPRIOS) this.proprios.delete(this.proprios.keys().next().value);
-    this._enqueue(id, kind, tags, bytes);
+    this._enqueue(id, kind, tags, bytes, novo);
   }
 
-  _enqueue(id, kind, tags, bytes) {
+  _enqueue(id, kind, tags, bytes, novo = false) {
     if (this.queue.some((q) => q.id === id) || [...this.inflight.values()].some((p) => p.q.id === id)) return;
-    this.queue.push({ id, kind, tags, bytes });
+    this.queue.push({ id, kind, tags, bytes, novo });
     if (!this._draining) this._drain();
   }
 
@@ -1105,8 +1109,9 @@ export class NostrSync {
     try {
       while (this.queue.length && this.running) {
         if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
-        const firstPayment = this.queue.findIndex(item => item.kind === KIND_TX);
-        const [q] = this.queue.splice(Math.max(0, firstPayment), 1);
+        // Vez: bloco que acabou de nascer aqui, depois pagamento, depois o que é antigo. Dentro de cada um, a ordem de chegada.
+        const novo = this.queue.findIndex(item => item.novo), i = novo >= 0 ? novo : this.queue.findIndex(item => item.kind === KIND_TX);
+        const [q] = this.queue.splice(Math.max(0, i), 1);
         const epoch = this.epoch;
         try {
           const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
