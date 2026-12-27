@@ -146,11 +146,12 @@ function openChain() {
 }
 
 async function loadBootstrap(chain) {
-  if (!existsSync(bootstrapFile)) return;
-  await verifyBootstrap(chain, readFileSync(bootstrapFile), (height, total) => {
+  if (!existsSync(bootstrapFile)) return 0;
+  const altura = await verifyBootstrap(chain, readFileSync(bootstrapFile), (height, total) => {
     log('Conferindo a cópia inicial · #' + height + ' de #' + total);
   });
   log('Cadeia inicial em dia até o bloco #' + chain.height);
+  return altura;
 }
 
 async function mine({ enderecos: addresses, raizes }) {
@@ -172,7 +173,8 @@ async function mine({ enderecos: addresses, raizes }) {
   log('Pool Blokun · taxa de 2% · rede ' + NET.id);
   const chain = openChain();
   await chain.init();
-  try { await loadBootstrap(chain); } catch (error) {
+  let publicos = 0;
+  try { publicos = await loadBootstrap(chain); } catch (error) {
     log('Cópia inicial indisponível · sincronizando pelos relays.');
     log(error.message);
   }
@@ -180,6 +182,8 @@ async function mine({ enderecos: addresses, raizes }) {
   const relaysTeste = process.env.BLOKUN_TEST_GENESIS && process.env.BLOKUN_TEST_RELAYS
     ? { relays: process.env.BLOKUN_TEST_RELAYS.split(',') } : {};
   const sync = new NostrSync(chain, { store, ...relaysTeste });
+  // A cópia inicial vem do site: a rede já tem esses blocos. Reenviá-los estourava o limite dos relays.
+  sync.jaPublicos(chain.best.slice(1, publicos + 1));
   sync.start();
   let lastStatus = 0;
   function status(text) {
@@ -209,6 +213,7 @@ async function mine({ enderecos: addresses, raizes }) {
         try {
           const events = await readRelayHistory(relay, NET.id, since);
           const height = await applyRelayHistory(chain, events);
+          sync.jaPublicos(events.flatMap(ev => ev.tags?.find(tag => tag?.[0] === 'x')?.[1] ?? []).filter(hex => chain.entries.has(hex)));
           if (height > before) break;
         } catch { /* tenta outro relay público */ }
       }
