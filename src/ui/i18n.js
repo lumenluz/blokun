@@ -15,12 +15,22 @@ export function supportedLanguage(code) {
   return LANGUAGES.some(language => language.code === code);
 }
 
-export function readLanguage(store) {
+// Idiomas do aparelho, em ordem de preferência. Fora de uma página (testes, nó) não há aparelho para consultar.
+const deviceLanguages = () => globalThis.document ? globalThis.navigator?.languages : undefined;
+
+// Vale a escolha salva; sem ela, o primeiro idioma do aparelho que temos; se não temos nenhum, inglês.
+export function readLanguage(store, device = deviceLanguages()) {
   try {
     const code = (store ?? globalThis.localStorage)?.getItem(LANGUAGE_KEY);
     if (supportedLanguage(code)) return code;
   } catch { /* armazenamento indisponível */ }
-  return DEFAULT_LANGUAGE;
+  if (!device?.length) return DEFAULT_LANGUAGE;
+  for (const tag of device) {
+    const base = String(tag).toLowerCase().split('-')[0];
+    const match = LANGUAGES.find(({ code }) => code.toLowerCase().split('-')[0] === base);
+    if (match) return match.code;
+  }
+  return 'en';
 }
 
 let activeLanguage = readLanguage();
