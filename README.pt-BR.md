@@ -73,11 +73,27 @@ Cada ponto está explicado, com comandos, no [guia de integração](docs/EXCHANG
 
 Especificação completa em [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## Próxima atualização: Endereço Raiz (a contagem começa no bloco 3.200)
+
+[![Um endereço, uma chave nova para cada moeda](docs/imagens/endereco-raiz.png)](docs/ENDERECO-RAIZ.md)
+
+**Um endereço fixo, uma chave nova para cada moeda, e código aberto para qualquer um conferir.**
+
+Hoje cada endereço da Blokun recebe uma vez, porque uma chave pós-quântica de uso único só pode assinar uma vez. O Endereço Raiz reúne muitas chaves de uso único numa árvore de Merkle, sob um só endereço. É a cadeia, e não a carteira, que dá a próxima chave livre a cada moeda que chega. Por isso, a carteira restaurada pelas 17 palavras não precisa lembrar quais chaves já usou.
+
+- Um endereço comum tem 1.024 chaves: 512 para pagamentos e 512 para mineração.
+- Endereços de hoje, 17 palavras, histórico, limite de 21 milhões e prova de trabalho não mudam.
+- Os sinais contam a partir do bloco 3.200, em janelas de 1.008 blocos. Quando 907 blocos (90%) de uma janela sinalizarem, a atualização liga uma janela depois. Sem isso, nada muda.
+- **Quem minera na pool:** baixe o minerador de novo, ou copie o comando novo da nuvem, antes do bloco 3.200. A partir dele, versões antigas ficam fora da divisão da pool.
+
+Especificação completa: [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md) · Resumo em inglês, com custos e testes: [docs/ROOT-ADDRESS.md](docs/ROOT-ADDRESS.md)
+
 ## Usar
 
 - **Carteira e mineração:** abra **https://blokun.org**, crie uma carteira e anote as 17 palavras **no papel**. A mineração roda no navegador e, por padrão, pela pool oficial, para os mineradores menores receberem com regularidade. Deixe a aba aberta e visível; no celular, o sistema pausa páginas em segundo plano.
 - **Pool oficial:** sem custódia; cada bloco da pool paga os mineradores direto na coinbase. A taxa é de **2%** de cada bloco da pool, pública e opcional: dá para minerar sozinho sem taxa. Regras: [docs/POOL.md](docs/POOL.md).
-- **Minerador para Windows:** na carteira, abra **Minerador do computador** e baixe o ZIP com os 100 endereços públicos da sua carteira; extraia e abra `minerar-pool.cmd`. As versões são montadas e conferidas no Windows pelo CI: [Releases](https://github.com/lumenluz/blokun/releases).
+- **Minerador para Windows:** na carteira, abra **Minerador do computador** e baixe o ZIP com os 2.000 endereços públicos da sua carteira. Extraia e abra `minerar-pool.cmd` (processador) ou `minerar-gpu.cmd` (placa NVIDIA).
+- **Minerador na nuvem:** o mesmo menu dá um comando de uma linha para servidores Linux com placa NVIDIA. Ele confere a impressão digital do pacote e leva só endereços públicos, nunca as suas palavras ou chaves.
 - **Transparência:** [blokun.org/#scan](https://blokun.org/#scan) mostra cada bloco, transação e endereço, gráficos de saúde da rede, o próximo halving, a distribuição das moedas e a concentração da mineração, tudo conferido no seu aparelho.
 
 ## Conferir que o app não foi adulterado
@@ -87,7 +103,7 @@ Cada publicação imprime a impressão digital SHA-256 do app no registro do Git
 ## Rodar e testar
 
 ```bash
-npm test                 # consenso, prova de trabalho, carteira, sincronização, pool, mercado P2P
+npm test                 # consenso, prova de trabalho, carteira, sincronização, pool
 npm run build            # gera dist/ (app de arquivo único + PWA)
 npm run dev              # servidor local em http://localhost:5173
 node node/test/run.mjs   # blokund: testes de unidade, integração e queda
@@ -103,11 +119,11 @@ node node/test/run.mjs   # blokund: testes de unidade, integração e queda
 
 ## Situação e próximos passos
 
-**Feito:** rede principal; carteira e mineração no navegador; pool oficial sem custódia; minerador da pool para Windows; Transparência com links diretos, gráficos e distribuição; nó `blokund` para corretoras; dados públicos de oferta; interface em português, inglês e espanhol.
+**Feito:** rede principal; carteira e mineração no navegador; pool oficial sem custódia; minerador da pool para Windows e Linux, com placa NVIDIA; Transparência com links diretos, gráficos e distribuição; nó `blokund` para corretoras; dados públicos de oferta; interface em português, inglês, espanhol e chinês.
 
 **Próximos:**
 
-- Atualização do protocolo para que uma assinatura gaste todas as saídas de um endereço (acaba com o limite de um depósito por endereço nas corretoras), testada em rede de testes e simuladores antes de ativar.
+- O [Endereço Raiz](#próxima-atualização-endereço-raiz-a-contagem-começa-no-bloco-3200): um endereço fixo que recebe muitos pagamentos, com uma chave nova para cada moeda.
 - Carteira com endereços 2FA (segundo aparelho), usando o tipo que o consenso já aceita.
 - Trocas atômicas BLUN ⇄ BTC, sem intermediário.
 - Mais idiomas na interface.

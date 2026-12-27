@@ -75,23 +75,25 @@ Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Next upgrade: Root Address (signalling starts at block 3,200)
 
+[![One address, a new key for every coin](docs/imagens/root-address.png)](docs/ROOT-ADDRESS.md)
+
 **One fixed address, a new key for every coin, and open code anyone can check.**
 
-Today each Blokun address receives once, because a one-time post-quantum key may sign only once. The Root Address gathers many one-time keys in a Merkle tree under a single address. The chain, not the wallet, assigns the next free key to each incoming coin, and every device checks the same count.
+Today each Blokun address receives once, because a one-time post-quantum key may sign only once. The Root Address gathers many one-time keys in a Merkle tree under a single address. The chain, not the wallet, assigns the next free key to each incoming coin, so a wallet restored from its 17 words never has to remember which keys were used.
 
-- A regular address will have 1,024 keys: 512 for payments and 512 for mining.
+- A regular address has 1,024 keys: 512 for payments and 512 for mining.
 - Existing addresses, the 17-word phrases, the history, the 21 million cap and the proof of work do not change.
-- Miners' signals are counted from block 3,200, in windows of 1,008 blocks. When 907 blocks (90%) of a window signal, the upgrade turns on one window later. Without that, nothing changes.
-- **Pool miners:** download the miner again, or copy the new cloud command, before block 3,200. Older versions stop sharing in the pool from that block on.
-- Merkle trees of one-time keys are a known technique (XMSS, QRL). What we add is having the chain assign the key for each coin.
+- Signals are counted from block 3,200, in windows of 1,008 blocks. When 907 blocks (90%) of a window signal, the upgrade turns on one window later. Without that, nothing changes.
+- **Miners in the pool:** download the miner again, or copy the new cloud command, before block 3,200. Older versions stop sharing in the pool from that block on.
 
-Draft specification (Portuguese): [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md)
+**[How it works, what it costs and how it was tested](docs/ROOT-ADDRESS.md)** · Full specification, in Portuguese: [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md)
 
 ## Use it
 
 - **Wallet and mining:** open **https://blokun.org**, create a wallet and write the 17 words down **on paper**. Mining runs in the browser and, by default, through the official pool, so smaller miners get regular payouts. Keep the tab open and visible; on phones the system pauses pages in the background.
 - **Official pool:** non-custodial; each pool block pays the miners directly in the coinbase. The fee is **2%** of each pool block, public and optional: you can mine solo with no fee. Rules: [docs/POOL.md](docs/POOL.md).
-- **Windows miner:** in the wallet, open **Desktop miner** and download the ZIP with your wallet's 100 public addresses; extract it and run `minerar-pool.cmd`. Releases are built and checked on Windows by CI: [Releases](https://github.com/lumenluz/blokun/releases).
+- **Windows miner:** in the wallet, open **Desktop miner** and download the ZIP with your wallet's 2,000 public addresses. Extract it and run `minerar-pool.cmd` (processor) or `minerar-gpu.cmd` (NVIDIA card).
+- **Cloud miner:** the same menu gives a one-line command for Linux servers with an NVIDIA card. It checks the package fingerprint and carries public addresses only, never your words or keys.
 - **Explorer:** [blokun.org/#scan](https://blokun.org/#scan) shows every block, transaction and address, network health charts, the next halving, coin distribution and mining concentration, all verified on your device.
 
 ## Verify the app was not tampered with
@@ -101,7 +103,7 @@ Every deploy prints the app's SHA-256 fingerprint in the GitHub Actions log and 
 ## Run and test
 
 ```bash
-npm test                 # consensus, proof of work, wallet, sync, pool, P2P market
+npm test                 # consensus, proof of work, wallet, sync, pool
 npm run build            # builds dist/ (single-file app + PWA)
 npm run dev              # local server at http://localhost:5173
 node node/test/run.mjs   # blokund: unit, integration and crash tests
@@ -117,7 +119,7 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 
 ## Status and roadmap
 
-**Done:** mainnet; browser wallet and miner; official non-custodial pool; Windows pool miner; explorer with direct links, charts and distribution; exchange node `blokund`; public supply endpoints; Portuguese, English and Spanish interface.
+**Done:** mainnet; browser wallet and miner; official non-custodial pool; Windows and Linux pool miner, with NVIDIA support; explorer with direct links, charts and distribution; exchange node `blokund`; public supply endpoints; Portuguese, English, Spanish and Chinese interface.
 
 **Next:**
 
