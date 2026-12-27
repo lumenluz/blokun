@@ -17,7 +17,7 @@
 
 ## Why Blokun
 
-Most coins today are protected by elliptic-curve signatures, the kind that Shor's algorithm would break on a large enough quantum computer. Changing that later means convincing every holder to move. Blokun signed with hashes from its first block.
+Most coins today are protected by elliptic-curve signatures, the kind that Shor's algorithm would break on a large enough quantum computer. Changing that later means convincing every holder to move. Blokun has signed with hashes since its first block.
 
 - **Your coins rest on SHA-256.** Every transfer carries a W-OTS+ signature. There is no public-key curve to attack.
 - **Nobody started ahead of you.** The genesis block pays no one and is anchored to a Bitcoin block, so it could not have been prepared earlier. Every BLUN in existence was mined.
