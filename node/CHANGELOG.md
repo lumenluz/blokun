@@ -1,6 +1,6 @@
 # blokund changelog
 
-## 0.10.0
+## 0.10.0 — 27 Dec 2026
 
 Root Address (`docs/ENDERECO-RAIZ.md`) on mainnet, by miner signalling. Counting starts at block 3,200 in windows of 1,008
 blocks. When 907 blocks of a window carry `/raiz1/`, the rule is locked in and applies one window later. Until then nothing
