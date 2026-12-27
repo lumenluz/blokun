@@ -1,7 +1,7 @@
-# Endereço Raiz · especificação (proposta, inativa)
+# Endereço Raiz · especificação (aguardando o sinal dos mineradores)
 
-> Proposta desligada em todas as redes. O código já faz parte do programa, mas só passa a valer com a altura de início
-> marcada e o sinal dos mineradores (seção 9).
+> Ainda não vale. O código já faz parte do programa, a contagem do sinal começa no bloco **3.200** da rede oficial, e a
+> regra só liga com 90% dos blocos (seção 9). Summary in English: [ROOT-ADDRESS.md](ROOT-ADDRESS.md).
 
 **Estado:** proposta de mudança de consenso. Nada aqui vale na rede oficial antes da ativação descrita na
 seção 9. Até lá, os nós continuam recusando os tipos 3, 4 e 5 e as transações de versão 2 e 3, como hoje.
