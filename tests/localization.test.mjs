@@ -67,6 +67,15 @@ assert.deepEqual(messageParts('Palavra {word}', { word: 4 }), ['Word ', 4, '']);
 assert.equal(t('frase sem tradução'), 'frase sem tradução');
 assert.equal(setLanguage('es', { setItem() { throw Error('offline'); } }), true);
 assert.equal(readLanguage({ getItem() { throw Error('offline'); } }), 'pt-BR');
+// Sem escolha salva, vale o idioma do aparelho. Idioma que ainda não temos cai no inglês.
+const vazio = { getItem: () => null };
+for (const [aparelho, esperado] of [
+  [['pt-BR', 'en-US'], 'pt-BR'], [['pt-PT'], 'pt-BR'], [['en-US', 'pt-BR'], 'en'], [['es-MX'], 'es'],
+  [['zh-CN'], 'zh-Hans'], [['zh-Hans-SG'], 'zh-Hans'], [['fr-FR', 'es-ES'], 'es'], [['de-DE'], 'en'],
+  [['ptx', 'x'], 'en'], [[], 'pt-BR'], [undefined, 'pt-BR'],
+]) assert.equal(readLanguage(vazio, aparelho), esperado, 'idioma do aparelho ' + aparelho);
+assert.equal(readLanguage({ getItem: () => 'pt-BR' }, ['en-US']), 'pt-BR', 'a escolha salva vale mais que o aparelho');
+assert.equal(readLanguage({ getItem: () => 'klingon' }, ['en-US']), 'en', 'escolha inválida é ignorada');
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const legacyPhrase = await seedToPhrase(seed);
