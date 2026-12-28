@@ -1,6 +1,6 @@
-// Transparência · contas do painel da rede: halving pela mesma regra do consenso, séries e distribuição.
+// Transparência · contas do painel da rede: halving pela mesma regra do consenso, séries e médias.
 import assert from 'node:assert/strict';
-import { proximoHalving, seriesDaRede, distribuicao } from '../src/ui/scan-network.js';
+import { proximoHalving, seriesDaRede, ritmoDaRede, pagamentosConfirmados } from '../src/ui/scan-network.js';
 import { blockReward, NET } from '../src/core/params.js';
 import { targetToCompact, compactToTarget, workOf } from '../src/core/block.js';
 
@@ -27,13 +27,10 @@ assert.ok(s.every((p) => p.intervalo === 600));
 assert.ok(s.every((p) => Math.abs(p.forca - Number(w) / 600) < 1e-6));
 assert.ok(s.every((p) => p.dificuldade === Number(w)));
 
-// Distribuição: agrupa por endereço, soma, ordena e calcula as fatias.
-const A = new Uint8Array(32).fill(1), B = new Uint8Array(32).fill(2), C = new Uint8Array(32).fill(3);
-const hex = (u) => Buffer.from(u).toString('hex');
-const utxo = new Map([['t1:0', { value: 500, addr: A, addrHex: hex(A) }], ['t1:1', { value: 300, addr: B, addrHex: hex(B) }],
-  ['t2:0', { value: 100, addr: A, addrHex: hex(A) }], ['t3:0', { value: 100, addr: C, addrHex: hex(C) }]]);
-const d = distribuicao({ utxo, allOutputs: new Map() });
-assert.equal(d.total, 1000); assert.equal(d.enderecos, 3);
-assert.equal(d.lista[0].valor, 600); assert.equal(d.top1, 0.6); assert.equal(d.top10, 1);
-assert.deepEqual(distribuicao({ utxo: new Map(), allOutputs: new Map() }).top1, 0);
-console.log('✓ Painel da rede: halving igual ao consenso, séries e distribuição');
+// Média dos últimos blocos: usa a cadeia que houver e diz quantos blocos entraram na conta.
+const r = ritmoDaRede(chain);
+assert.equal(r.janela, 49); assert.equal(r.intervalo, 600); assert.ok(Math.abs(r.forca - Number(w) / 600) < 1e-6);
+assert.equal(ritmoDaRede(chain, 20).janela, 20);
+assert.equal(ritmoDaRede({ ...chain, height: 2 }), null, 'cadeia curta demais: sem número');
+assert.equal(pagamentosConfirmados({ height: 3, entryAt: (i) => ({ txs: Array(i).fill(0) }) }), 3, 'a recompensa não conta como pagamento');
+console.log('✓ Painel da rede: halving igual ao consenso, séries, médias e pagamentos');

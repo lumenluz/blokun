@@ -2,14 +2,14 @@ import { language, t } from './i18n.js';
 import { formatPaymentAmount } from './payment-locale.js';
 // Blokun — Transparência: a cadeia inteira, aberta e conferida neste aparelho.
 // Minimalista: busca, quatro números, últimos blocos. Um toque abre bloco, transação ou endereço.
-import { h, svgIcon, toast, copyText } from './dom.js';
-import { NET, blockReward } from '../core/params.js';
+import { h, toast, copyText, downloadBlob } from './dom.js';
+import { NET } from '../core/params.js';
 import { lerEndereco } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { compactToTarget, targetZeroBits } from '../core/block.js';
 import { confirmacoes, confirmationLabel } from './payment-record.js';
-import { scanMiningPanel } from './scan-mining-panel.js';
-import { scanBlockSignature, scanPublicationKeys } from './scan-mining.js';
+import { scanBlockSignature, scanDelayedPayments, scanPublicationKeys, scanReplacedBlocks } from './scan-mining.js';
+import { blocosCsv, recompensasCsv, taxasDoBloco } from './scan-export.js';
 import { scanPoolPanel } from './scan-pool.js';
 import { donationBox } from './donation.js';
 import { rotaDe, linkPublico, lerRota } from './scan-route.js';
@@ -25,7 +25,7 @@ const ago = (time) => {
   if (s < 60) return t('há {seconds} s', { seconds: s });
   if (s < 3600) return t('há {minutes} min', { minutes: Math.round(s / 60) });
   if (s < 86400) return t('há {hours} h', { hours: Math.round(s / 3600) });
-  return new Date(time * 1000).toLocaleDateString(language());
+  return new Date(time * 1000).toLocaleString(language(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 // Recuperações: a moeda presa volta ao dono sem assinatura nova (docs/ENDERECO-RAIZ.md).
 const NOMES = { recompensa: 'Recompensa de bloco', pagamento: 'Pagamento', destravamento: 'Moeda destravada', devolucao: 'Devolução', 'segundo-deposito': 'Depósito recuperado' };
@@ -35,9 +35,6 @@ const EXPLICA = {
   'segundo-deposito': 'O endereço de uso único já tinha feito um envio. O novo depósito foi para o dono.',
 };
 const sumOut = (tx) => tx.outputs.reduce((s, o) => s + o.value, 0);
-const rate = (v) => v >= 1e9 ? `${(v / 1e9).toLocaleString(language(), { maximumFractionDigits: 1 })} GH/s`
-  : v >= 1e6 ? `${(v / 1e6).toLocaleString(language(), { maximumFractionDigits: 1 })} MH/s`
-    : v >= 1e3 ? `${(v / 1e3).toLocaleString(language(), { maximumFractionDigits: 1 })} kH/s` : `${Math.round(v)} H/s`;
 
 function cubeIcon(gold = false) {
   const t = gold ? '#e6b25f' : '#c9cdd3', l = gold ? '#a8772e' : '#80868e', r = gold ? '#7a5420' : '#50555c';
@@ -55,39 +52,19 @@ const chaves = new Map();
 let buscandoChaves = false;
 const duracao = (s) => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 
-function issued(height) {
-  let total = 0;
-  for (let i = 1; i <= height; i++) total += blockReward(i);
-  return total;
-}
-
-function stats(chain) {
-  const tip = chain.tip, span = Math.min(30, chain.height - 1);
-  let avg = null, power = null;
-  if (span >= 2) {
-    const old = chain.entryAt(chain.height - span);
-    avg = (tip.header.time - old.header.time) / span;
-    const work = Number(tip.work - old.work);
-    power = avg > 0 ? work / (avg * span) : null;
-  }
-  const minted = issued(chain.height), cap = 21_000_000 * 100_000_000;
-  const pct = Math.min(100, (minted / cap) * 100);
-  const cell = (value, label, extra = null) => h('div', { class: 'tp-stat' }, h('b', {}, value), h('span', {}, label), extra);
-  return h('div', { class: 'tp-stats' },
-    cell(`#${n(chain.height)}`, chain.tip ? t('último bloco {age}', { age: ago(tip.header.time) }) : t('blocos')),
-    cell(`${n(Math.round(minted / 1e8))}`, t('BLUN emitidos de 21 mi'),
-      h('i', { class: 'tp-bar' }, h('i', { style: `width:${Math.max(0.6, pct).toFixed(3)}%` }))),
-    cell(avg ? `${Math.round(avg)} s` : '—', t('por bloco · alvo {seconds} s', { seconds: chain.net.blockTime })),
-    cell(power ? rate(power) : '—', t('mineração · {bits} bits', { bits: targetZeroBits(compactToTarget(chain.nextBits(tip))) })));
-}
-
 export function transparencyView(ctx, cleanup, { start = null, publico = false } = {}) {
   const { chain } = ctx;
   const root = h('section', { class: 'screen transparency', 'aria-label': t('Transparência da rede Blokun') });
   const stack = [];
   let current = null;
   let offHome = null, vista = 0;
-  const mining = scanMiningPanel(ctx, cleanup);
+  // Fatos que este aparelho observou desde que a tela abriu; só aparecem quando acontecem.
+  let ponta = chain.tip, trocas = 0, ultimaTroca = 0;
+  cleanup.add(chain.onChange(() => {
+    const trocados = scanReplacedBlocks(chain, ponta);
+    ponta = chain.tip;
+    if (trocados) { trocas++; ultimaTroca = trocados; }
+  }));
   const poolPanel = scanPoolPanel(ctx, cleanup);
   const donate = donationBox(chain, cleanup);
   cleanup.add(() => { vista++; offHome?.(); });
@@ -112,7 +89,7 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
     offHome = null;
     vista++;
     clearTimeout(esperaTimer);
-    mining.pause(); poolPanel.pause();
+    poolPanel.pause();
     if (view) view = resolver(view);
     if (view && empilhar) stack.push(view);
     current = view;
@@ -127,7 +104,7 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
       return;
     }
     body.replaceChildren(conteudo(v));
-    if (!view) { mining.resume(); poolPanel.resume(); }
+    if (!view) { poolPanel.resume(); }
     root.scrollIntoView?.({ block: 'start' });
   }
   function conteudo(v) {
@@ -158,12 +135,11 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
       toast(t('Digite uma altura, um hash ou um endereço'), 'err');
     };
     q.onkeydown = (e) => { if (e.key === 'Enter') void go(); };
-    const statsHost = h('div', {}), list = h('div', { class: 'tp-list' }), queue = h('p', { class: 'tp-queue' });
-    const rede = networkPanel(ctx, (text) => open({ kind: 'addr', text }));
+    const list = h('div', { class: 'tp-list' }), queue = h('p', { class: 'tp-queue' });
+    const rede = networkPanel(ctx);
     let shown = 20;
     const more = h('button', { type: 'button', class: 'tp-more', onclick: () => { shown += 50; paint(); } });
     const paint = () => {
-      statsHost.replaceChildren(stats(chain));
       rede.pintar();
       const rows = [], faltam = [];
       const last = Math.max(0, chain.height - shown + 1);
@@ -184,7 +160,7 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
           h('em', { class: 'tp-wide tp-sig' + (sig === 'Pool Blokun' ? ' pool' : sig === 'Blokun' ? ' app' : ''), title: sigTitle(sig) }, sigLabel(sig)),
           h('em', { class: 'tp-wide', title: t('Tempo desde o bloco anterior') }, intervalo === null ? '—' : duracao(intervalo)),
           h('em', { class: 'tp-wide tp-num', title: t('Recompensa + taxas') }, i === 0 ? '—' : `${formatPaymentAmount(sumOut(e.txs[0].tx), 2)} ${UNIT}`),
-          h('code', {}, short(e.hex, 5)), h('small', {}, ago(e.header.time))));
+          h('code', {}, short(e.hex, 5)), h('small', { title: new Date(e.header.time * 1000).toLocaleString(language()) }, ago(e.header.time))));
       }
       list.replaceChildren(...rows);
       if (faltam.length && !buscandoChaves && ctx.net?.connected && ctx.net.readBlockPublications) {
@@ -205,16 +181,38 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
       more.textContent = t('Ver blocos anteriores · faltam {count} até a gênese', { count: n(last) });
       const m = chain.mempool.size;
       queue.textContent = m ? t(m === 1 ? '{count} pagamento esperando o próximo bloco' : '{count} pagamentos esperando o próximo bloco', { count: n(m) }) : t('Nenhum pagamento esperando bloco');
+      const demora = scanDelayedPayments(chain), minutos = Math.ceil(chain.net.blockTime * 2 / 60);
+      if (demora) queue.textContent += ' · ' + t(demora === 1 ? '{count} pagamento em espera neste aparelho há {minutes} min ou mais' : '{count} pagamentos em espera neste aparelho há {minutes} min ou mais', { count: demora, minutes: minutos });
+      if (trocas) queue.textContent += ' · ' + t(trocas === 1 ? '{count} reorganização nesta sessão' : '{count} reorganizações nesta sessão', { count: trocas }) + ' · ' + t(ultimaTroca === 1 ? '{count} bloco substituído na última' : '{count} blocos substituídos na última', { count: ultimaTroca });
     };
     const offPaint = chain.onChange(paint);
     offHome = () => { offPaint?.(); rede.parar(); };
     paint();
     return h('div', { class: 'tp-home' },
       h('div', { class: 'tp-search' }, h('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>' }), q),
-      h('aside', { class: 'tp-side' }, statsHost, mining.element, poolPanel.element),
-      h('div', { class: 'tp-main' }, rede.element, h('div', { class: 'tp-section' }, h('h2', {}, t('Todos os blocos')), queue),
-        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, t('bloco')), h('span', {}, t('conteúdo')), h('span', {}, t('minerador')), h('span', {}, t('programa')), h('span', {}, t('intervalo')), h('span', {}, t('recompensa')), h('span', {}, 'hash'), h('span', {}, t('quando'))),
+      rede.marcos, rede.element,
+      h('aside', { class: 'tp-side' }, poolPanel.element, dadosAbertos()),
+      h('div', { class: 'tp-main' }, h('div', { class: 'tp-section' }, h('h2', {}, t('Todos os blocos')), queue),
+        h('div', { class: 'tp-cols tp-wide', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, t('bloco')), h('span', {}, t('conteúdo')), h('span', {}, t('anúncio')), h('span', {}, t('programa')), h('span', {}, t('intervalo')), h('span', {}, t('recompensa')), h('span', {}, 'hash'), h('span', {}, t('quando'))),
         list, more, donate));
+  }
+
+  // A cadeia inteira em planilha: quem quiser estudar a rede tem os dados exatos, sem conclusão pronta nossa.
+  function dadosAbertos() {
+    const nota = h('p', { class: 'tp-mining-note', role: 'status' });
+    const baixar = (rotulo, nome, montar) => h('button', { type: 'button', class: 'tp-share', onclick: async (ev) => {
+      const b = ev.currentTarget; if (b.disabled) return;
+      b.disabled = true; nota.textContent = t('Preparando o arquivo…');
+      try {
+        const altura = chain.height, texto = await montar(chain);
+        downloadBlob(new Blob([texto], { type: 'text/csv;charset=utf-8' }), `blokun-${nome}-${altura}.csv`);
+        nota.textContent = t('Arquivo pronto, até o bloco #{height}.', { height: n(altura) });
+      } catch { nota.textContent = t('Não foi possível gerar o arquivo. Tente de novo.'); }
+      finally { b.disabled = false; }
+    } }, rotulo);
+    return h('section', { class: 'tp-mining tp-dados' }, h('h2', {}, t('Dados abertos')),
+      h('p', { class: 'tp-mining-note' }, t('A cadeia inteira em planilha (CSV), para você fazer a sua própria análise. Sai dos blocos conferidos neste aparelho.')),
+      h('div', { class: 'tp-dados-acoes' }, baixar(t('Baixar blocos'), 'blocos', async (c) => blocosCsv(c)), baixar(t('Baixar recompensas'), 'recompensas', recompensasCsv)), nota);
   }
 
   const kv = (...pairs) => h('dl', { class: 'tp-kv' }, ...pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
@@ -225,7 +223,8 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
     const e = chain.entries.get(hex);
     if (!e) return h('p', { class: 'tp-empty' }, t('Bloco não encontrado nesta cadeia.'));
     const inBest = chain.best[e.height] === hex, conf = inBest ? confirmacoes(chain, e.height) : 0;
-    const reward = sumOut(e.txs[0].tx);
+    const reward = sumOut(e.txs[0].tx), taxas = taxasDoBloco(chain, e);
+    const pai = chain.entries.get(e.prevHex), filho = inBest ? chain.entryAt(e.height + 1) : null;
     const rows = e.txs.map((transaction, i) => h('button', { type: 'button', class: 'tp-row', onclick: () => open({ kind: 'tx', txid: transaction.txidHex }) },
       cubeIcon(i === 0), h('b', {}, i === 0 ? t('Recompensa') : transaction.tx.version >= 3 ? t(NOMES[tipoDaTransacao(transaction.tx)]) : t('Pagamento {index}', { index: i })), h('span', {}, `${formatPaymentAmount(sumOut(transaction.tx), 8)} ${UNIT}`),
       h('code', {}, short(transaction.txidHex, 5)), h('small', {}, `${transaction.tx.inputs?.length || 0} → ${transaction.tx.outputs.length}`)));
@@ -234,8 +233,10 @@ export function transparencyView(ctx, cleanup, { start = null, publico = false }
         h('span', { class: 'tp-badge' }, inBest ? `${n(conf)} ${conf === 1 ? t('confirmação') : t('confirmações')}` : t('fora da cadeia principal'))),
       kv(['Hash', codeCopy(e.hex)], [t('Horário'), new Date(e.header.time * 1000).toLocaleString(language())],
         e.height > 0 ? [t('Assinatura do minerador'), `${sigLabel(scanBlockSignature(e))}${scanBlockSignature(e) === 'Blokun' ? t(' · texto padrão do app, usado por qualquer pessoa') : ''}`] : null,
-        [t('Recompensa + taxas'), `${formatPaymentAmount(reward, 8)} ${UNIT}`], [t('Dificuldade'), `${targetZeroBits(e.target)} bits zero`],
+        [t('Recompensa + taxas'), `${formatPaymentAmount(reward, 8)} ${UNIT}`], taxas ? [t('Taxas do bloco'), `${formatPaymentAmount(taxas, 8)} ${UNIT}`] : null,
+        pai ? [t('Tempo desde o bloco anterior'), duracao(Math.max(0, e.header.time - pai.header.time))] : null, [t('Dificuldade'), `${targetZeroBits(e.target)} bits zero`],
         [t('Anterior'), e.height > 0 ? link(`#${n(e.height - 1)} · ${short(e.prevHex, 5)}`, { kind: 'block', hex: e.prevHex }) : '—'],
+        filho ? [t('Próximo'), link(`#${n(filho.height)} · ${short(filho.hex, 5)}`, { kind: 'block', hex: filho.hex })] : null,
         [t('Raiz das transações'), codeCopy(toHex(e.header.merkle))], ['Nonce', codeCopy(toHex(e.header.nonce))], [t('Tamanho'), `${n(e.bytes.length)} bytes`]),
       h('div', { class: 'tp-section' }, h('h2', {}, t('Transações · {count}', { count: e.txs.length }))), h('div', { class: 'tp-list' }, ...rows));
   }

@@ -24,7 +24,7 @@ const ES = new Map(translations.map(([k, en, es]) => [k, { en, es }])), ZH = new
 
 const c = await new Chain(memoryChainStore()).init(), guarda = new Map(), sync = new NostrSync(c, { relays: [relay.url], store: { get: (k) => guarda.get(k) ?? null, set: (k, v) => guarda.set(k, v) } }); sync.start();
 const aceito = (r) => { assert.equal(r.status, 'aceito', r.reason); return r; }, comum = async (i, value) => ({ value, addr: (await chave(i)).addr });
-const browser = await chromium.launch(), erros = [];
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), erros = [];
 async function abrir(rota, { lingua = 'pt-BR', viewport = { width: 390, height: 844 }, raiz = '20,6,4' } = {}) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addInitScript(([l, r]) => { Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_MATURITY: 3, ...(r ? { BLOKUN_TEST_RAIZ: r } : {}) }); localStorage.setItem('blokun.language', l); }, [lingua, raiz]);
@@ -33,13 +33,6 @@ async function abrir(rota, { lingua = 'pt-BR', viewport = { width: 390, height: 
 const texto = (p) => p.locator('.transparency').innerText(), foto = (p, n) => p.screenshot({ path: join(fotos, n + '.png'), fullPage: true });
 const cabeNaTela = async (p, o) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'passa da largura: ' + o);
 const inclui = (p, trecho, o = trecho) => ate(async () => (await texto(p)).includes(trecho), o);
-
-async function saidaRica() {
-  const dono = await criarRaiz(new Uint8Array(32).fill(9), 3); await minerar(c, { cb: Array.from({ length: 5 }, () => saidaRaiz({ tipo: 3, endereco: dono.endereco }, 10 * COIN)).slice(0, 1).concat([{ value: 40 * COIN, addr: (await chave(900)).addr }]) });
-  for (let i = 0; i < 3; i++) await minerar(c, { cb: [saidaRaiz({ tipo: 3, endereco: dono.endereco }, 50 * COIN)] });
-  for (const viewport of [{ width: 360, height: 740 }, { width: 1280, height: 900 }]) { const t = await abrir('scan', { viewport }); await ate(async () => await t.locator('.nw-rich .tp-fixo').count() === 1, 'marca de fixo na lista dos maiores'); await cabeNaTela(t, 'maiores'); await t.locator('.nw-rich').screenshot({ path: join(fotos, `11-maiores-${viewport.width}.png`) }); await t.locator('.nw-rich-row').filter({ hasText: 'fixo' }).click(); await inclui(t, 'Endereço fixo'); await inclui(t, 'Recompensas de mineração'); await t.context().close(); }
-  return 'lista dos maiores: marca o endereço fixo, abre e mostra as recompensas de mineração';
-}
 
 try {
   // antes, contando, aprovado e ativo, na mesma página aberta
@@ -61,7 +54,7 @@ try {
   await pag.locator('.tp-share').click(); await espera(300); const linkado = await pag.evaluate(() => navigator.clipboard.readText()); assert.ok(linkado.endsWith(`#scan/endereco/${fixo}`), linkado); passo('link do endereço fixo pode ser compartilhado');
   const casa2 = await abrir('scan'); await ate(async () => (await texto(casa2)).includes(`#${c.height}`), 'cadeia inteira'); await casa2.locator('.tp-search-input').fill(fixo.toUpperCase()); await casa2.locator('.tp-search-input').press('Enter'); await inclui(casa2, '3 de 512'); passo('busca aceita endereço fixo');
 
-  await vazios(c, 1); const rico = await saidaRica(); passo(rico);
+  await vazios(c, 1); { const t = await abrir('scan', { viewport: { width: 1280, height: 900 } }); await inclui(t, `#${c.height}`); assert.equal(await t.locator('.risk-chip, .tp-gauge, .nw-rich').count(), 0, 'sem medidor nem ranking'); for (const [i, nome] of [[0, 'blocos'], [1, 'recompensas']]) { const [d] = await Promise.all([t.waitForEvent('download'), t.locator('.tp-dados .tp-share').nth(i).click()]); assert.equal(d.suggestedFilename(), `blokun-${nome}-${c.height}.csv`); } await cabeNaTela(t, 'dados abertos'); await foto(t, '11-dados'); await t.context().close(); passo('dados abertos: blocos e recompensas baixam, sem medidor nem ranking'); }
   const telas = [['06-misto', `scan/tx/${m.id}`, 'Se não puder valer, volta para', '1'], ['07-destravada', `scan/tx/${v3.id}`, 'Uma moeda presa voltou para o mesmo endereço fixo.', '0,0015'], ['08-devolucao', `scan/tx/${v4.id}`, 'O pagamento original não podia mais valer. As moedas voltaram para quem pagou.', '0,01'],
     ['09-segundo', `scan/tx/${v5.id}`, 'O endereço de uso único já tinha feito um envio. O novo depósito foi para o dono.', '0,0015'], ['10-cheio', `scan/endereco/${textoCheia}`, 'Cheio: não recebe mais pagamentos', null]];
   for (const { code } of LANGUAGES) {
@@ -72,7 +65,7 @@ try {
     if (code === 'pt-BR') { const t = await abrir(`scan/endereco/${textoCheia}`); await inclui(t, '+0,00004 BLUN', 'depósito pequeno com o valor inteiro'); await t.context().close(); }
     passo(`${code}: pagamento misto, três recuperações e endereço cheio`);
   }
-  const antes = await abrir('scan', { raiz: null, lingua: 'pt-BR' }); await inclui(antes, 'Distribuição da mineração'); await espera(2500); assert.doesNotMatch(await texto(antes), /endereço fixo|Em breve/i); assert.equal(await antes.locator('.nw-marcos .tp-stat').count(), 4); passo('rede sem a proposta: nada novo na tela');
+  const oficial = await abrir('scan', { raiz: null, lingua: 'pt-BR' }); await inclui(oficial, 'a contagem começa no bloco #3.200'); assert.equal(await oficial.locator('.nw-marcos .tp-stat').count(), 8); passo('números da rede oficial: oito quadros, com a contagem no bloco 3.200');
   assert.deepEqual(erros, []); passo('nenhum erro nas páginas');
   console.log(`\n${ok} passos da Transparência passaram · imagens em ${fotos}`);
 } catch (x) {
