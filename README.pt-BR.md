@@ -41,7 +41,7 @@ A rede oficial `blokun-1` está no ar desde 11/12/2026, às 00:01 (Brasília).
 - **Pool oficial:** sem custódia; cada bloco da pool paga os mineradores direto na coinbase. A taxa é de **2%** de cada bloco da pool, pública e opcional: dá para minerar sozinho sem taxa. Regras: [docs/POOL.md](docs/POOL.md).
 - **Minerador para Windows:** na carteira, abra **Minerador do computador** e baixe o ZIP com os 2.000 endereços públicos da sua carteira. Extraia e abra `minerar-pool.cmd` (processador) ou `minerar-gpu.cmd` (placa NVIDIA).
 - **Minerador na nuvem:** o mesmo menu dá um comando de uma linha para servidores Linux com placa NVIDIA. Ele confere a impressão digital do pacote e leva só endereços públicos, nunca as suas palavras ou chaves.
-- **Transparência:** [blokun.org/#scan](https://blokun.org/#scan) mostra cada bloco, transação e endereço, gráficos de saúde da rede, o próximo halving, a distribuição das moedas e a concentração da mineração, tudo conferido no seu aparelho.
+- **Transparência:** [blokun.org/#scan](https://blokun.org/#scan) mostra cada bloco, transação e endereço, gráficos da rede e o próximo halving, tudo conferido no seu aparelho. A cadeia inteira pode ser baixada em planilha (CSV) para a sua própria análise.
 
 ## Próxima atualização: Endereço Raiz (a contagem começa no bloco 3.200)
 
@@ -74,7 +74,7 @@ A rede é jovem e pequena, então um minerador independente a mais já faz difer
 
 Preferimos que você leia isto aqui.
 
-- **A mineração ainda é concentrada.** A [Transparência](https://blokun.org/#scan) mostra quanto, ao vivo. Em 26/12/2026, a maior parte da força de mineração saiu e a rede esperou 5 h 39 min por um bloco.
+- **A mineração ainda é concentrada.** Cada bloco e cada recompensa são públicos na [Transparência](https://blokun.org/#scan) e podem ser baixados para você medir. Em 26/12/2026, a maior parte da força de mineração saiu e a rede esperou 5 h 39 min por um bloco.
 - **Ainda não houve auditoria criptográfica profissional.** As notas internas estão em [docs/AUDITORIA.md](docs/AUDITORIA.md).
 - **O BLUN não está listado em nenhuma corretora.** Qualquer "BLUN" à venda não é a Blokun. Nada aqui é oferta de investimento.
 
@@ -171,7 +171,7 @@ node node/test/run.mjs   # blokund: testes de unidade, integração e queda
 - Mais idiomas na interface.
 - **Revisão independente** do protocolo e do código. Ainda não houve auditoria externa; as notas da auditoria interna estão em [docs/AUDITORIA.md](docs/AUDITORIA.md).
 
-"Mais seguro que o Bitcoin" vale para a criptografia, que já é pós-quântica. Não vale para o poder de mineração, que no Bitcoin é de outra ordem de grandeza; a Transparência mostra a concentração da mineração do Blokun abertamente.
+"Mais seguro que o Bitcoin" vale para a criptografia, que já é pós-quântica. Não vale para o poder de mineração, que no Bitcoin é de outra ordem de grandeza; cada bloco e cada recompensa da Blokun são públicos na Transparência, para qualquer um medir.
 
 A proteção pós-quântica vale para as assinaturas que movem moedas. O transporte pelos relays Nostr (assinaturas Schnorr) e o HTTPS do site usam criptografia clássica. Um ataque a essas camadas poderia atrasar ou esconder dados, ou tentar entregar um app adulterado; não consegue falsificar uma transferência, porque cada carteira confere cada assinatura. Cada versão publicada do app tem uma impressão digital SHA-256 para conferir. O Blokun usa parâmetros próprios de W-OTS+, da mesma família de construção do XMSS (RFC 8391) e do SLH-DSA (NIST FIPS 205); eles ainda não passaram por auditoria criptográfica externa.
 

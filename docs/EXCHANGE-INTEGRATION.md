@@ -364,8 +364,8 @@ can rewrite recent history regardless of how many confirmations you wait. Until 
 * require **at least 60 confirmations** (≈ 10 hours at the target interval) to credit deposits, and
   set `-spendminconf` to the same value or higher;
 * cap deposit amounts per user and per day;
-* watch `getchaintips` for side branches and the miner concentration panel on
-  <https://blokun.org> (Transparência).
+* watch `getchaintips` for side branches, and measure miner concentration from the block and
+  reward files (CSV) at <https://blokun.org/#scan>.
 
 ### Network health: when to pause
 

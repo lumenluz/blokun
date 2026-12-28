@@ -1,11 +1,10 @@
-// Transparência · saúde da rede e distribuição das moedas. Tudo é lido da cadeia já conferida neste aparelho;
+// Transparência · números e gráficos da rede. Tudo é lido da cadeia já conferida neste aparelho;
 // nada aqui altera regras ou blocos.
 import { language, t } from './i18n.js';
 import { h } from './dom.js';
 import { compactToTarget, workOf } from '../core/block.js';
 import { blockReward } from '../core/params.js';
-import { addressToText } from '../core/address.js';
-import { ativacaoRaiz, eFixo } from './scan-raiz.js';
+import { ativacaoRaiz } from './scan-raiz.js';
 
 const COR = '#e7c27f';          // linha da série (marca; contraste ≥ 3:1 no fundo escuro)
 const GUIA = '#7d8186';         // referência (alvo), tracejada e rotulada
@@ -128,22 +127,8 @@ export function proximoHalving(altura, net) {
   return { altura: proximo, faltam: proximo - altura, agora: blockReward(Math.max(1, altura + 1), net), depois: blockReward(proximo, net) };
 }
 
-/** Saldos por endereço a partir das moedas não gastas (inclui recompensas ainda imaturas). */
-export function distribuicao(chain) {
-  const por = new Map();
-  let total = 0;
-  for (const [k, u] of chain.utxo) {
-    const [txid, i] = k.split(':');
-    const tipo = chain.allOutputs.get(txid)?.[+i]?.type;
-    const chave = `${u.addrHex}:${tipo ?? ''}`;
-    const atual = por.get(chave) || { addr: u.addr, tipo, valor: 0 };
-    atual.valor += u.value; total += u.value;
-    por.set(chave, atual);
-  }
-  const lista = [...por.values()].filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor);
-  const parte = (k) => total ? lista.slice(0, k).reduce((s, x) => s + x.valor, 0) / total : 0;
-  return { total, lista, enderecos: lista.length, top1: parte(1), top10: parte(10), top100: parte(100) };
-}
+/** Moedas novas emitidas até agora, contadas bloco a bloco pelo consenso. */
+export const emitido = (chain) => chain.issuance().mined;
 
 /** Ativação do endereço fixo, contada pelos blocos. Nada aparece numa rede sem a proposta. */
 function celulaDaAtivacao(chain, cel) {
@@ -158,21 +143,31 @@ function celulaDaAtivacao(chain, cel) {
     h('small', {}, t('contagem de {total} blocos · faltam {left}', { total: n(a.janela), left: n(a.janela - a.vistos) }))))];
 }
 
-export function networkPanel(ctx, abrirEndereco) {
+/** Força média e tempo médio dos últimos `quantos` blocos (menos, se a cadeia ainda for curta). */
+export function ritmoDaRede(chain, quantos = 144) {
+  const janela = Math.min(quantos, chain.height - 1);
+  if (janela < 2) return null;
+  return { ...seriesDaRede(chain, chain.height, chain.height, janela).at(-1), janela };
+}
+
+/** Pagamentos confirmados na cadeia inteira (a recompensa do bloco não conta). */
+export function pagamentosConfirmados(chain) {
+  let total = 0;
+  for (let i = 1; i <= chain.height; i++) total += chain.entryAt(i).txs.length - 1;
+  return total;
+}
+
+export function networkPanel(ctx) {
   const { chain } = ctx;
   let faixa = 144, alturaPintada = -1, faixaPintada = -1, ultimo = 0, adiado = 0;
   const graficos = h('div', { class: 'nw-grid-3' });
   const marcos = h('div', { class: 'tp-stats nw-marcos' });
-  const dist = h('div', { class: 'nw-dist' });
   const chips = h('div', { class: 'nw-chips', role: 'radiogroup', 'aria-label': t('Período dos gráficos') },
     ...[[144, t('1 dia')], [1008, t('1 semana')], [0, t('Desde a gênese')]].map(([v, rot]) =>
       h('button', { type: 'button', role: 'radio', class: 'mk-chip', 'aria-checked': String(v === faixa), onclick: (ev) => {
         faixa = v; for (const b of chips.children) b.setAttribute('aria-checked', String(b === ev.currentTarget)); pintar(true);
       } }, rot)));
-  const element = h('div', { class: 'nw' },
-    h('div', { class: 'tp-section nw-head' }, h('h2', {}, t('Saúde da rede')), chips),
-    marcos, graficos,
-    h('div', { class: 'tp-section' }, h('h2', {}, t('Distribuição das moedas'))), dist);
+  const element = h('div', { class: 'nw' }, h('div', { class: 'tp-section nw-head' }, h('h2', {}, t('Rede ao longo do tempo')), chips), graficos);
 
   function pintar(forcar = false) {
     const alt = chain.height;
@@ -181,49 +176,25 @@ export function networkPanel(ctx, abrirEndereco) {
     const agora = Date.now();
     if (!forcar && agora - ultimo < 4000) { clearTimeout(adiado); adiado = setTimeout(() => pintar(), 4000 - (agora - ultimo)); return; }
     ultimo = agora; alturaPintada = alt; faixaPintada = faixa;
-    const desde = faixa ? Math.max(1, alt - faixa + 1) : 1;
-    const pts = amostrar(seriesDaRede(chain, desde, alt));
+    const pts = amostrar(seriesDaRede(chain, faixa ? Math.max(1, alt - faixa + 1) : 1, alt));
     const alvo = chain.net.blockTime;
     graficos.replaceChildren(
-      grafico({ titulo: t('Tempo entre blocos'), nota: t('média de {count} blocos', { count: JANELA }), pts, campo: 'intervalo', fmt: segundos, ref: { valor: alvo, rotulo: t('alvo {v}', { v: segundos(alvo) }) } }),
       grafico({ titulo: t('Força de mineração estimada'), nota: t('trabalho ÷ tempo, {count} blocos', { count: JANELA }), pts, campo: 'forca', fmt: forca }),
-      grafico({ titulo: t('Dificuldade'), nota: t('tentativas esperadas por bloco'), pts, campo: 'dificuldade', fmt: tentativas }));
+      grafico({ titulo: t('Dificuldade'), nota: t('tentativas esperadas por bloco'), pts, campo: 'dificuldade', fmt: tentativas }),
+      grafico({ titulo: t('Tempo entre blocos'), nota: t('média de {count} blocos', { count: JANELA }), pts, campo: 'intervalo', fmt: segundos, ref: { valor: alvo, rotulo: t('alvo {v}', { v: segundos(alvo) }) } }));
 
-    const hv = proximoHalving(alt, chain.net);
-    const recentes = seriesDaRede(chain, Math.max(1, alt - 143), alt, Math.min(144, Math.max(1, alt - 1))).at(-1);
-    const ritmo = recentes?.intervalo || alvo;
-    const quando = new Date(Date.now() + hv.faltam * ritmo * 1000);
     const cel = (v, rot, extra) => h('div', { class: 'tp-stat' }, h('b', {}, v), h('span', {}, rot), extra || null);
-    const prox = chain.tip ? Number(workOf(compactToTarget(chain.nextBits(chain.tip)))) : 0;
+    const hv = proximoHalving(alt, chain.net), ritmo = ritmoDaRede(chain), novas = emitido(chain);
+    const janela = { count: n(ritmo?.janela ?? 0) }, parte = novas / chain.net.maxSupply * 100;
     marcos.replaceChildren(
-      cel(n(hv.faltam), t('blocos até o halving (#{height})', { height: n(hv.altura) }),
-        h('small', {}, t('~{date} no ritmo atual · recompensa {a} → {b} BLUN', { date: quando.toLocaleDateString(language(), { month: 'short', year: 'numeric' }), a: n(hv.agora / 1e8, 8), b: n(hv.depois / 1e8, 8) }))),
-      cel(segundos(ritmo), t('por bloco, média dos últimos 144 blocos · alvo {v}', { v: segundos(alvo) })),
-      cel(recentes?.forca ? forca(recentes.forca) : '—', t('força média de mineração, últimos 144 blocos')),
-      cel(tentativas(prox), t('dificuldade do próximo bloco'), h('small', {}, t('ajuste a cada bloco (LWMA, 60 blocos)'))),
+      cel(`#${n(alt)}`, t('último bloco'), chain.height ? h('small', { title: new Date(chain.tip.header.time * 1000).toLocaleString(language()) }, new Date(chain.tip.header.time * 1000).toLocaleString(language(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) : null),
+      cel(`${n(novas / 1e8, 2)}`, t('BLUN emitidos de 21 mi'), h('div', {}, h('i', { class: 'tp-bar' }, h('i', { style: `width:${Math.max(0.6, parte).toFixed(3)}%` })), h('small', {}, `${n(parte, 3)}%`))),
+      cel(`${n(hv.agora / 1e8, 8)} BLUN`, t('recompensa por bloco'), h('small', {}, t('{blocks} blocos até o halving, no bloco #{height}', { blocks: n(hv.faltam), height: n(hv.altura) }))),
+      cel(n(pagamentosConfirmados(chain)), t('pagamentos confirmados')),
+      cel(ritmo?.forca ? forca(ritmo.forca) : '—', t('força de mineração estimada'), ritmo ? h('small', {}, t('média dos últimos {count} blocos', janela)) : null),
+      cel(ritmo?.intervalo ? segundos(ritmo.intervalo) : '—', t('tempo entre blocos'), ritmo ? h('small', {}, `${t('média dos últimos {count} blocos', janela)} · ${t('alvo {v}', { v: segundos(alvo) })}`) : null),
+      cel(chain.tip ? tentativas(Number(workOf(compactToTarget(chain.nextBits(chain.tip))))) : '—', t('dificuldade do próximo bloco'), h('small', {}, t('ajuste a cada bloco (LWMA, 60 blocos)'))),
       ...celulaDaAtivacao(chain, cel));
-
-    const d = distribuicao(chain);
-    const pct = (x) => `${n(x * 100, 2)}%`;
-    const linhas = h('div', { class: 'nw-rich' });
-    dist.replaceChildren(
-      h('div', { class: 'tp-stats' },
-        cel(n(d.enderecos), t('endereços com saldo')), cel(pct(d.top1), t('com o maior endereço')),
-        cel(pct(d.top10), t('com os 10 maiores')), cel(pct(d.top100), t('com os 100 maiores'))),
-      linhas,
-      h('p', { class: 'tp-note' }, ativacaoRaiz(chain)?.estado === 'ativa' ? t('Uma pessoa costuma ter vários endereços: endereço não é pessoa. Inclui recompensas ainda em maturação.') : t('Cada endereço do Blokun recebe uma vez (segurança pós-quântica), então uma pessoa costuma ter vários: endereço não é pessoa. Inclui recompensas ainda em maturação.')));
-    (async () => {
-      const top = d.lista.slice(0, 10);
-      const textos = await Promise.all(top.map((x) => addressToText(x.addr, x.tipo ?? undefined).catch(() => null)));
-      if (alturaPintada !== alt) return;
-      const maior = top[0]?.valor || 1;
-      linhas.replaceChildren(...top.map((x, i) => h('button', { type: 'button', class: 'nw-rich-row', disabled: !textos[i], onclick: () => textos[i] && abrirEndereco(textos[i]) },
-        h('em', {}, `${i + 1}`),
-        h('code', {}, textos[i] ? `${textos[i].slice(0, 10)}…${textos[i].slice(-6)}` : '—', eFixo(x.tipo) ? h('i', { class: 'tp-fixo' }, t('fixo')) : null),
-        h('i', { class: 'nw-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, (x.valor / maior) * 100).toFixed(2)}%` })),
-        h('b', {}, `${n(x.valor / 1e8, 2)} BLUN`),
-        h('small', {}, pct(d.total ? x.valor / d.total : 0)))));
-    })();
   }
-  return { element, pintar, parar: () => clearTimeout(adiado) };
+  return { element, marcos, pintar, parar: () => clearTimeout(adiado) };
 }

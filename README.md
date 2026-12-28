@@ -41,7 +41,7 @@ The official network `blokun-1` has been live since Dec 11, 2026, 03:01 UTC.
 - **Official pool:** non-custodial; each pool block pays the miners directly in the coinbase. The fee is **2%** of each pool block, public and optional: you can mine solo with no fee. Rules: [docs/POOL.md](docs/POOL.md).
 - **Windows miner:** in the wallet, open **Desktop miner** and download the ZIP with your wallet's 2,000 public addresses. Extract it and run `minerar-pool.cmd` (processor) or `minerar-gpu.cmd` (NVIDIA card).
 - **Cloud miner:** the same menu gives a one-line command for Linux servers with an NVIDIA card. It checks the package fingerprint and carries public addresses only, never your words or keys.
-- **Explorer:** [blokun.org/#scan](https://blokun.org/#scan) shows every block, transaction and address, network health charts, the next halving, coin distribution and mining concentration, all verified on your device.
+- **Explorer:** [blokun.org/#scan](https://blokun.org/#scan) shows every block, transaction and address, network charts and the next halving, all verified on your device. The whole chain can be downloaded as CSV for your own analysis.
 
 ## Next upgrade: Root Address (signalling starts at block 3,200)
 
@@ -74,7 +74,7 @@ The network is young and small, so one more independent miner makes a visible di
 
 We prefer that you read this here.
 
-- **Mining is still concentrated.** The [explorer](https://blokun.org/#scan) shows how much, live. On Dec 26, 2026, most of the mining power left and the network waited 5 h 39 min for a block.
+- **Mining is still concentrated.** Every block and reward is public in the [explorer](https://blokun.org/#scan) and can be downloaded to measure it yourself. On Dec 26, 2026, most of the mining power left and the network waited 5 h 39 min for a block.
 - **No professional cryptographic audit yet.** Internal notes are in [docs/AUDITORIA.md](docs/AUDITORIA.md).
 - **BLUN is not listed on any exchange.** Any "BLUN" token on sale is not Blokun. Nothing here is an investment offer.
 
@@ -171,7 +171,7 @@ node node/test/run.mjs   # blokund: unit, integration and crash tests
 - More interface languages.
 - **Independent review** of the protocol and the code. No external audit has been done yet; internal audit notes are in [docs/AUDITORIA.md](docs/AUDITORIA.md).
 
-"Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league; the explorer shows Blokun's mining concentration openly.
+"Safer than Bitcoin" holds for the cryptography, which is already post-quantum. It does not hold for mining power, where Bitcoin is in a different league; every Blokun block and reward is public in the explorer, so anyone can measure it.
 
 The post-quantum protection covers the signatures that move coins. The Nostr transport (Schnorr signatures) and the website's HTTPS use classical cryptography. An attack on those layers could delay or hide data, or try to serve a tampered app; it cannot forge a transfer, because every wallet verifies each signature. Each published app version has a SHA-256 fingerprint to check. Blokun uses its own W-OTS+ parameters, from the same construction family as XMSS (RFC 8391) and SLH-DSA (NIST FIPS 205); they have not yet had an external cryptographic audit.
 

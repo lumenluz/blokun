@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toBase64 } from '../src/core/bytes.js';
 import { KIND_BLOCK, KIND_TX, NostrSync, makeEvent } from '../src/transport/nostr.js';
-import { scanMiningWindow, scanPublicationKeys, scanMiningDistribution, scanReplacedBlocks, scanDelayedPayments, leadingMiningSignature } from '../src/ui/scan-mining.js';
+import { scanPublicationKeys, scanReplacedBlocks, scanDelayedPayments } from '../src/ui/scan-mining.js';
 
 const vendor = readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
 globalThis.nobleSchnorr = new Function(`${vendor}; return nobleSchnorr;`)();
@@ -26,23 +26,12 @@ const chain = {
   mempool: new Map([[1, { t: 1000 }], [2, { t: 1001 }]]),
   pendingTx: new Map([[3, { t: 0 }]]),
 };
-assert.deepEqual(scanMiningWindow(chain, 30), [d, c, b, a]);
-assert.deepEqual(scanMiningWindow(chain, 2), [d, c]);
-assert.deepEqual(scanMiningWindow(chain, 'day', now), [c, b]);
 assert.equal(scanReplacedBlocks(chain, c), 0);
 chain.best.splice(3, 2, fork.hex);
 chain.height = 3;
 assert.equal(scanReplacedBlocks(chain, d), 2);
 assert.equal(scanReplacedBlocks(chain, fork), 0);
 assert.equal(scanDelayedPayments(chain, 1_201_000), 1);
-
-const labeled = (row, label) => ({
-  ...row, txs: [{ tx: { coinbase: { extra: new TextEncoder().encode(label) } } }],
-});
-const tagged = [labeled(a, 'BlunMiner'), labeled(b, 'BlunMiner'), labeled(c, 'BKP1'), labeled(d, 'Blokun')];
-assert.deepEqual(leadingMiningSignature(tagged), { key: 'BlunMiner', share: 30 });
-assert.equal(leadingMiningSignature(tagged.slice(2)), undefined);
-assert.equal(leadingMiningSignature([]), undefined);
 
 const secret = value => Uint8Array.from({ length: 32 }, () => value);
 const sign = (row, who, delay, content = toBase64(row.bytes), network = 'test') =>
@@ -54,15 +43,6 @@ const [b1, b2, b3, c1, c2, d1, d2, a1, a2, other] = await Promise.all([
 const badSignature = { ...other, sig: '00'.repeat(64) };
 const keys = await scanPublicationKeys([badSignature, b2, c2, a2, b3, c1, a1, b1, b1, d1, d2], [a, b, c, d], 'test');
 assert.deepEqual([...keys].sort(), [[a.hex, a1.pubkey], [b.hex, a1.pubkey]]);
-const shares = scanMiningDistribution([a, b, c, d], keys);
-assert.deepEqual(shares, {
-  attributed: 2, attributedShare: 30, top2: 30, top3: 30, sources: [{ key: a1.pubkey, share: 30 }],
-});
-const ranked = scanMiningDistribution([a, b, c, d], new Map([[a.hex, a1.pubkey], [b.hex, b3.pubkey], [c.hex, c1.pubkey], [d.hex, other.pubkey]]));
-assert.deepEqual(ranked.sources.map(({ share }) => share), [50, 40, 10]);
-assert.equal(ranked.top2, 90);
-assert.equal(ranked.top3, 100);
-
 const net = new NostrSync(chain, { relays: [] });
 const sent = [];
 const socket = { url: 'test', state: 'conectado', ws: { send(raw) { sent.push(JSON.parse(raw)); }, close() {} } };
@@ -94,4 +74,4 @@ assert.deepEqual(await cancelled, []);
 assert.deepEqual(sent.at(-1), ['CLOSE', openId]);
 assert.equal(net.scanRequests.size, 0);
 net.destroy();
-console.log('✓ Transparência: janelas, trabalho, anúncios assinados, reorgs, pagamentos e encerramento da consulta');
+console.log('✓ Transparência: anúncios assinados, reorgs, pagamentos e encerramento da consulta');

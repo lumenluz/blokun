@@ -18,7 +18,6 @@ import { BAIXANDO_CADEIA } from '../core/keys.js';
 import { parseLMN, fmtLMN, launchWait } from '../core/params.js';
 import { PoolSessao, POOL_LIGADA } from '../pool/sessao.js';
 import { limiteAviso, PAUSA_ENDERECOS, RENOVAR_ENDERECOS, reservaDaRede } from '../pool/enderecos.js';
-import { riskChip } from './risk-chip.js';
 import { officialLinks, AVISO_LISTAGEM } from './official.js';
 import { downloadPoolBase, linuxMinerChecksum, MINING_ADDRESS_COUNT, poolZipChecksum, poolZipWithAddresses, SERVER_BATCH_COUNT, SERVER_MINING_ADDRESS_COUNT, serverMinerCommand } from './native-pool-download.js';
 import { ALTURA_REGRA_3, REGRA_POOL } from '../pool/regra.js';
@@ -681,7 +680,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let launchTimer=launchWait(chain.net)?setInterval(tickLaunch,1000):0;tickLaunch();
   cleanup.add(()=>{if(launchTimer)clearInterval(launchTimer);});
   const foot=h('div',{class:'universe-foot'},
-    riskChip(ctx,()=>{ctx.openMiningDistribution=true;onNavigate('cadeia');},cleanup),
     h('div',{class:'universe-official'},officialLinks(),h('small',{},AVISO_LISTAGEM)));
   root.append(canvas,heroBrand,launch,top,details,miningActions,foot,dock,walletPanel,poolCard);
   cleanup.add(()=>{miningIntent++;closeWallet();});

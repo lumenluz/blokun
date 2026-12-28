@@ -2,7 +2,7 @@
 // são, quantos pagamentos um endereço fixo já recebeu e a contagem da ativação. Tudo lido da cadeia.
 import assert from 'node:assert/strict';
 import { ativacaoRaiz, usoDoEndereco, lerTransacao, movimentosDoEndereco } from '../src/ui/scan-raiz.js';
-import { leadingMiningSignature, scanBlockSignature } from '../src/ui/scan-mining.js';
+import { scanBlockSignature } from '../src/ui/scan-mining.js';
 import { addressToText, lerEndereco } from '../src/core/address.js';
 import { criarRaiz } from '../src/core/raiz.js';
 import { decodeTx } from '../src/core/tx.js';
@@ -18,7 +18,7 @@ const comum = async (i, value) => ({ value, addr: (await chave(i)).addr });
 
 await test('assinatura do bloco: o sinal da ativação não vira "um minerador só"', async () => {
   const blocos = ['Blokun /raiz1/', 'Blokun', 'Blokun /raiz1/', 'Fulano /raiz1/', 'BlunMiner 1.2 /raiz1/', '/raiz1/'].map((texto, i) => ({ hex: `${i}`, target: 1n << 240n, txs: [{ tx: { coinbase: { extra: new TextEncoder().encode(texto) } } }] }));
-  assert.deepEqual(blocos.map(scanBlockSignature), ['Blokun', 'Blokun', 'Blokun', 'Fulano', 'BlunMiner 1.2', '—']); assert.equal(leadingMiningSignature(blocos.slice(0, 3)), undefined);
+  assert.deepEqual(blocos.map(scanBlockSignature), ['Blokun', 'Blokun', 'Blokun', 'Fulano', 'BlunMiner 1.2', '—']);
 });
 
 await test('ativação: rede sem a proposta, espera, contagem, travada e ativa', async () => {
