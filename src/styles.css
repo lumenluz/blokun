@@ -262,6 +262,9 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 /* ---------------- v0.2: cadeia ---------------- */
 .startup { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; }
 .startup p { max-width: 34ch; line-height: 1.55; }
+.abertura { opacity: 0; animation: abertura 0.5s ease 1.2s forwards; }
+.abertura h1 { margin: 0 0 6px; font-weight: 300; font-size: 44px; letter-spacing: 0.24em; text-indent: 0.24em; }
+@keyframes abertura { to { opacity: 1; } }
 .startup-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .startup-actions .link { min-height: 44px; }
 .sub-bal { font: 11px var(--mono); font-style: normal; color: var(--dim); letter-spacing: 0.08em; margin-top: 6px; }
