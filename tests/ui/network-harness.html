@@ -14,13 +14,10 @@ const entradas = []; let acum = 0n, tempo = 1797044460, alvo = base;
 for (let i = 0; i <= 1100; i++) {
   if (i) { const fator = i < 300 ? 0.6 : i < 800 ? 1.4 : 1; tempo += Math.round(600 * fator * (0.3 + rnd() * 1.4)); alvo = i % 60 === 0 ? (i < 300 ? alvo / 2n : i < 800 ? alvo * 3n / 2n : alvo) : alvo; }
   const bits = targetToCompact(alvo); acum += i ? workOf(compactToTarget(bits)) : 0n;
-  entradas.push({ height: i, header: { time: tempo, bits }, work: acum });
+  entradas.push({ height: i, header: { time: tempo, bits }, work: acum, txs: [{}] });
 }
-const utxo = new Map(); const allOutputs = new Map();
-for (let i = 1; i <= 1100; i++) { const a = new Uint8Array(32); a[0] = i % 37 === 0 ? 1 : (i % 900); a[1] = (i * 7) % 251; const k = 'tx' + i; utxo.set(k + ':0', { value: 5e9, addr: a, addrHex: [...a].map(b => b.toString(16).padStart(2, '0')).join('') }); allOutputs.set(k, [{ type: 1 }]); }
-const chain = { net: NET, entryAt: (i) => entradas[i], get height() { return 1100; }, get tip() { return entradas[1100]; }, nextBits: (e) => e.header.bits, utxo, allOutputs };
-window.__abriu = null;
-const p = networkPanel({ chain }, (t) => { window.__abriu = t; });
-document.getElementById('app').append(p.element); p.pintar(true);
+const chain = { net: NET, entryAt: (i) => entradas[i], get height() { return 1100; }, get tip() { return entradas[1100]; }, nextBits: (e) => e.header.bits, estadoRaiz: () => ({ estado: 'esperando', ativaEm: null }), issuance: () => ({ mined: 1100 * 50e8 }) };
+const p = networkPanel({ chain });
+document.getElementById('app').append(p.marcos, p.element); p.pintar(true);
 window.__pronto = true;
 </script></body></html>
