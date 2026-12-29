@@ -84,9 +84,9 @@ async function laco() {
   try {
     const p = palco, e = p.e;
     if (e && p.visivel && !document.hidden) {
-      if (p.suja) { // mexendo agora: a definição cede para caber em 18 ms, no máximo 30 vezes por segundo
+      if (p.suja) { // mexendo agora: a definição cede para caber em 18 ms, no máximo 30 vezes por segundo. A velocidade (v) esquece devagar: um soluço do aparelho não o torna lento
         p.suja = p.fino = false; fixar(); const t = performance.now(); await pinta(tela, folha, e, p.q, { aa: 1, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: 1 }); p.cifra = true;
-        const d = Math.max(1, performance.now() - t - Escultura.atraso()); p.v = p.q * p.q / d; p.q = Math.max(120, Math.min(720, Math.round(p.q * (d > 60 ? .6 : d > 20 ? .9 : d < 14 ? 1.06 : 1)))); await espera(Math.max(d, 32 - d) - 8);
+        const d = Math.max(1, performance.now() - t - Escultura.atraso()); p.v = Math.max(p.q * p.q / d, (p.v || 0) * .97); p.q = Math.max(120, Math.min(720, Math.round(p.q * (d > 60 ? .6 : d > 20 ? .9 : d < 14 ? 1.06 : 1)))); await espera(Math.max(d, 32 - d) - 8);
       } else if (!p.mexe && !p.fino) { // parou: a melhor definição que este aparelho calcula em cerca de um segundo de trabalho
         const v = p.v || 500, aa = v > 400 ? 2 : 1, L = Math.round(Math.max(280, Math.min(960, Math.sqrt(1000 * v) / aa)));
         if (await pinta(tela, folha, e, L, { aa, giro: p.gx, sobe: p.gy, abre: p.abre, parar: () => p.suja || p.e !== e })) { p.fino = true; p.cifra = true; }
