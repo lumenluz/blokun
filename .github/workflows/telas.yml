@@ -21,3 +21,4 @@ jobs:
       - run: python3 tests/ui/scan_ui_test.py
       - run: python3 tests/ui/network_ui_test.py
       - run: python3 tests/ui/mercado_fora_test.py
+      - run: python3 tests/ui/exposicao_test.py

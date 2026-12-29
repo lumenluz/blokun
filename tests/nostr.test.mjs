@@ -230,10 +230,11 @@ await test('bloco recém-minerado sai na frente da fila, em ordem, e antes de pa
   relay.handle = (ws, m) => { if (m[0] === 'EVENT') ordem.push(m[1].tags.find((t) => t[0] === 'x')[1]); return h0(ws, m); };
   d.sync = new NostrSync(d.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(relay), store: kv(), gapMs: 60 }); d.sync.start();
   try {
-    assert.ok(await waitFor(() => ordem.length >= 2)); const antes = ordem.length; assert.ok(d.sync.queue.length > 20, 'fila cheia de blocos antigos');
-    await mine(d, 2); const [n1, n2] = [d.chain.best[41], d.chain.best[42]]; assert.equal((await d.chain.addTx(bytes)).status, 'aceita');
+    assert.ok(await waitFor(() => ordem.length >= 2)); assert.ok(d.sync.queue.length > 20, 'fila cheia de blocos antigos');
+    // conta desde que o bloco nasce: minerar demora mais em computador lento, e nesse tempo a fila antiga continua andando
+    await mine(d, 1); const nasceu = ordem.length, n1 = d.chain.best[41]; await mine(d, 1); const nasceu2 = ordem.length, n2 = d.chain.best[42]; assert.equal((await d.chain.addTx(bytes)).status, 'aceita');
     assert.ok(await waitFor(() => ordem.includes(txidHex) && ordem.includes(n2)));
-    assert.ok(ordem.indexOf(n1) <= antes + 2, `saiu na posição ${ordem.indexOf(n1)} de ${antes}`); assert.ok(ordem.indexOf(n2) > ordem.indexOf(n1) && ordem.indexOf(n2) <= ordem.indexOf(n1) + 4, 'o segundo só espera o tempo de ser minerado'); assert.ok(ordem.indexOf(txidHex) > ordem.indexOf(n2));
+    assert.ok(ordem.indexOf(n1) <= nasceu + 2, `saiu na posição ${ordem.indexOf(n1)}, nasceu na ${nasceu}`); assert.ok(ordem.indexOf(n2) > ordem.indexOf(n1) && ordem.indexOf(n2) <= nasceu2 + 2, `o segundo saiu na posição ${ordem.indexOf(n2)}, nasceu na ${nasceu2}`); assert.ok(ordem.indexOf(txidHex) > ordem.indexOf(n2));
     assert.ok(await waitFor(() => new Set(ordem).size === 43, 20_000), 'os antigos também chegam'); assert.equal(ordem.length, 43, 'nenhum repetido');
   } finally { d.sync.destroy(); }
 });
