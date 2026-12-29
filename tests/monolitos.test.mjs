@@ -12,7 +12,8 @@ import { addressToText } from '../src/core/address.js';
 
 const arq = (f, e) => readFileSync(new URL('../src/monolito/' + f, import.meta.url), e);
 const { Monolito, Escultura, Achador } = vm.runInNewContext(`${['semente', 'motor', 'achador'].map((f) => arq(f + '.js', 'utf8')).join('\n')}\n;({ Monolito, Escultura, Achador })`, { crypto, TextEncoder, TextDecoder, Uint8Array, atob, btoa, document: {} });
-const net = Object.values(NETWORKS).find((n) => n.id === 'blokun-1'), bin = new Uint8Array(arq('blocos.bin')), P = JSON.parse(arq('provas.json', 'utf8'));
+// os blocos são os da rede oficial: a prova é Argon2id mesmo quando a bateria de testes liga a versão rápida
+const net = { ...Object.values(NETWORKS).find((n) => n.id === 'blokun-1'), pow: { algo: 'argon2id', memoryKiB: 4096, time: 1, parallelism: 1 } }, bin = new Uint8Array(arq('blocos.bin')), P = JSON.parse(arq('provas.json', 'utf8'));
 
 // 1. a cópia é uma cadeia: cada hash depende do anterior, e todo bloco vence o alvo dele
 const B = [null]; let prev = bin.slice(0, 32); assert.equal((bin.length - 32) % 86, 0);
