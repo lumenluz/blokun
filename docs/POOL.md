@@ -24,6 +24,8 @@ O modelo segue a ideia da **P2Pool** (Bitcoin, 2011; Monero, 2021): uma cadeia p
 
 **Dados públicos.** `https://relay.blokun.org/pool.json` traz os totais da pool para listas de mineração: força e mineradores dos últimos 30 minutos, blocos das últimas 24 horas, taxa e mínimo, com as mesmas contas da Transparência. "Mineradores" são listas de endereços diferentes, não pessoas. A resposta vale 60 segundos e não mostra nenhum endereço.
 
+**Quem achou cada bloco.** As partes saem do histórico do relay depois de alguns dias, mas a prova de quem achou cada bloco fica para sempre. Consulta: `kinds: [4752]`, `#t` com a rede e `#x` com os hashes, ou `#d` com a última altura lida (até 500 por página). O conteúdo é a meta da parte em base64. Quem lê confere: o SHA-256 da meta está na coinbase do bloco, depois de `BKP1`, e a meta cita a lista de endereços do minerador (`kind 4750`). Blocos achados antes desta versão só têm prova se a parte ainda estava no histórico. Ninguém publica no tipo 4752.
+
 ## Taxa da pool (2%)
 
 A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criador do projeto, que mantém a rede, os relays e o software. A taxa é **pública**: aparece neste documento, no README, no site e na tela do minerador. Quem não quiser pagar pode minerar sozinho, sem taxa nenhuma. A pool é opcional.

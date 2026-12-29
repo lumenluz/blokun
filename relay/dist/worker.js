@@ -2,6 +2,7 @@ import { BlockIndex } from '../block-index.js';
 import { limitHash } from '../pow-budget.js';
 import { leitorRaiz } from '../raiz.js';
 import { DadosPool } from '../dados-pool.js';
+import { Achadores } from '../achadores.js';
 
 /*! noble-curves 2.4.0 (Schnorr secp256k1, BIP-340, e SHA-256 de @noble/hashes) — (c) Paul Miller (paulmillr.com) — licença MIT. Empacotado com esbuild a partir de @noble/curves/secp256k1.js. O SHA-256 já incluído no pacote também é exportado para verificar assinaturas W-OTS+ públicas. */
 var nobleSchnorr = (() => {
@@ -2276,6 +2277,8 @@ const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
 // Só consulta: gastos de raiz que saíram da cadeia (block-index.js). Ninguém publica neste tipo, e o relay responde sem
 // assinar: a carteira confere a assinatura W-OTS+ de cada um antes de acreditar.
 const KIND_ORFAS = 4751;
+// Só consulta: prova de quem achou cada bloco da pool (achadores.js). Ninguém publica neste tipo.
+const KIND_ACHADOR = 4752;
 const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };
 const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
@@ -2471,7 +2474,10 @@ class RelayBase {
     const previous = this.sql.exec('SELECT id FROM events WHERE kind = ? AND t = ? AND x = ? LIMIT 1', ev.kind, network, x).toArray()[0];
     const verified = ev.kind !== 4747 || !this.blockIndex || (previous && this.blockIndex.has(network, x, previous.id));
     // Na migração, republicar um bloco antigo não gasta prova de trabalho: a própria migração o reconfere.
-    if (previous && (verified || (!replay && this.blockIndex.migrating(network)))) return { accepted: true, message: 'duplicate: já guardado' };
+    if (previous && (verified || (!replay && this.blockIndex.migrating(network)))) {
+      if (ev.kind === KIND_POOL && previous.id !== ev.id) await this.achadores?.anotar(ev, true);
+      return { accepted: true, message: 'duplicate: já guardado' };
+    }
     if (!this.inProgress.has(ev.kind)) this.inProgress.set(ev.kind, new Set());
     const pending = this.inProgress.get(ev.kind);
     if (pending.has(key)) return { accepted: false, message: 'rate-limited: conferência pendente' };
@@ -2506,6 +2512,7 @@ class RelayBase {
       };
       if (this.ctx.storage.transactionSync) this.ctx.storage.transactionSync(persist);
       else persist();
+      if (ev.kind === 4747 || ev.kind === KIND_POOL) await this.achadores?.anotar(ev); // antes de qualquer limpeza do histórico
       if (header && !replay) await this.blockIndex.prune(network);
       if (ev.kind === 4748 && Math.random() < 0.02) this.trimKind(4748, MAX_TX_KEEP);
       if (ev.kind === KIND_POOL && Math.random() < 0.01) this.trimKind(KIND_POOL, MAX_POOL_KEEP);
@@ -2561,6 +2568,10 @@ class RelayBase {
         // Declara desde que altura o arquivo está completo. Carteira antiga ignora: o registro não tem número de página.
         const rede = f['#t']?.[0], desde = this.blockIndex?.guardaDesde(rede) ?? null;
         if (desde !== null) this.send(ws, ['EVENT', id, { kind: KIND_ORFAS, tags: [['t', rede], ['desde', String(desde)]], content: '' }]);
+        continue;
+      }
+      if (f.kinds?.includes(KIND_ACHADOR)) {
+        for (const a of this.achadores?.ler(f) ?? []) this.send(ws, ['EVENT', id, { kind: KIND_ACHADOR, tags: [['t', a.t], ['x', a.x], ['h', String(a.h)]], content: a.meta }]);
         continue;
       }
       const where = [], args = [];
@@ -2673,6 +2684,7 @@ export class Relay extends RelayBase {
     this.leitorRaiz = leitorRaiz();
     if (env.NET_TAG && !env.VERIFY_POW) throw new Error('binding VERIFY_POW obrigatório no relay publicado');
     if (env.VERIFY_POW) this.blockIndex = new BlockIndex(this.sql, isolatedHash(env.VERIFY_POW, 'blocos', 4));
+    if (this.pool) this.achadores = new Achadores(this.sql);
     if (this.pool) this.dadosPool = new DadosPool(this.sql, env.NET_TAG || 'blokun-1', this.blockIndex);
     if (this.pool && !this.verificarParte) {
       this.verificarParte = criarVerificadorDeParte({
