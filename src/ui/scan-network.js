@@ -164,7 +164,7 @@ export function networkPanel(ctx) {
   const marcos = h('div', { class: 'tp-stats nw-marcos' });
   const chips = h('div', { class: 'nw-chips', role: 'radiogroup', 'aria-label': t('Período dos gráficos') },
     ...[[144, t('1 dia')], [1008, t('1 semana')], [0, t('Desde a gênese')]].map(([v, rot]) =>
-      h('button', { type: 'button', role: 'radio', class: 'mk-chip', 'aria-checked': String(v === faixa), onclick: (ev) => {
+      h('button', { type: 'button', role: 'radio', class: 'nw-chip', 'aria-checked': String(v === faixa), onclick: (ev) => {
         faixa = v; for (const b of chips.children) b.setAttribute('aria-checked', String(b === ev.currentTarget)); pintar(true);
       } }, rot)));
   const element = h('div', { class: 'nw' }, h('div', { class: 'tp-section nw-head' }, h('h2', {}, t('Rede ao longo do tempo')), chips), graficos);
