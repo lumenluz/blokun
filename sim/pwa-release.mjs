@@ -75,7 +75,7 @@ async function verify(engine, viewport, initial, upgrading = false) {
   online = true;
   const browser = await engine.launch();
   try {
-    const context = await browser.newContext({ locale: 'pt-BR', viewport });
+    const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'pt-BR', viewport });
     await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
     await context.routeWebSocket(/^wss?:/, socket => socket.close());
     const page = await context.newPage();
@@ -304,7 +304,7 @@ async function verifyRecovery(engine, viewport, fixture) {
   const key = `blokun.keys.${net.id}`;
   const browser = await engine.launch();
   try {
-    const context = await browser.newContext({ locale: 'pt-BR', viewport,
+    const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'pt-BR', viewport,
       storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [{ name: key, value: JSON.stringify(state) }] }] } });
     await context.addInitScript(({ genesisTime, maturity }) => {
       globalThis.BLOKUN_TEST_GENESIS = genesisTime;
@@ -396,7 +396,7 @@ async function verifyBalanceCatchup(engine, viewport, { net, blocks, oldState, r
     const event = { kind: KIND_BLOCK, tags: [['t', net.id], ['x', latest.hex], ['h', String(latest.height)]],
       content: Buffer.from(latest.bytes).toString('base64') };
     async function openWallet(state, storedBlocks) {
-      const context = await browser.newContext({ locale: 'pt-BR', viewport,
+      const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'pt-BR', viewport,
         storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [
           { name: `blokun.keys.${net.id}`, value: state },
         ] }] } });
@@ -476,7 +476,7 @@ async function verifyMinimumWork(engine, viewport, { net, blocks, oldState }) {
   const minimo = (blocks.length + 0.5) * 2 ** net.powLimitBits; // só o último bloco alcança (o bloco zero também conta trabalho)
   const browser = await engine.launch();
   try {
-    const context = await browser.newContext({ locale: 'pt-BR', viewport,
+    const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'pt-BR', viewport,
       storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [{ name: `blokun.keys.${net.id}`, value: oldState }] }] } });
     await context.addInitScript(({ genesisTime, maturity, trabalho }) => {
       Object.assign(globalThis, { BLOKUN_TEST_GENESIS: genesisTime, BLOKUN_TEST_MATURITY: maturity, BLOKUN_TEST_POW: 'sha256', BLOKUN_TEST_TRABALHO: trabalho });
@@ -543,7 +543,7 @@ async function verifyAutomaticUpdate(engine, viewport, { net, oldState }) {
   const browser = await engine.launch();
   try {
     const key = `blokun.keys.${net.id}`;
-    const context = await browser.newContext({ viewport, locale: 'pt-BR', storageState: { cookies: [], origins: [
+    const context = await browser.newContext({ reducedMotion: 'reduce', viewport, locale: 'pt-BR', storageState: { cookies: [], origins: [
       { origin: new URL(url).origin, localStorage: [{ name: key, value: oldState }] },
     ] } });
     await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
