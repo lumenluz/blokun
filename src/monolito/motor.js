@@ -139,7 +139,7 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
   float c1=cos(G.x),s1=sin(G.x),c2=cos(G.y),s2=sin(G.y);vec3 ro=vec3(s2*c1,s1,c2*c1)*6.4,f=-normalize(ro),r=normalize(cross(f,vec3(0,1,0))),up=cross(r,f);vec3 rd=normalize(f*3.75+r*u.x+up*u.y);
   vec3 bg=vec3(.0065,.0075,.0105)*(1.2-.35*dot(u,u))+LZ*.016*exp(-dot(u,u)*1.9);float y=length(u);vec3 c=traco(ro,rd);c=c+bg+poeira(u);s+=c;}
  s/=float(AA*AA);s*=1.12;s=(s*(2.51*s+.03))/(s*(2.43*s+.59)+.14);s=pow(clamp(s,0.,1.),vec3(1./2.2));o=vec4(s,1);}`;
-  let gl, cv, progs = {}, ritmo = 500, atraso = null; const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  let gl, cv, progs = {}, ritmo = 500, atraso = null, veloz = 0; const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   /** Espera a placa terminar sem parar a página: o toque, a rolagem e o resto do navegador seguem vivos. */
   async function terminar() { const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); do await espera(0); while (!gl.isContextLost() && gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED); gl.deleteSync(s); }
   function motor() {
@@ -170,11 +170,12 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
     gl.uniform3fv(u.LZ, e.luz); gl.uniform3fv(u.TN, e.vidro); gl.uniform3fv(u.LL, e.lado); gl.uniform3fv(u.MT, e.metal || [1, .89, .73]); gl.uniform1i(u.AA, aa); gl.uniform1f(u.AB, abre);
     gl.enable(gl.SCISSOR_TEST);
     if (faixas === 1) { gl.scissor(0, 0, L, A); gl.drawArrays(gl.TRIANGLES, 0, 3); await terminar(); return cv; }
+    let feito = 0, gasto = 0;
     for (let y = 0, n = Math.max(1, Math.min(24, Math.round(8 * ritmo / (L * aa * aa)))); y < A;) {
       if (parar()) return null; const t = performance.now(); gl.scissor(0, y, L, n); gl.drawArrays(gl.TRIANGLES, 0, 3); await terminar(); y += n;
-      const d = Math.max(.5, performance.now() - t - atraso); ritmo = L * n * aa * aa / d; n = Math.max(1, Math.min(A, Math.round(n * Math.max(.3, Math.min(2, 8 / d))))); await espera(d * folga);
+      const d = Math.max(.5, performance.now() - t - atraso); ritmo = L * n * aa * aa / d; feito += L * n * aa * aa; gasto += d; n = Math.max(1, Math.min(A, Math.round(n * Math.max(.3, Math.min(2, 8 / d))))); await espera(d * folga);
     }
-    return cv;
+    veloz = feito / gasto; return cv;
   }
-  return { ler, desenhar, atraso: () => atraso ?? 0, cunho, CUNHOS, FORMAS, FAMILIAS };
+  return { ler, desenhar, atraso: () => atraso ?? 0, veloz: () => veloz, cunho, CUNHOS, FORMAS, FAMILIAS };
 })();
