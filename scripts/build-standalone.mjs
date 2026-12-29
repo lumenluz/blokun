@@ -14,6 +14,7 @@ import { REGRA_POOL } from '../src/pool/regra.js';
 import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
+import { ETIQUETAS_INICIO, paginas } from './paginas.mjs';
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const ENTRY = 'src/main.js';
@@ -76,6 +77,8 @@ __require(${JSON.stringify(ENTRY)});
 const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
 let html = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const css = readFileSync(join(ROOT, 'src/styles.css'), 'utf8');
+// Antes do estilo e do programa: buscadores e prévias de link leem só o começo da página.
+html = html.replace(/ *<!-- ETIQUETAS -->/, () => testnet ? '' : ETIQUETAS_INICIO);
 // O favicon também está no HTML que abre direto do arquivo baixado.
 html = html.replace('href="icon.svg"', `href="data:image/svg+xml,${encodeURIComponent(ICON)}"`);
 html = html.replace(/<link rel="stylesheet" href="src\/styles.css" \/>/, () => `<style>\n${css}\n</style>`);
@@ -174,7 +177,13 @@ writeFileSync(join(DIST, 'icon-maskable.svg'), logoSVG(512, { tile: true }));
 for (const name of PNG_ICONS) {
   writeFileSync(join(DIST, name), readFileSync(join(ROOT, 'src/assets', name)));
 }
-if (!testnet) writeFileSync(join(DIST, 'CNAME'), 'blokun.org\n');
+if (!testnet) {
+  writeFileSync(join(DIST, 'CNAME'), 'blokun.org\n');
+  for (const [nome, conteudo] of paginas()) {
+    mkdirSync(dirname(join(DIST, nome)), { recursive: true });
+    writeFileSync(join(DIST, nome), conteudo);
+  }
+}
 writeFileSync(join(DIST, 'manifest.webmanifest'), JSON.stringify({
   name: testnet ? 'Blokun · Testnet' : 'Blokun', short_name: testnet ? 'Blokun Testnet' : 'Blokun', description: 'Dinheiro pós-quântico, bloco a bloco',
   start_url: './', display: 'standalone', background_color: '#07080b', theme_color: '#07080b',

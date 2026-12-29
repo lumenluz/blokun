@@ -8,13 +8,21 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src __SCRIPT_HASHES__; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob: mediastream:; connect-src 'self' __RELAYS__; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
   <meta name="referrer" content="no-referrer" />
   <title>Blokun · dinheiro pós-quântico</title>
+  <!-- ETIQUETAS -->
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180" />
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <!-- O programa troca este conteúdo ao abrir. É o que buscadores e conexões lentas veem antes. -->
+    <div class="startup abertura">
+      <h1>Blokun</h1>
+      <p lang="en">Post-quantum money you can mine in the browser. No premine, open source. <a class="link" href="/en/">What is Blokun?</a></p>
+      <p>Dinheiro pós-quântico que você minera no navegador. Sem pré-mineração, com código aberto. <a class="link" href="/pt/">O que é a Blokun?</a></p>
+    </div>
+  </div>
   <noscript>O Blokun precisa de JavaScript: ele confere a cadeia inteira neste aparelho.</noscript>
   <script src="src/vendor/qrcode.js"></script>
   <script src="src/vendor/jsQR.js"></script>
