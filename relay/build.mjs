@@ -8,7 +8,6 @@ const worker = `import { BlockIndex } from '../block-index.js';
 import { limitHash } from '../pow-budget.js';
 import { leitorRaiz } from '../raiz.js';
 import { DadosPool } from '../dados-pool.js';
-import { Achadores } from '../achadores.js';
 
 ${ler('src/vendor/noble-schnorr.js')}
 
@@ -55,7 +54,6 @@ export class Relay extends RelayBase {
     this.leitorRaiz = leitorRaiz();
     if (env.NET_TAG && !env.VERIFY_POW) throw new Error('binding VERIFY_POW obrigatório no relay publicado');
     if (env.VERIFY_POW) this.blockIndex = new BlockIndex(this.sql, isolatedHash(env.VERIFY_POW, 'blocos', 4));
-    if (this.pool) this.achadores = new Achadores(this.sql);
     if (this.pool) this.dadosPool = new DadosPool(this.sql, env.NET_TAG || 'blokun-1', this.blockIndex);
     if (this.pool && !this.verificarParte) {
       this.verificarParte = criarVerificadorDeParte({
