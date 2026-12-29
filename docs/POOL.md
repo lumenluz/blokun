@@ -21,8 +21,7 @@ O modelo segue a ideia da **P2Pool** (Bitcoin, 2011; Monero, 2021): uma cadeia p
 | Janela PPLNS | **~6 horas** (720 partes) |
 | Ritmo da cadeia de partes | **1 parte a cada 30 segundos** (somando a pool inteira) |
 
-
-**Dados públicos.** `https://relay.blokun.org/pool.json` traz os totais da pool para listas de mineração: força e mineradores dos últimos 30 minutos, blocos das últimas 24 horas, taxa e mínimo, com as mesmas contas da Transparência. "Mineradores" são listas de endereços diferentes, não pessoas. A resposta vale 60 segundos e não mostra nenhum endereço.
+**Dados públicos.** `https://relay.blokun.org/pool.json` traz os totais da pool para listas de mineração: força e mineradores dos últimos 30 minutos, blocos das últimas 24 horas, taxa e mínimo, com as mesmas contas da Transparência. A força da rede é a média dos últimos 144 blocos ou, quando a pool de agora mostra mais do que isso, a da pool dividida pela fatia dela nos blocos de 24 horas. "Mineradores" são listas de endereços diferentes, não pessoas. A resposta vale 60 segundos e não mostra nenhum endereço.
 
 ## Taxa da pool (2%)
 

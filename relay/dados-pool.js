@@ -48,11 +48,13 @@ export class DadosPool {
       const p = lerParte(json);
       if (p) { mineradores.add(p.minerador); trabalho += p.trabalho; }
     }
-    const { blocos24h, ultimo, network } = this.cadeia(agora);
+    const { blocos24h, total24h, ultimo, network } = this.cadeia(agora), daPool = trabalho / JANELA_FORCA;
+    // A média de 144 blocos demora a sentir máquina nova. A rede de agora nunca é menor que a pool, que está dentro dela.
+    if (network) network.hashrate = Math.round(Math.max(network.hashrate ?? 0, daPool * (blocos24h ? total24h / blocos24h : 1)));
     return {
       spec: 'miningboard-pool-v1', coin: 'BLUN', algorithm: 'Argon2id', updated_at: iso(agora),
       pool: {
-        hashrate: Math.round(trabalho / JANELA_FORCA), miners: mineradores.size, blocks_24h: blocos24h,
+        hashrate: Math.round(daPool), miners: mineradores.size, blocks_24h: blocos24h,
         ...(ultimo && { last_block_at: iso(ultimo) }), fee_percent: 2, payout_scheme: 'PPLNS', min_payout: 0.1,
       },
       ...(network && { network }),
@@ -62,12 +64,13 @@ export class DadosPool {
   /** Percorre a cadeia de maior trabalho, do último bloco para trás. */
   cadeia(agora) {
     const ponta = this.indice?.best(this.rede), net = NETWORKS_POR_ID.get(this.rede);
-    if (!ponta || !net) return { blocos24h: 0, ultimo: null, network: null };
+    if (!ponta || !net) return { blocos24h: 0, total24h: 0, ultimo: null, network: null };
     const inicio = this.indice.row(this.rede, ponta.x), vistos = new Map();
-    let blocos24h = 0, ultimo = null, base = null;
+    let blocos24h = 0, total24h = 0, ultimo = null, base = null;
     for (let e = inicio, n = 0; e && n < MAX_BLOCOS; e = this.indice.row(this.rede, e.parent), n++) {
       if (n <= BLOCOS_MEDIA) base = e;
       const recente = e.header.time > agora - UM_DIA;
+      if (recente) total24h++;
       if (!recente && ultimo && n >= BLOCOS_MEDIA) break;
       if (!recente && ultimo) continue;
       const daPool = this.daPool.get(e.x) ?? blocoDaPool(this.sql.exec('SELECT json FROM events WHERE id = ?', e.eventId).toArray()[0]?.json);
@@ -79,9 +82,9 @@ export class DadosPool {
     this.daPool = vistos;
     const tempo = inicio.header.time - base.header.time;
     return {
-      blocos24h, ultimo,
+      blocos24h, total24h, ultimo,
       network: {
-        ...(tempo > 0 && { hashrate: Math.round(Number(inicio.work - base.work) / tempo) }), height: inicio.height,
+        ...(tempo > 0 && { hashrate: Number(inicio.work - base.work) / tempo }), height: inicio.height,
         difficulty: trabalhoDe(inicio.header.bits), block_reward: blockReward(inicio.height + 1, net) / 1e8, block_time: net.blockTime,
       },
     };
