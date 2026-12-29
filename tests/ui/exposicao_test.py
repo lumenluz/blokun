@@ -57,7 +57,7 @@ with sync_playwright() as pw:
                 fim = p.locator('.a').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os botões passam por cima da linha do tempo'
                 p.click('#verificar'); expect(p.locator('#prova.ok')).to_be_visible(timeout=20000)
                 p.click('#numeros'); expect(p.locator('#contas dd')).to_have_count(5, timeout=10000); expect(p.locator('#contas dd').last).not_to_be_empty(); p.wait_for_timeout(1500); foto(p, f'numeros-{lingua}-{largura}')
-                fim = p.locator('.a').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os números empurram os botões para cima da linha do tempo'
+                fim = p.locator('.a').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os números empurram os botões para cima da linha do tempo'
                 p.click('#numeros'); antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000)
                 p.focus('#linha'); p.keyboard.press('End'); expect(p.locator('#cena.vazia')).to_be_visible(timeout=15000); expect(p.locator('#verificar')).to_be_hidden()
                 if altura >= 700: p.locator('#cunhos button').first.scroll_into_view_if_needed(); p.locator('#cunhos button').first.click(); expect(p.locator('#metal')).to_contain_text('Plasma', timeout=15000)
