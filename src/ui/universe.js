@@ -202,12 +202,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(!open){if(!expo)return;expo.remove();expo=null;expoBtn.setAttribute('aria-expanded','false');expoBtn.focus({preventScroll:true});return;}
     if(expo)return;
     closeWallet();togglePool(false);
-    const quadro=h('iframe',{class:'expo-quadro',title:t('Exposição'),src:language().startsWith('pt')?'pt/exposicao/':'en/exhibition/',sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
-    const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t('Fechar exposição'),onclick:()=>toggleExpo(false)},materialIcon('close',22));
-    expo=h('section',{class:'universe-expo',role:'dialog','aria-modal':'true','aria-label':t('Exposição'),onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();toggleExpo(false);}}},quadro,fechar);
+    const quadro=h('iframe',{class:'expo-quadro',title:'Blokun Art',src:language().startsWith('pt')?'pt/exposicao/':'en/exhibition/',sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
+    const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t('Fechar Blokun Art'),onclick:()=>toggleExpo(false)},materialIcon('close',22));
+    expo=h('section',{class:'universe-expo',role:'dialog','aria-modal':'true','aria-label':'Blokun Art',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();toggleExpo(false);}}},quadro,fechar);
     root.append(expo);expoBtn.setAttribute('aria-expanded','true');fechar.focus({preventScroll:true});
   }
-  const expoBtn=h('button',{type:'button',class:'material-command main-expo','aria-label':t('Exposição'),'aria-expanded':'false',title:t('Exposição'),hidden:!expoLigada,onclick:()=>toggleExpo()},materialIcon('gem',27));
+  const expoBtn=h('button',{type:'button',class:'material-command main-expo','aria-label':'Blokun Art','aria-expanded':'false',title:'Blokun Art',hidden:!expoLigada,onclick:()=>toggleExpo()},materialIcon('gem',27));
   cleanup.add(()=>toggleExpo(false));
   const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);
