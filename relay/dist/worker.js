@@ -1,6 +1,7 @@
 import { BlockIndex } from '../block-index.js';
 import { limitHash } from '../pow-budget.js';
 import { leitorRaiz } from '../raiz.js';
+import { DadosPool } from '../dados-pool.js';
 
 /*! noble-curves 2.4.0 (Schnorr secp256k1, BIP-340, e SHA-256 de @noble/hashes) — (c) Paul Miller (paulmillr.com) — licença MIT. Empacotado com esbuild a partir de @noble/curves/secp256k1.js. O SHA-256 já incluído no pacote também é exportado para verificar assinaturas W-OTS+ públicas. */
 var nobleSchnorr = (() => {
@@ -2282,6 +2283,8 @@ const MAX_CONNECTIONS = 4096;
 const MAX_CONNECTIONS_PER_IP = 128;
 const SIG = 1120, OUT = 8 + 1 + 32;
 const RATE = { 4747: 60, 4748: 60, 4749: 40, 4750: 10 };   // eventos por minuto por IP
+const ROTA_POOL = '/pool.json';
+const CABECALHOS_POOL = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' };
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => Uint8Array.from(s.match(/../g), (b) => parseInt(b, 16));
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -2409,12 +2412,20 @@ class RelayBase {
   }
 
   async fetch(request) {
+    if (new URL(request.url).pathname === ROTA_POOL) return this.responderPool();
     const ip = request.headers.get('CF-Connecting-IP') || '?';
     if (!this.canConnect(ip)) return new Response('Limite de conexões', { status: 429 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ subs: {}, ip });
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** Totais da pool (relay/dados-pool.js). Sem a pool ligada não há o que mostrar. */
+  responderPool() {
+    if (!this.dadosPool) return new Response('Sem pool neste relay\n', { status: 404 });
+    try { return new Response(this.dadosPool.texto(), { headers: CABECALHOS_POOL }); }
+    catch { return new Response('Tente de novo\n', { status: 503 }); }
   }
 
   send(ws, msg) { try { ws.send(JSON.stringify(msg)); } catch { /* conexão fechada */ } }
@@ -2599,8 +2610,21 @@ export const INFO = {
   limitation: { max_message_length: 400000, max_subscriptions: 20, max_filters: 4, restricted_writes: true },
 };
 
+/** Uma resposta por minuto em cada ponto da Cloudflare; o texto depois do "?" não cria outra. */
+async function dadosPublicosDaPool(request, env) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+  const pedido = new Request(new URL(ROTA_POOL, request.url)), cache = globalThis.caches?.default;
+  let resposta = await cache?.match(pedido);
+  if (!resposta) {
+    resposta = await env.RELAY.get(env.RELAY.idFromName('blokun')).fetch(pedido);
+    if (cache && resposta.ok) await cache.put(pedido, resposta.clone());
+  }
+  return request.method === 'HEAD' ? new Response(null, resposta) : resposta;
+}
+
 export default {
   async fetch(request, env) {
+    if (request.headers.get('Upgrade') !== 'websocket' && new URL(request.url).pathname === ROTA_POOL) return dadosPublicosDaPool(request, env);
     if (request.headers.get('Upgrade') === 'websocket') {
       return env.RELAY.get(env.RELAY.idFromName('blokun')).fetch(request);
     }
@@ -2649,6 +2673,7 @@ export class Relay extends RelayBase {
     this.leitorRaiz = leitorRaiz();
     if (env.NET_TAG && !env.VERIFY_POW) throw new Error('binding VERIFY_POW obrigatório no relay publicado');
     if (env.VERIFY_POW) this.blockIndex = new BlockIndex(this.sql, isolatedHash(env.VERIFY_POW, 'blocos', 4));
+    if (this.pool) this.dadosPool = new DadosPool(this.sql, env.NET_TAG || 'blokun-1', this.blockIndex);
     if (this.pool && !this.verificarParte) {
       this.verificarParte = criarVerificadorDeParte({
         sql: this.sql, netTag: env.NET_TAG || 'blokun-1',
