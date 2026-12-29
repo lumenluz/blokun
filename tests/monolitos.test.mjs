@@ -46,8 +46,8 @@ console.log('  ✓ 200.000 sorteios seguem a chance escrita de cada forma');
 // 4. a página roda um programa só, não toca na carteira e não traz peça pronta
 const arquivos = paginas();
 for (const cod of ['pt', 'en']) {
-  const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(prog.length, 1); assert.ok(csp.includes(`script-src 'sha256-${createHash('sha256').update(prog[0][1]).digest('base64')}'`));
+  const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+  assert.equal(prog.length, 2); assert.ok(csp.includes(`script-src ${prog.map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ')}; worker-src blob:;`));
   assert.ok(csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1]), 'nada da carteira');
   assert.ok(!/<img|\.webp|\.png\)/.test(html.slice(html.indexOf('<body'))), 'nenhuma peça é imagem pronta'); for (const [, f] of html.matchAll(/url\(\/([^)]+)\)/g)) assert.ok(arquivos.has(f), f);
   assert.ok(Buffer.byteLength(html) < 600_000, 'página leve');

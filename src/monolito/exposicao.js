@@ -18,7 +18,17 @@ async function cadeia() {
 }
 const nomeDono = async (b) => typeof b.dono === 'string' ? b.dono : b.dono && (b.dono = await Achador.endereco(...b.dono));
 const ler = async (b) => { const e = Escultura.ler(await Monolito.seedDe(b.x)); e.metal = Escultura.cunho(b.sorte).metal; return e; };
-const forca = (cab, bits) => Number(alvoDe(bits) * 100000n / BigInt('0x' + hex(NobleArgon2.argon2id(cab, new TextEncoder().encode('blokun/pow/v1'), { t: 1, m: 4096, p: 1, dkLen: 32 })))) / 100000;
+// A prova de trabalho é refeita ao lado, num processo próprio: são dezenas de milésimos por bloco, e a página não pode parar por isso.
+const SAL = 'blokun/pow/v1', PROVA = { t: 1, m: 4096, p: 1, dkLen: 32 }, provar = (() => {
+  const aqui = (cab) => NobleArgon2.argon2id(cab, new TextEncoder().encode(SAL), PROVA), pedidos = new Map(); let ajudante = null, n = 0;
+  const sozinho = () => { ajudante = null; for (const [, [cab, ok]] of pedidos) ok(aqui(cab)); pedidos.clear(); };
+  try {
+    ajudante = new Worker(URL.createObjectURL(new Blob([`${$('argon').textContent};onmessage=({data:[i,c]})=>postMessage([i,NobleArgon2.argon2id(c,new TextEncoder().encode('${SAL}'),${JSON.stringify(PROVA)})])`], { type: 'text/javascript' })));
+    ajudante.onmessage = ({ data: [i, r] }) => { const p = pedidos.get(i); pedidos.delete(i); p?.[1](r); }; ajudante.onerror = sozinho;
+  } catch { ajudante = null; }
+  return (cab) => ajudante ? new Promise((ok) => { pedidos.set(++n, [cab, ok]); ajudante.postMessage([n, cab]); }) : Promise.resolve(aqui(cab));
+})();
+const forca = async (cab, bits) => Number(alvoDe(bits) * 100000n / BigInt('0x' + hex(await provar(cab)))) / 100000;
 let sorteio = Math.floor(Math.random() * 1e6);
 const previa = async (f = null) => { const e = Escultura.ler(await Monolito.sha(new TextEncoder().encode('previa ' + sorteio++)), f); e.metal = [.42, .45, .5]; return e; };
 
@@ -50,9 +60,9 @@ function fixar() { if (!filme) return; const f = filme; filme = null; palco.gx +
 async function filmar(e) {
   const p = palco, v = p.v || 500;
   if (!filme) {
-    let n = 60, teto = innerWidth < 900 ? 440 : 560, L = Math.sqrt(4000 * v / n); if (L < 360) { n = 40; L = 360; }
+    let n = 60, teto = innerWidth < 900 ? 440 : 560, L = Math.sqrt(6500 * v / n); if (L < 360) { n = 40; L = 360; }
     // Aparelho que levaria tempo demais fica com a peça parada e nítida; o botão de girar ainda permite pedir.
-    if (L * L * n / v > 7000 && !p.pedido) return gira(false);
+    if (L * L * n / v > 9000 && !p.pedido) return gira(false);
     filme = { e, L: Math.round(Math.min(teto, L)), lado: n / 2, passo: .42 / n, q: new Map(), prontos: 0, k: 0, x: 0, fase: 0 };
   }
   const f = filme, i = f.k % 2 ? (f.k + 1) / 2 : -f.k / 2, m = await Escultura.desenhar(e, f.L, f.L, { aa: 1, giro: p.gx + i * f.passo, sobe: p.gy, parar: () => filme !== f || p.suja || p.mexe }); if (!m) return;
@@ -76,7 +86,7 @@ async function laco() {
     if (e && p.visivel && !document.hidden) {
       if (p.suja) { // mexendo agora: a definição cede para caber em 18 ms, no máximo 30 vezes por segundo
         p.suja = p.fino = false; fixar(); const t = performance.now(); await pinta(tela, folha, e, p.q, { aa: 1, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: 1 }); p.cifra = true;
-        const d = Math.max(1, performance.now() - t); p.v = p.q * p.q / d; p.q = Math.max(120, Math.min(720, Math.round(p.q * (d > 60 ? .6 : d > 20 ? .9 : d < 14 ? 1.06 : 1)))); await espera(Math.max(d, 32 - d) - 8);
+        const d = Math.max(1, performance.now() - t - Escultura.atraso()); p.v = p.q * p.q / d; p.q = Math.max(120, Math.min(720, Math.round(p.q * (d > 60 ? .6 : d > 20 ? .9 : d < 14 ? 1.06 : 1)))); await espera(Math.max(d, 32 - d) - 8);
       } else if (!p.mexe && !p.fino) { // parou: a melhor definição que este aparelho calcula em cerca de um segundo de trabalho
         const v = p.v || 500, aa = v > 400 ? 2 : 1, L = Math.round(Math.max(280, Math.min(960, Math.sqrt(1000 * v) / aa)));
         if (await pinta(tela, folha, e, L, { aa, giro: p.gx, sobe: p.gy, abre: p.abre, parar: () => p.suja || p.e !== e })) { p.fino = true; p.cifra = true; }
@@ -152,7 +162,7 @@ async function contas() {
   for (const [i, [, v]] of L.entries()) { if (calmo) { dd[i].textContent = v; continue; } const passo = Math.max(1, Math.ceil(v.length / 26)); for (let k = 0; k < v.length;) { k += passo; dd[i].textContent = v.slice(0, k); await new Promise(requestAnimationFrame); if (minha !== escrita) return; } }
 }
 $('verificar').onclick = async () => {
-  const h = atual, b = B[h]; if (!b) return; const x = hex(await Monolito.sha(b.cab)), f = forca(b.cab, b.bits), e = Escultura.ler(await Monolito.seedDe(x)), p = P[h], q = p && await Achador.dono(b.cab, p).catch(() => ''); if (atual !== h) return;
+  const h = atual, b = B[h]; if (!b) return; const x = hex(await Monolito.sha(b.cab)), f = await forca(b.cab, b.bits), e = Escultura.ler(await Monolito.seedDe(x)), p = P[h], q = p && await Achador.dono(b.cab, p).catch(() => ''); if (atual !== h) return;
   const ok = x === b.x && Math.abs(f - b.sorte) <= b.sorte * 1e-6 + 1e-5 && e.familia === palco.e.familia && (!p || q === b.dono);
   $('prova').className = ok ? 'ok' : ''; $('prova').textContent = ok ? por(X.confere, { f: NOMES[e.familia], n: pc(f) }) + (p ? ' ' + por(X.selo, { d: Achador.curto(q) }) : '') : X.naoConfere;
 };
@@ -221,7 +231,7 @@ function vivo() {
   async function entra(ev) {
     try {
       const u = Uint8Array.from(atob(ev.content), (c) => c.charCodeAt(0)), cab = u.slice(0, 81), x = hex(await Monolito.sha(cab)), prev = hex(cab.slice(1, 33)); if (soltos.has(prev) || B.some((b) => b && b.x === x)) return;
-      const b = montar(cab, x, 0), f = forca(cab, b.bits); if (!(f >= 1)) return; b.sorte = f; b.k = Escultura.cunho(f).i;
+      const b = montar(cab, x, 0), f = await forca(cab, b.bits); if (!(f >= 1)) return; b.sorte = f; b.k = Escultura.cunho(f).i;
       const cb = u.subarray(85), ex = cb.subarray(7, 7 + cb[6]), daPool = ex.length >= 36 && String.fromCharCode(...ex.subarray(0, 4)) === 'BKP1', s = 7 + cb[6] + 1;
       b.via = daPool ? 2 : 0; b.dono = daPool ? null : [cb[s + 8], cb.slice(s + 9, s + 41)]; soltos.set(prev, b);
     } catch { /* evento malformado */ }

@@ -90,14 +90,14 @@ footer{border-top:1px solid var(--line);padding-block:28px 48px;font-size:15px}
 
 function pagina(cod, etiquetas) {
   const t = MONOLITOS[cod], n = (v) => v.toLocaleString(t.local), json = (v) => JSON.stringify(v).replace(/</g, '\\u003c'), R = RESUMO, ps = (l) => l.map((p) => `<p>${typeof p === 'function' ? p(n(R.total)) : p}</p>`).join('');
-  const programa = `${NOBLE_ARGON2_SRC}\n${programaDe('semente', 'motor', 'card', 'achador')}\nconst X=${json({ ...t.x, local: t.local })},ESTREIA=${ESTREIA},INICIO=${R.inicio},MELHOR=${json(R.melhor)},P=${ler('monolito/provas.json').trim()},CF=${json(R.formas)},CC=${json(R.metais)},CADEIA='${R.cadeia}';\n${ler('monolito/exposicao.js')}`.replace(/<\/script/gi, '<\\/script');
-  const hash = createHash('sha256').update(programa).digest('base64');
+  const conta = NOBLE_ARGON2_SRC.replace(/<\/script/gi, '<\\/script'), programa = `${programaDe('semente', 'motor', 'card', 'achador')}\nconst X=${json({ ...t.x, local: t.local })},ESTREIA=${ESTREIA},INICIO=${R.inicio},MELHOR=${json(R.melhor)},P=${ler('monolito/provas.json').trim()},CF=${json(R.formas)},CC=${json(R.metais)},CADEIA='${R.cadeia}';\n${ler('monolito/exposicao.js')}`.replace(/<\/script/gi, '<\\/script');
+  const selo = (s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
   return `<!doctype html>
 <html lang="${t.html}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org data:; connect-src wss://relay.blokun.org; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${selo(conta)} ${selo(programa)}; worker-src blob:; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org data:; connect-src wss://relay.blokun.org; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#07080b" />
   <title>${t.titulo}</title>
   <meta name="description" content="${t.descricao}" />
@@ -115,6 +115,7 @@ ${etiquetas({ url: 'https://blokun.org/' + t.caminho, lingua: cod, titulo: t.tit
 <section class="s"><div class="w duas"><div><h2>${t.cunho}</h2>${ps(t.cunhoP)}</div><div id="cunhos"></div></div></section>
 <section class="s"><div class="w est"><div><h2>${t.est(n(ESTREIA))}</h2><p id="falta"></p></div><div>${ps(t.estP)}<a class="bt g sair" href="/">${t.minerar}</a></div></div></section></main>
 <footer><p class="w">${t.previa} ${t.aviso}</p></footer>
+<script id="argon">${conta}</script>
 <script>${programa}</script>
 </body>
 </html>

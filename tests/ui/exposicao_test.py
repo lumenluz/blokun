@@ -89,6 +89,15 @@ with sync_playwright() as pw:
         antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000); assert sossega('no bloco seguinte') > 10
         ctx.close()
 
+    @caso('conferir os blocos novos que chegam do relay não para a página')
+    def _():
+        import base64, json
+        novos = [dict(id=f'{k:064x}', pubkey='0' * 64, sig='', kind=4747, created_at=2000000000 + k, tags=[['t', 'blokun-1'], ['d', str(k)]], content=base64.b64encode(bytes([1, k + 1]) + bytes(67) + bytes([0x1f, 0, 0xff, 0xff]) + bytes(200)).decode()) for k in range(24)]
+        ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='reduce'); ctx.add_init_script(f"localStorage.setItem('__relay',{json.dumps(json.dumps(novos))})"); ctx.add_init_script(FAKE); ctx.add_init_script(PLACA)
+        ctx.add_init_script("globalThis.pior=0;addEventListener('load',()=>{let l=performance.now();const f=()=>{const a=performance.now();if(document.getElementById('nome').textContent)pior=Math.max(pior,a-l);l=a;setTimeout(f,5)};f()})")
+        p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); expect(p.locator('#nome')).not_to_be_empty(timeout=30000); p.wait_for_timeout(6000)
+        pior = p.evaluate('pior'); print(f'      maior parada: {pior:.0f} ms'); assert pior < 350, f'a página parou {pior:.0f} ms'; ctx.close()
+
     @caso('as doze formas têm equação, e nenhuma trava a página')
     def _():
         p = pagina('pt-BR', 'pt/exposicao/', 1440, 900); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
