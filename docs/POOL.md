@@ -21,6 +21,9 @@ O modelo segue a ideia da **P2Pool** (Bitcoin, 2011; Monero, 2021): uma cadeia p
 | Janela PPLNS | **~6 horas** (720 partes) |
 | Ritmo da cadeia de partes | **1 parte a cada 30 segundos** (somando a pool inteira) |
 
+
+**Dados públicos.** `https://relay.blokun.org/pool.json` traz os totais da pool para listas de mineração: força e mineradores dos últimos 30 minutos, blocos das últimas 24 horas, taxa e mínimo, com as mesmas contas da Transparência. "Mineradores" são listas de endereços diferentes, não pessoas. A resposta vale 60 segundos e não mostra nenhum endereço.
+
 ## Taxa da pool (2%)
 
 A pool oficial cobra **2%** de cada bloco que ela acha. O valor vai para o criador do projeto, que mantém a rede, os relays e o software. A taxa é **pública**: aparece neste documento, no README, no site e na tela do minerador. Quem não quiser pagar pode minerar sozinho, sem taxa nenhuma. A pool é opcional.
