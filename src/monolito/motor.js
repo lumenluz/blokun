@@ -139,9 +139,9 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
   float c1=cos(G.x),s1=sin(G.x),c2=cos(G.y),s2=sin(G.y);vec3 ro=vec3(s2*c1,s1,c2*c1)*6.4,f=-normalize(ro),r=normalize(cross(f,vec3(0,1,0))),up=cross(r,f);vec3 rd=normalize(f*3.75+r*u.x+up*u.y);
   vec3 bg=vec3(.0065,.0075,.0105)*(1.2-.35*dot(u,u))+LZ*.016*exp(-dot(u,u)*1.9);float y=length(u);vec3 c=traco(ro,rd);c=c+bg+poeira(u);s+=c;}
  s/=float(AA*AA);s*=1.12;s=(s*(2.51*s+.03))/(s*(2.43*s+.59)+.14);s=pow(clamp(s,0.,1.),vec3(1./2.2));o=vec4(s,1);}`;
-  let gl, cv, progs = {}, ritmo = 500; const um = new Uint8Array(4);
-  /** Ler um ponto obriga a placa a terminar: sem isso o tempo medido seria só o de pedir o desenho. */
-  const medir = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, um);
+  let gl, cv, progs = {}, ritmo = 500; const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Espera a placa terminar sem parar a página: o toque, a rolagem e o resto do navegador seguem vivos. */
+  async function terminar() { const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); do await espera(0); while (!gl.isContextLost() && gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED); gl.deleteSync(s); }
   function motor() {
     if (gl) return gl;
     cv = document.createElement('canvas'); gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
@@ -149,26 +149,28 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     return gl;
   }
-  function programa(f) {
+  /** Cada família é um programa da placa. Montar um leva tempo: ele é pedido, e só se pergunta o resultado quando está pronto. */
+  async function programa(f) {
     if (progs[f]) return progs[f];
-    const p = gl.createProgram();
-    for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f)]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(f + ' ' + gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
-    gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    return progs[f] = p;
+    const p = gl.createProgram(), partes = [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f)]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; });
+    gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); const x = gl.getExtension('KHR_parallel_shader_compile');
+    while (x && !gl.isContextLost() && !gl.getProgramParameter(p, x.COMPLETION_STATUS_KHR)) await espera(16);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${f} ${partes.map((h) => gl.getShaderInfoLog(h)).join(' ')} ${gl.getProgramInfoLog(p)}`);
+    const u = {}; for (const n of ['R', 'O', 'P', 'G', 'LZ', 'TN', 'LL', 'MT', 'AA', 'AB']) u[n] = gl.getUniformLocation(p, n);
+    return progs[f] = { p, u };
   }
-  /** Desenha em faixas, para o aparelho não travar. Devolve o canvas do motor. */
-  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, abre = 1, faixas = 2, parar = () => false } = {}) {
-    motor(); if (cv.width !== L || cv.height !== A) { cv.width = L; cv.height = A; }
-    const p = programa(e.familia), u = (n) => gl.getUniformLocation(p, n);
+  /** Desenha e devolve o canvas do motor. `faixas: 1` é de uma vez, para o que se move agora. Senão vai em faixas de uns 8 ms com
+   *  descanso entre elas (`folga`: quanto descansa para cada parte de trabalho), porque o navegador inteiro divide a mesma placa. */
+  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, abre = 1, faixas = 2, folga = 1.5, parar = () => false } = {}) {
+    motor(); const { p, u } = await programa(e.familia); if (cv.width !== L || cv.height !== A) { cv.width = L; cv.height = A; }
     gl.viewport(0, 0, L, A); gl.useProgram(p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform2f(u('R'), L, A); gl.uniform2f(u('O'), 0, 0); gl.uniform1fv(u('P'), new Float32Array(e.p)); gl.uniform2f(u('G'), Math.max(-1.3, Math.min(1.3, e.giro[0] + sobe)), e.giro[1] + giro);
-    gl.uniform3fv(u('LZ'), e.luz); gl.uniform3fv(u('TN'), e.vidro); gl.uniform3fv(u('LL'), e.lado); gl.uniform3fv(u('MT'), e.metal || [1, .89, .73]); gl.uniform1i(u('AA'), aa); gl.uniform1f(u('AB'), abre);
+    gl.uniform2f(u.R, L, A); gl.uniform2f(u.O, 0, 0); gl.uniform1fv(u.P, new Float32Array(e.p)); gl.uniform2f(u.G, Math.max(-1.3, Math.min(1.3, e.giro[0] + sobe)), e.giro[1] + giro);
+    gl.uniform3fv(u.LZ, e.luz); gl.uniform3fv(u.TN, e.vidro); gl.uniform3fv(u.LL, e.lado); gl.uniform3fv(u.MT, e.metal || [1, .89, .73]); gl.uniform1i(u.AA, aa); gl.uniform1f(u.AB, abre);
     gl.enable(gl.SCISSOR_TEST);
-    // De uma vez, ou em faixas que se ajustam ao aparelho: cada uma leva perto de 12 ms, e entre elas o toque é atendido.
-    if (faixas === 1) { gl.scissor(0, 0, L, A); gl.drawArrays(gl.TRIANGLES, 0, 3); medir(); return cv; }
-    for (let y = 0, n = Math.max(1, Math.min(24, Math.round(12 * ritmo / (L * aa * aa)))); y < A;) {
-      if (parar()) return null; const t = performance.now(); gl.scissor(0, y, L, n); gl.drawArrays(gl.TRIANGLES, 0, 3); medir(); y += n;
-      const d = performance.now() - t; ritmo = L * n * aa * aa / Math.max(.5, d); n = Math.max(1, Math.min(A, Math.round(n * Math.max(.3, Math.min(2, 12 / Math.max(1, d)))))); await new Promise((r) => setTimeout(r));
+    if (faixas === 1) { gl.scissor(0, 0, L, A); gl.drawArrays(gl.TRIANGLES, 0, 3); await terminar(); return cv; }
+    for (let y = 0, n = Math.max(1, Math.min(24, Math.round(8 * ritmo / (L * aa * aa)))); y < A;) {
+      if (parar()) return null; const t = performance.now(); gl.scissor(0, y, L, n); gl.drawArrays(gl.TRIANGLES, 0, 3); await terminar(); y += n;
+      const d = Math.max(.5, performance.now() - t); ritmo = L * n * aa * aa / d; n = Math.max(1, Math.min(A, Math.round(n * Math.max(.3, Math.min(2, 8 / d))))); await espera(d * folga);
     }
     return cv;
   }

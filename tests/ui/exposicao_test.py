@@ -63,6 +63,32 @@ with sync_playwright() as pw:
                 if altura >= 700: p.locator('#cunhos button').first.scroll_into_view_if_needed(); p.locator('#cunhos button').first.click(); expect(p.locator('#metal')).to_contain_text('Plasma', timeout=15000)
                 p.context.close()
 
+    # Placa de mentira: cada desenho custa nada e é contado. Mede o que a página PEDE à placa, em qualquer máquina, com o movimento ligado.
+    PLACA = """(()=>{const W=WebGL2RenderingContext.prototype;globalThis.raios=0;globalThis.copias=0;let n=0;
+      W.drawArrays=function(){raios++;this.clearColor((n=(n+37)%255)/255,.5,.5,1);this.clear(16384)};
+      W.readPixels=function(){globalThis.espera=(globalThis.espera||0)+1};
+      const d=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(...a){if(this.canvas.id==='peca')copias++;return d.apply(this,a)}})()"""
+    @caso('depois de pronta, a peça se move sem pedir mais nada à placa de vídeo; pausa, arraste e troca de bloco seguem funcionando')
+    def _():
+        ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='no-preference'); ctx.add_init_script(FAKE); ctx.add_init_script(PLACA)
+        p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
+        def conta(ms):
+            a = p.evaluate('[raios,copias]'); p.wait_for_timeout(ms); b = p.evaluate('[raios,copias]'); return b[0] - a[0], b[1] - a[1]
+        def sossega(quando):
+            for _k in range(30):
+                r, c = conta(1500)
+                if r == 0: break
+            assert r == 0, f'{quando}: a placa não descansa ({r} desenhos em 1,5 s)'; return c
+        assert sossega('ao abrir') > 10, 'pronta, a peça continua em movimento'
+        assert p.evaluate('globalThis.espera||0') == 0, 'nenhum desenho pode parar a página esperando a placa'
+        p.click('#girar'); assert sossega('em pausa') == 0, 'em pausa, nada se move'
+        p.click('#girar'); assert sossega('de volta do repouso') > 10
+        c = p.locator('#peca').bounding_box(); x, y = c['x'] + c['width'] * .6, c['y'] + c['height'] * .5
+        r0 = p.evaluate('raios'); p.mouse.move(x, y); p.mouse.down(); p.mouse.move(x + 60, y, steps=8); p.wait_for_timeout(200); assert p.evaluate('raios') > r0, 'arrastar gira a peça'; p.mouse.up()
+        assert sossega('depois do arraste') > 10
+        antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000); assert sossega('no bloco seguinte') > 10
+        ctx.close()
+
     @caso('as doze formas têm equação, e nenhuma trava a página')
     def _():
         p = pagina('pt-BR', 'pt/exposicao/', 1440, 900); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)

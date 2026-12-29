@@ -23,7 +23,7 @@ let sorteio = Math.floor(Math.random() * 1e6);
 const previa = async (f = null) => { const e = Escultura.ler(await Monolito.sha(new TextEncoder().encode('previa ' + sorteio++)), f); e.metal = [.42, .45, .5]; return e; };
 
 // ---------- palco
-const palco = { e: null, gx: 0, gy: 0, abre: 0, suja: true, mexe: false, fino: false, q: 420, gira: !calmo, lento: 0, visivel: true, cif: 0 };
+const palco = { e: null, gx: 0, gy: 0, abre: 0, suja: true, mexe: false, fino: false, q: 420, gira: !calmo, visivel: true, cif: 0, cifra: false };
 let fila = [], falhou = false;
 const tela = $('peca'), folha = tela.getContext('2d');
 // Os números por trás da peça: a cena vira uma grade, e cada algarismo (0 a F) é o brilho que a fórmula calculou naquele ponto.
@@ -42,43 +42,72 @@ function cifrar() {
 }
 const HEX = '0123456789ABCDEF';
 async function pinta(c, ctx, e, L, op) { const m = await Escultura.desenhar(e, L, L, op); if (!m) return false; if (c.width !== L) c.width = c.height = L; ctx.drawImage(m, 0, 0); return true; }
+/* O movimento é um balanço calculado uma vez e repetido: `filme` guarda a peça em cada ângulo, do centro para as pontas, e a
+   amplitude cresce conforme os ângulos ficam prontos. Pronto o último, a placa de vídeo só copia quadros. */
+let filme = null;
+/** Congela a peça no ângulo em que ela está e solta os quadros guardados. */
+function fixar() { if (!filme) return; const f = filme; filme = null; palco.gx += f.x * f.passo; for (const q of f.q.values()) q.close(); }
+async function filmar(e) {
+  const p = palco, v = p.v || 500;
+  if (!filme) {
+    let n = 60, teto = innerWidth < 900 ? 440 : 560, L = Math.sqrt(4000 * v / n); if (L < 360) { n = 40; L = 360; }
+    // Aparelho que levaria tempo demais fica com a peça parada e nítida; o botão de girar ainda permite pedir.
+    if (L * L * n / v > 7000 && !p.pedido) return gira(false);
+    filme = { e, L: Math.round(Math.min(teto, L)), lado: n / 2, passo: .42 / n, q: new Map(), prontos: 0, k: 0, x: 0, fase: 0 };
+  }
+  const f = filme, i = f.k % 2 ? (f.k + 1) / 2 : -f.k / 2, m = await Escultura.desenhar(e, f.L, f.L, { aa: 1, giro: p.gx + i * f.passo, sobe: p.gy, parar: () => filme !== f || p.suja || p.mexe }); if (!m) return;
+  const q = await createImageBitmap(m); if (filme !== f) return q.close();
+  f.q.set(i, q); f.prontos = Math.floor(f.k / 2); f.cheio = ++f.k > f.lado * 2;
+}
+/** Só copia o que já está pronto. É a única coisa que roda enquanto a peça se exibe. */
+let antes = 0, contado = 0;
+function toca(agora) {
+  const f = filme, p = palco, dt = Math.min(50, agora - antes); antes = agora;
+  if (f && f.e === p.e && p.gira && p.visivel && !p.suja && !p.mexe && f.prontos > 2) {
+    f.fase += dt * 2 * Math.PI / 11000; const x = Math.sin(f.fase) * f.prontos, i = Math.floor(x), a = x - i, um = f.q.get(i), dois = f.q.get(i + 1);
+    if (um && Math.abs(x - f.x) > .03) { f.x = x; if (tela.width !== f.L) tela.width = tela.height = f.L; folha.globalAlpha = 1; folha.drawImage(um, 0, 0); if (dois) { folha.globalAlpha = a; folha.drawImage(dois, 0, 0); folha.globalAlpha = 1; } if (p.cif > 0 || lente) p.cifra = true; }
+  }
+  if (p.cifra && agora - contado > 90) { p.cifra = false; contado = agora; cifrar(); }
+  requestAnimationFrame(toca);
+}
 async function laco() {
   try {
-    const p = palco, e = p.e, anda = p.gira && !p.mexe && p.abre >= 1;
-    if (e && p.visivel && !document.hidden && (p.suja || anda || !p.fino)) {
-      const rapido = p.suja || anda || p.mexe, t = performance.now(); p.suja = false; if (anda) p.gx += .0055;
-      const parar = () => p.suja || p.e !== e || (p.gira && !p.mexe && p.abre >= 1);
-      // Parada, a peça ganha a melhor definição que este aparelho calcula em cerca de 1,5 segundo.
-      const v = p.v || 500, aa = v > 400 ? 2 : 1, L = Math.round(Math.max(280, Math.min(960, Math.sqrt(1500 * v) / aa)));
-      const ok = await pinta(tela, folha, e, rapido ? p.q : L, { aa: rapido ? 1 : aa, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: rapido ? 1 : 2, parar: rapido ? () => false : parar });
-      if (ok) { p.fino = !rapido; cifrar(); }
-      if (rapido) { const d = performance.now() - t; p.v = p.q * p.q / Math.max(1, d); p.q = Math.max(120, Math.min(860, Math.round(p.q * (d > 120 ? .6 : d > 34 ? .9 : d < 15 ? 1.06 : 1)))); p.lento = anda && d > 90 ? p.lento + 1 : 0; if (p.lento > 8) gira(false); }
+    const p = palco, e = p.e;
+    if (e && p.visivel && !document.hidden) {
+      if (p.suja) { // mexendo agora: a definição cede para caber em 18 ms, no máximo 30 vezes por segundo
+        p.suja = p.fino = false; fixar(); const t = performance.now(); await pinta(tela, folha, e, p.q, { aa: 1, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: 1 }); p.cifra = true;
+        const d = Math.max(1, performance.now() - t); p.v = p.q * p.q / d; p.q = Math.max(120, Math.min(720, Math.round(p.q * (d > 60 ? .6 : d > 20 ? .9 : d < 14 ? 1.06 : 1)))); await espera(Math.max(d, 32 - d) - 8);
+      } else if (!p.mexe && !p.fino) { // parou: a melhor definição que este aparelho calcula em cerca de um segundo de trabalho
+        const v = p.v || 500, aa = v > 400 ? 2 : 1, L = Math.round(Math.max(280, Math.min(960, Math.sqrt(1000 * v) / aa)));
+        if (await pinta(tela, folha, e, L, { aa, giro: p.gx, sobe: p.gy, abre: p.abre, parar: () => p.suja || p.e !== e })) { p.fino = true; p.cifra = true; }
+      } else if (p.fino && p.gira && !p.mexe && p.abre >= 1 && !filme?.cheio) await filmar(e);
     }
     const x = fila.shift();
-    if (x?.isConnected && x.visivel) { const c = x.querySelector('canvas'); if (await pinta(c, c.getContext('2d'), x.e, 440, { aa: (palco.v || 500) > 400 ? 2 : 1, faixas: 2 })) { x.pronto = true; x.classList.add('acesa'); } }
+    if (x?.isConnected && x.visivel) { const c = x.querySelector('canvas'); if (await pinta(c, c.getContext('2d'), x.e, 440, { aa: (palco.v || 500) > 400 ? 2 : 1 })) { x.pronto = true; x.classList.add('acesa'); } }
   } catch { falhou = true; $('prova').textContent = X.sem3d; return; }
-  await espera(palco.v < 400 ? 30 : 0); requestAnimationFrame(laco);
+  requestAnimationFrame(laco);
 }
-function gira(v) { palco.gira = v; palco.fino = false; $('girar').textContent = v ? '\u275A\u275A' : '\u25B6\uFE0E'; $('girar').setAttribute('aria-label', v ? X.parar : X.girar); $('girar').title = v ? X.parar : X.girar; }
-$('girar').onclick = () => gira(!palco.gira);
+function gira(v) { fixar(); palco.gira = v; palco.fino = false; $('girar').textContent = v ? '\u275A\u275A' : '\u25B6\uFE0E'; $('girar').setAttribute('aria-label', v ? X.parar : X.girar); $('girar').title = v ? X.parar : X.girar; }
+$('girar').onclick = () => { palco.pedido = !palco.gira; gira(!palco.gira); };
 /** Abre ou fecha o bloco: 0 = bruto, 1 = peça. Outra troca no meio do caminho cancela esta. */
 let vez = 0;
 async function mover(para, ms, minha) {
+  fixar();
   if (calmo) { palco.abre = para; palco.suja = true; return true; }
   const de = palco.abre, t0 = performance.now();
   for (;;) { const t = Math.min(1, (performance.now() - t0) / ms); palco.abre = de + (para - de) * suave(t); palco.gx += .012 * (1 - Math.abs(2 * t - 1)); if (!numeros) palco.cif = para === 1 ? Math.min(1, Math.max(0, (palco.abre - .3) * 4)) : Math.max(0, palco.cif - .06); palco.suja = true; if (t >= 1) return true; await new Promise(requestAnimationFrame); if (minha !== vez) return false; }
 }
 /** Depois que a peça se abre em números, eles se dissolvem no vidro. */
-async function dissolver(minha) { for (let t0 = performance.now(), t = 0; t < 1 && !numeros;) { t = Math.min(1, Math.max(0, performance.now() - t0 - 500) / 1500); palco.cif = 1 - suave(t); palco.suja = true; await new Promise(requestAnimationFrame); if (minha !== vez) return; } }
+async function dissolver(minha) { for (let t0 = performance.now(), t = 0; t < 1 && !numeros;) { t = Math.min(1, Math.max(0, performance.now() - t0 - 500) / 1500); palco.cif = 1 - suave(t); palco.cifra = true; await new Promise(requestAnimationFrame); if (minha !== vez) return; } }
 let numeros = false;
-function verNumeros(v) { numeros = v; $('prova').textContent = ''; $('prova').className = ''; palco.cif = v ? 1 : 0; palco.suja = true; palco.fino = false; $('numeros').textContent = v ? X.verPeca : X.verNumeros; $('numeros').setAttribute('aria-pressed', v); $('texto').hidden = v; $('contas').hidden = !v; if (v) void contas(); }
+function verNumeros(v) { numeros = v; $('prova').textContent = ''; $('prova').className = ''; palco.cif = v ? 1 : 0; palco.cifra = true; $('numeros').textContent = v ? X.verPeca : X.verNumeros; $('numeros').setAttribute('aria-pressed', v); $('texto').hidden = v; $('contas').hidden = !v; if (v) void contas(); }
 $('numeros').onclick = () => verNumeros(!numeros);
-tela.addEventListener('pointermove', (v) => { if (v.pointerType !== 'mouse' || palco.mexe) return; const r = tela.getBoundingClientRect(); lente = [(v.clientX - r.left) / r.width, (v.clientY - r.top) / r.height]; if (Math.hypot(lente[0] - .5, lente[1] - .5) > .42) lente = null; if (palco.fino && !palco.gira) cifrar(); });
-tela.addEventListener('pointerleave', () => { lente = null; cifrar(); });
+tela.addEventListener('pointermove', (v) => { if (v.pointerType !== 'mouse' || palco.mexe) return; const r = tela.getBoundingClientRect(); lente = [(v.clientX - r.left) / r.width, (v.clientY - r.top) / r.height]; if (Math.hypot(lente[0] - .5, lente[1] - .5) > .42) lente = null; palco.cifra = true; });
+tela.addEventListener('pointerleave', () => { lente = null; palco.cifra = true; });
 { let px, py;
-  tela.onpointerdown = (v) => { palco.mexe = true; lente = null; px = v.clientX; py = v.clientY; tela.setPointerCapture(v.pointerId); };
+  tela.onpointerdown = (v) => { fixar(); palco.mexe = true; lente = null; px = v.clientX; py = v.clientY; tela.setPointerCapture(v.pointerId); };
   tela.onpointermove = (v) => { if (!palco.mexe) return; palco.gx -= (v.clientX - px) * .008; palco.gy = Math.max(-1.6, Math.min(.9, palco.gy + (v.clientY - py) * .006)); px = v.clientX; py = v.clientY; palco.suja = true; palco.fino = false; };
-  tela.onpointerup = tela.onpointercancel = () => { palco.mexe = false; }; }
+  tela.onpointerup = tela.onpointercancel = () => { palco.mexe = palco.fino = false; }; }
 
 let atual = null; // altura em cena
 const proxima = () => B.length;
@@ -210,7 +239,7 @@ function contagem() { const n = ESTREIA - (B.length - 1); $('falta').textContent
 
 (async () => {
   if (window.parent !== window) document.documentElement.classList.add('dentro');
-  gira(!calmo); await cadeia(); lc.setAttribute('aria-valuemax', proxima()); contagem(); vista.observe($('cena')); laco();
+  gira(!calmo); await cadeia(); lc.setAttribute('aria-valuemax', proxima()); contagem(); vista.observe($('cena')); laco(); requestAnimationFrame(toca);
   $('conferidos').textContent = por(X.conferidos, { n: pt(B.length - 1) }); pos = Math.max(1, INICIO - 60); ate(INICIO); await mostrar(INICIO); await formas();
   try { vivo(); } catch { /* sem rede, a cópia basta */ }
   for (;;) { await espera(5200); if (document.hidden || falhou) continue; if (atual === proxima() && palco.visivel) { const m = vez, e = await previa(); if (m === vez) { if (!calmo) await mover(.05, 700, m); if (m !== vez) continue; palco.e = e; palco.suja = true; $('nome').textContent = X.vazio; await mover(calmo ? .5 : .34, 1100, m); } } }
