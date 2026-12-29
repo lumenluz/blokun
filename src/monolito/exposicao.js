@@ -48,14 +48,16 @@ async function laco() {
     if (e && p.visivel && !document.hidden && (p.suja || anda || !p.fino)) {
       const rapido = p.suja || anda || p.mexe, t = performance.now(); p.suja = false; if (anda) p.gx += .0055;
       const parar = () => p.suja || p.e !== e || (p.gira && !p.mexe && p.abre >= 1);
-      const ok = await pinta(tela, folha, e, rapido ? p.q : 960, { aa: rapido ? 1 : 2, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: rapido ? 1 : 30, parar: rapido ? () => false : parar });
+      // Parada, a peça ganha a melhor definição que este aparelho calcula em cerca de 1,5 segundo.
+      const v = p.v || 500, aa = v > 400 ? 2 : 1, L = Math.round(Math.max(280, Math.min(960, Math.sqrt(1500 * v) / aa)));
+      const ok = await pinta(tela, folha, e, rapido ? p.q : L, { aa: rapido ? 1 : aa, giro: p.gx, sobe: p.gy, abre: p.abre, faixas: rapido ? 1 : 2, parar: rapido ? () => false : parar });
       if (ok) { p.fino = !rapido; cifrar(); }
-      if (rapido) { const d = performance.now() - t; p.q = Math.max(220, Math.min(860, Math.round(p.q * (d > 34 ? .9 : d < 15 ? 1.06 : 1)))); p.lento = anda && d > 90 ? p.lento + 1 : 0; if (p.lento > 8) gira(false); }
+      if (rapido) { const d = performance.now() - t; p.v = p.q * p.q / Math.max(1, d); p.q = Math.max(120, Math.min(860, Math.round(p.q * (d > 120 ? .6 : d > 34 ? .9 : d < 15 ? 1.06 : 1)))); p.lento = anda && d > 90 ? p.lento + 1 : 0; if (p.lento > 8) gira(false); }
     }
     const x = fila.shift();
-    if (x?.isConnected && x.visivel) { const c = x.querySelector('canvas'); if (await pinta(c, c.getContext('2d'), x.e, 440, { aa: 2, faixas: 6 })) { x.pronto = true; x.classList.add('acesa'); } }
+    if (x?.isConnected && x.visivel) { const c = x.querySelector('canvas'); if (await pinta(c, c.getContext('2d'), x.e, 440, { aa: (palco.v || 500) > 400 ? 2 : 1, faixas: 2 })) { x.pronto = true; x.classList.add('acesa'); } }
   } catch { falhou = true; $('prova').textContent = X.sem3d; return; }
-  requestAnimationFrame(laco);
+  await espera(palco.v < 400 ? 30 : 0); requestAnimationFrame(laco);
 }
 function gira(v) { palco.gira = v; palco.fino = false; $('girar').textContent = v ? '\u275A\u275A' : '\u25B6\uFE0E'; $('girar').setAttribute('aria-label', v ? X.parar : X.girar); $('girar').title = v ? X.parar : X.girar; }
 $('girar').onclick = () => gira(!palco.gira);
