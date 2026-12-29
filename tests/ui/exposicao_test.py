@@ -49,13 +49,14 @@ with sync_playwright() as pw:
             p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); p.context.close()
 
     for lingua, caminho in (('pt-BR', 'pt/exposicao/'), ('en', 'en/exhibition/')):
-        for largura, altura in ((1440, 900), (1280, 640), (390, 844), (320, 640)):
+        for largura, altura in ((1440, 900), (1707, 772), (1280, 640), (390, 844), (320, 640)):
             @caso(f'galeria abre, confere, mostra os números e anda na cadeia · {lingua} {largura}x{altura}')
             def _():
                 p = pagina(lingua, caminho, largura, altura); expect(p.locator('#nome')).not_to_be_empty(timeout=30000); p.wait_for_timeout(1500); foto(p, f'galeria-{lingua}-{largura}')
                 assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'estoura a largura'
                 fim = p.locator('.a').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os botões passam por cima da linha do tempo'
-                p.click('#verificar'); expect(p.locator('#prova.ok')).to_be_visible(timeout=20000)
+                p.click('#verificar'); expect(p.locator('#prova.ok')).to_be_visible(timeout=20000); foto(p, f'verificar-{lingua}-{largura}')
+                fim = p.locator('#prova').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 1, f"a resposta do Verificar passa por cima da linha do tempo ({fim['y'] + fim['height'] - topo['y']:.0f} px)"
                 p.click('#numeros'); expect(p.locator('#contas dd')).to_have_count(5, timeout=10000); expect(p.locator('#contas dd').last).not_to_be_empty(); p.wait_for_timeout(1500); foto(p, f'numeros-{lingua}-{largura}')
                 fim = p.locator('.a').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os números empurram os botões para cima da linha do tempo'
                 p.click('#numeros'); antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000)
@@ -90,6 +91,20 @@ with sync_playwright() as pw:
         sossega('depois do arraste')
         antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000); sossega('no bloco seguinte')
         ctx.close()
+
+    for nome, demora, dura, move in (('placa fria só no começo: a peça se move', 300, 5000, True), ('placa lenta de verdade: a peça fica parada, nítida, e a placa descansa', 700, 1e9, False)):
+        @caso(nome)
+        def _():
+            ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='no-preference'); ctx.add_init_script(FAKE); ctx.add_init_script(PLACA)
+            ctx.add_init_script("{const W=WebGL2RenderingContext.prototype,f=W.fenceSync,d=W.drawArrays,q=new WeakMap();let ja=0,t0=0;W.drawArrays=function(...a){ja=1;t0||=performance.now();return d.apply(this,a)};W.fenceSync=function(...a){const s=f.apply(this,a);q.set(s,ja&&performance.now()-t0<%d?performance.now()+%d:0);ja=0;return s};W.clientWaitSync=s=>performance.now()<q.get(s)?0x911B:0x911A}" % (dura, demora))
+            p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
+            for _k in range(120):
+                if p.evaluate('copias') > 400 if move else p.locator('#girar').get_attribute('aria-label') == 'Girar': break
+                p.wait_for_timeout(500)
+            for _k in range(30):
+                a = p.evaluate('[raios,copias]'); p.wait_for_timeout(1500); b = p.evaluate('[raios,copias]')
+                if a[0] == b[0]: break
+            assert a[0] == b[0], 'a placa não descansa'; assert (b[1] - a[1] > 10) == move, f'{b[1] - a[1]} quadros em 1,5 s'; ctx.close()
 
     @caso('conferir os blocos novos que chegam do relay não para a página')
     def _():

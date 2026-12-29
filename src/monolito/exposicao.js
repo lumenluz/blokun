@@ -58,16 +58,17 @@ let filme = null;
 /** Congela a peça no ângulo em que ela está e solta os quadros guardados. */
 function fixar() { if (!filme) return; const f = filme; filme = null; palco.gx += f.x * f.passo; for (const q of f.q.values()) q.close(); }
 async function filmar(e) {
-  const p = palco, v = p.v || 500;
+  // A velocidade é a do desenho parado que acabou de sair: ele é grande, e a placa já está quente. Os primeiros desenhos enganam.
+  const p = palco, v = Escultura.veloz() || p.v || 500, t = performance.now();
   if (!filme) {
     let n = 60, teto = innerWidth < 900 ? 440 : 560, L = Math.sqrt(6500 * v / n); if (L < 360) { n = 40; L = 360; }
-    // Aparelho que levaria tempo demais fica com a peça parada e nítida; o botão de girar ainda permite pedir.
-    if (L * L * n / v > 9000 && !p.pedido) return gira(false);
-    filme = { e, L: Math.round(Math.min(teto, L)), lado: n / 2, passo: .42 / n, q: new Map(), prontos: 0, k: 0, x: 0, fase: 0 };
+    filme = { e, L: Math.round(Math.min(teto, L)), lado: n / 2, passo: .42 / n, q: new Map(), prontos: 0, k: 0, x: 0, fase: 0, tempo: 0 };
   }
   const f = filme, i = f.k % 2 ? (f.k + 1) / 2 : -f.k / 2, m = await Escultura.desenhar(e, f.L, f.L, { aa: 1, giro: p.gx + i * f.passo, sobe: p.gy, parar: () => filme !== f || p.suja || p.mexe }); if (!m) return;
   const q = await createImageBitmap(m); if (filme !== f) return q.close();
   f.q.set(i, q); f.prontos = Math.floor(f.k / 2); f.cheio = ++f.k > f.lado * 2;
+  // Só desiste com prova: se os primeiros ângulos mostram que o balanço levaria mais de um minuto, a peça fica parada e nítida. O botão de girar ainda permite pedir.
+  f.tempo += performance.now() - t; if (f.k === 4 && f.tempo / 4 * f.lado * 2 > 60000 && !p.pedido) gira(false);
 }
 /** Só copia o que já está pronto. É a única coisa que roda enquanto a peça se exibe. */
 let antes = 0, contado = 0;
