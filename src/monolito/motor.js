@@ -34,7 +34,7 @@ const Escultura = (() => {
 precision highp float;precision highp int;
 #define FAM ${fam}
 #define GANHO ${['.75','1.5','.5','1.6','.8','1.1','.75','.42','.34','.5','.55','.6'][fam]}
-uniform vec2 R;uniform vec2 O;uniform float P[16];uniform vec2 G;uniform vec3 LZ,TN,LL,MT;uniform int AA;uniform float AB;out vec4 o;
+uniform vec2 R;uniform vec2 O;uniform float P[16];uniform vec2 G;uniform vec3 LZ,TN,LL,MT;uniform int AA,ZE;uniform float AB;out vec4 o;
 const float PI=3.14159265;
 mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 float cx(vec3 p,vec3 b){vec3 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);}
@@ -130,11 +130,12 @@ vec3 peca(vec3 p){float g=1e3,m=1e3,l=1e3;
 #endif
  return vec3(g,m,l);}
 // AB: 0 = bloco bruto (27 cubos de metal com luz por dentro), 1 = peça aberta. No meio, os cubos se soltam e a peça cresce.
-vec3 mapa(vec3 p){if(AB>.999)return peca(p);
- float k=smoothstep(.22,.95,AB),ab=smoothstep(0.,1.,AB),gp=1.035+ab*.95;vec3 v=vec3(1e3);
- if(k>.02){float z=.12+.88*k;v=peca(p/z)*z;}else v.z=length(p)-.16;
+// A fórmula da peça aparece uma vez só aqui, e a normal é um laço que a placa não desenrola (ZE vale 0): cada cópia a mais multiplica o tempo de montar o programa.
+vec3 mapa(vec3 p){bool cheia=AB>.999;float k=cheia?1.:smoothstep(.22,.95,AB),z=cheia?1.:.12+.88*k;vec3 v=vec3(1e3);
+ if(k>.02)v=peca(p/z)*z;else v.z=length(p)-.16;
+ if(!cheia){float ab=smoothstep(0.,1.,AB),gp=1.035+ab*.95;
  vec3 id=clamp(floor(p/(.62*gp)+.5),-1.,1.),q=p-id*.62*gp;float a=ab*(1.7+dot(id,vec3(.9,1.7,2.3)));q.xy*=rot(a);q.yz*=rot(a*.7);
- float t=.285*(1.-smoothstep(.30,.98,AB));if(t>.004){float c=(cx(q,vec3(t))-.018*(1.-ab))*.82;v.y=min(v.y,c);}
+ float t=.285*(1.-smoothstep(.30,.98,AB));if(t>.004){float c=(cx(q,vec3(t))-.018*(1.-ab))*.82;v.y=min(v.y,c);}}
  return v;}
 vec3 ceu(vec3 d){vec3 c=vec3(.010,.012,.017)+vec3(.02,.025,.034)*smoothstep(-.4,1.,d.y);
  float t=smoothstep(.80,.86,d.y)*smoothstep(.75,.6,abs(d.x));c+=vec3(.95,1.,1.06)*3.2*t*(.25+.75*smoothstep(-.6,.6,d.x))*(.72+.28*smoothstep(.25,.4,abs(fract(d.x*7.)-.5)));
@@ -143,15 +144,16 @@ vec3 ceu(vec3 d){vec3 c=vec3(.010,.012,.017)+vec3(.02,.025,.034)*smoothstep(-.4,
 vec3 filme(float ct,vec3 p){float e=1.2+P[13]*2.6+.35*sin(p.y*2.3+P[13]*9.)+.25*sin(p.x*1.9);vec3 c=.5+.5*cos(6.2832*(e*sqrt(1.-.55*(1.-ct*ct))*vec3(1.,1.19,1.43)));return mix(vec3(1),c*1.5,.28+.62*P[12]);}
 // veios: linhas de luz gravadas no vidro, curvas de nível de um campo ondulado
 float veio(vec3 p){vec3 q=p*(2.2+P[13]*2.4)+P[12]*9.;float f=(sin(q.x+sin(q.y*1.3))+sin(q.y+sin(q.z*1.2))+sin(q.z+sin(q.x*1.1)))*1.6;float d=abs(fract(f)-.5);return smoothstep(.075,.0,d);}
-vec3 nor(vec3 p,int q){vec2 e=vec2(.0009,-.0009);vec3 a=mapa(p+e.xyy),b=mapa(p+e.yyx),c=mapa(p+e.yxy),d=mapa(p+e.xxx);vec4 v=q==0?vec4(a.x,b.x,c.x,d.x):vec4(a.y,b.y,c.y,d.y);return normalize(e.xyy*v.x+e.yyx*v.y+e.yxy*v.z+e.xxx*v.w);}
+vec3 nor(vec3 p,bool vidro){vec3 s=vec3(0);for(int i=ZE;i<4;i++){vec3 e=(vec3(float(((i+3)>>1)&1),float((i>>1)&1),float(i&1))*2.-1.)*.0009,v=mapa(p+e);s+=e*(vidro?v.x:v.y);}return normalize(s);}
 vec3 traco(vec3 ro,vec3 rd){vec3 c=vec3(0),T=vec3(1);float t=0.;bool in_=false;vec3 br=vec3(0),un=vec3(0);int ev=0;
  for(int i=0;i<330;i++){vec3 p=ro+rd*t;float rr=length(p);if(rr>1.95&&dot(p,rd)>0.)break;if(rr>2.){t+=rr-1.94;continue;}
   vec3 m=mapa(p);float dg=in_?-m.x:m.x;float d=min(min(max(dg,0.),m.y),max(m.z,.0025));
   float lz=max(m.z,0.);float bo=smoothstep(1.95,1.2,rr);br+=GANHO*T*mix(LZ,vec3(1,.95,.85),.22*exp(-lz*60.))*d*bo*(.0105/(.0022+lz*lz*3.2)*exp(-lz*3.2)+.10*exp(-rr*rr*3.2));
   if(m.z<.0022&&FAM==11){vec3 q=p*1.2-vec3(.10);vec3 h=abs(q);c+=T*(h.y>h.x&&h.y>h.z?vec3(.92,.47,.07):h.x>h.z?vec3(.34,.125,.008):vec3(.58,.24,.02))*(1.+.35*smoothstep(.2,.28,max(min(h.x,h.y),max(min(h.y,h.z),min(h.z,h.x)))));T*=0.;break;}
   if(m.z<.0022){vec3 q=normalize(p+1e-4);c+=T*(LZ*1.25+vec3(1,.93,.78)*(.10+.55*pow(abs(dot(rd,q)),2.)));T*=.0;break;}
-  if(m.y<.0012){vec3 n=nor(p,1),r=reflect(rd,n);float f=.35+.65*pow(1.-max(dot(-rd,n),0.),5.);vec3 mt=FAM==11?mix(vec3(.62,.64,.70),P[11]<.33?vec3(.62,.64,.70):P[11]<.66?vec3(.16,.17,.2):MT*.8,.85):FAM==10?vec3(.10):FAM==8?MT*.3:MT;if(FAM==11)c+=T*mt*(.012+.34*max(n.y,0.)*(.7+.3*p.x)+.13*max(n.z,0.)*(.8+.4*p.y)+.045*max(n.x,0.))*(.35+.65*smoothstep(-.2,.7,rr))+T*LZ*.5*max(dot(n,-normalize(p-vec3(.083))),0.)/(.5+dot(p-vec3(.083),p-vec3(.083))*7.);c+=T*(ceu(r)*f*mt+LZ*.10*max(dot(n,-normalize(p)),0.)/(.25+rr*rr));T*=0.;break;}
-  if(dg<.0012){vec3 n=nor(p,0);if(in_)n=-n;float ct=max(dot(-rd,n),0.);float F=.04+.96*pow(1.-ct,5.);vec3 r=reflect(rd,n);
+  bool me=m.y<.0012;vec3 n=vec3(0.);if(me||dg<.0012)n=nor(p,!me);
+  if(me){vec3 r=reflect(rd,n);float f=.35+.65*pow(1.-max(dot(-rd,n),0.),5.);vec3 mt=FAM==11?mix(vec3(.62,.64,.70),P[11]<.33?vec3(.62,.64,.70):P[11]<.66?vec3(.16,.17,.2):MT*.8,.85):FAM==10?vec3(.10):FAM==8?MT*.3:MT;if(FAM==11)c+=T*mt*(.012+.34*max(n.y,0.)*(.7+.3*p.x)+.13*max(n.z,0.)*(.8+.4*p.y)+.045*max(n.x,0.))*(.35+.65*smoothstep(-.2,.7,rr))+T*LZ*.5*max(dot(n,-normalize(p-vec3(.083))),0.)/(.5+dot(p-vec3(.083),p-vec3(.083))*7.);c+=T*(ceu(r)*f*mt+LZ*.10*max(dot(n,-normalize(p)),0.)/(.25+rr*rr));T*=0.;break;}
+  if(dg<.0012){if(in_)n=-n;float ct=max(dot(-rd,n),0.);float F=.04+.96*pow(1.-ct,5.);vec3 r=reflect(rd,n);
    un=n;vec3 fi=filme(ct,p);float ar=pow(1.-ct,2.2);float lg=max(dot(in_?-n:n,-normalize(p)),0.);
    if(!in_){
 #if FAM!=11&&FAM!=8
