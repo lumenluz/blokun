@@ -63,6 +63,43 @@ with sync_playwright() as pw:
                 if altura >= 700: p.locator('#cunhos button').first.scroll_into_view_if_needed(); p.locator('#cunhos button').first.click(); expect(p.locator('#metal')).to_contain_text('Plasma', timeout=15000)
                 p.context.close()
 
+    # Placa de mentira: cada desenho custa nada e é contado. Mede o que a página PEDE à placa, em qualquer máquina, com o movimento ligado.
+    PLACA = """(()=>{const W=WebGL2RenderingContext.prototype;globalThis.raios=0;globalThis.copias=0;let n=0;
+      W.drawArrays=function(){raios++;this.clearColor((n=(n+37)%255)/255,.5,.5,1);this.clear(16384)};
+      W.clientWaitSync=()=>0x911A;W.flush=()=>{};
+      W.readPixels=function(){globalThis.espera=(globalThis.espera||0)+1};
+      const d=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(...a){if(this.canvas.id==='peca')copias++;return d.apply(this,a)}})()"""
+    @caso('depois de pronta, a peça se move sem pedir mais nada à placa de vídeo; pausa, arraste e troca de bloco seguem funcionando')
+    def _():
+        ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='no-preference'); ctx.add_init_script(FAKE); ctx.add_init_script(PLACA)
+        p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
+        def conta(ms):
+            a = p.evaluate('[raios,copias]'); p.wait_for_timeout(ms); b = p.evaluate('[raios,copias]'); return b[0] - a[0], b[1] - a[1]
+        def sossega(quando, move=True):
+            for _k in range(40):
+                r, c = conta(1500)
+                if r == 0 and (c > 10) == move: break
+            assert r == 0, f'{quando}: a placa não descansa ({r} desenhos em 1,5 s)'
+            assert (c > 10) == move, f'{quando}: a peça deveria {"se mover" if move else "ficar parada"} ({c} quadros; botão: {p.locator("#girar").get_attribute("aria-label")}; peça: {p.evaluate("document.getElementById(\'peca\').width")})'
+        sossega('ao abrir')
+        assert p.evaluate('globalThis.espera||0') == 0, 'nenhum desenho pode parar a página esperando a placa'
+        p.click('#girar'); sossega('em pausa', False)
+        p.click('#girar'); sossega('de volta do repouso')
+        c = p.locator('#peca').bounding_box(); x, y = c['x'] + c['width'] * .6, c['y'] + c['height'] * .5
+        r0 = p.evaluate('raios'); p.mouse.move(x, y); p.mouse.down(); p.mouse.move(x + 60, y, steps=8); p.wait_for_timeout(200); assert p.evaluate('raios') > r0, 'arrastar gira a peça'; p.mouse.up()
+        sossega('depois do arraste')
+        antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000); sossega('no bloco seguinte')
+        ctx.close()
+
+    @caso('conferir os blocos novos que chegam do relay não para a página')
+    def _():
+        import base64, json
+        novos = [dict(id=f'{k:064x}', pubkey='0' * 64, sig='', kind=4747, created_at=2000000000 + k, tags=[['t', 'blokun-1'], ['d', str(k)]], content=base64.b64encode(bytes([1, k + 1]) + bytes(67) + bytes([0x1f, 0, 0xff, 0xff]) + bytes(200)).decode()) for k in range(24)]
+        ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='reduce'); ctx.add_init_script(f"localStorage.setItem('__relay',{json.dumps(json.dumps(novos))})"); ctx.add_init_script(FAKE); ctx.add_init_script(PLACA)
+        ctx.add_init_script("globalThis.pior=0;addEventListener('load',()=>{let l=performance.now();const f=()=>{const a=performance.now();if(document.getElementById('nome').textContent)pior=Math.max(pior,a-l);l=a;setTimeout(f,5)};f()})")
+        p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); expect(p.locator('#nome')).not_to_be_empty(timeout=30000); p.wait_for_timeout(6000)
+        pior = p.evaluate('pior'); print(f'      maior parada: {pior:.0f} ms'); assert pior < 350, f'a página parou {pior:.0f} ms'; ctx.close()
+
     @caso('as doze formas têm equação, e nenhuma trava a página')
     def _():
         p = pagina('pt-BR', 'pt/exposicao/', 1440, 900); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
