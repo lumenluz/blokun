@@ -45,7 +45,7 @@ const T = {
       ['Is BLUN listed on an exchange?', 'No. It has no market price, and any “BLUN” token on sale is not Blokun.'],
       ['Has the cryptography been audited?', 'Not by a professional firm yet. The code is open under the MIT licence, and anyone can review it.'],
       ['How big is the network?', 'Young and small. Blocks, miners’ rewards and mining power are public in the explorer, and the whole chain can be downloaded.']],
-    canais: 'Official channels', monolitos: 'Monoliths exhibition', codigo: 'Source code', protocolo: 'Protocol', aviso: 'Nothing on this page is an investment offer.',
+    canais: 'Official channels', monolitos: 'Exhibition', codigo: 'Source code', protocolo: 'Protocol', aviso: 'Nothing on this page is an investment offer.',
   },
   pt: {
     html: 'pt-BR', outra: ['/en/', 'en', 'English'],
@@ -69,7 +69,7 @@ const T = {
       ['O BLUN está em alguma corretora?', 'Não. Ele não tem cotação, e qualquer token “BLUN” à venda não é a Blokun.'],
       ['A criptografia foi auditada?', 'Ainda não por uma empresa especializada. O código é aberto, com licença MIT, e qualquer pessoa pode revisar.'],
       ['Qual é o tamanho da rede?', 'Jovem e pequena. Blocos, recompensas e força de mineração são públicos na Transparência, e a cadeia inteira pode ser baixada.']],
-    canais: 'Canais oficiais', monolitos: 'Exposição Monolitos', codigo: 'Código-fonte', protocolo: 'Protocolo', aviso: 'Nada nesta página é oferta de investimento.',
+    canais: 'Canais oficiais', monolitos: 'Exposição', codigo: 'Código-fonte', protocolo: 'Protocolo', aviso: 'Nada nesta página é oferta de investimento.',
   },
 };
 

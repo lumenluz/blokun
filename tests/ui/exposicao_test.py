@@ -1,0 +1,79 @@
+"""Exposição: o menu abre por cima do app, isolado da carteira, e a galeria funciona (build real, Chrome headless).
+Uso: python3 tests/ui/exposicao_test.py   (na raiz; precisa de dist/ gerado por npm run build)"""
+import http.server, os, re, socketserver, sys, threading
+from playwright.sync_api import sync_playwright, expect
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FAKE = open(os.path.join(RAIZ, 'tests/ui/fake-relay.js')).read()
+FOTOS = os.environ.get('FOTOS')
+falhas, oks, erros = [], [], []
+def caso(nome):
+    def deco(f):
+        try: f(); oks.append(nome); print('  ✓', nome)
+        except Exception as e: falhas.append(nome); print('  ✗', nome, '\n   ', (str(e) or repr(e)).splitlines()[0][:400])
+    return deco
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s, *a, **k): super().__init__(*a, directory=os.path.join(RAIZ, 'dist'), **k)
+    def end_headers(s): s.send_header('Access-Control-Allow-Origin', '*'); super().end_headers()  # como o GitHub Pages
+    def log_message(s, *a): pass
+srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), H); srv.daemon_threads = True
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f'http://127.0.0.1:{srv.server_address[1]}/'
+exe = os.environ.get('CHROME', '/usr/bin/google-chrome')
+
+with sync_playwright() as pw:
+    nav = pw.chromium.launch(executable_path=exe if os.path.exists(exe) else None, args=['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+    def pagina(lingua, caminho='index.html', largura=1280, altura=844):
+        ctx = nav.new_context(viewport={'width': largura, 'height': altura}, reduced_motion='reduce'); ctx.add_init_script(FAKE)
+        ctx.add_init_script(f"try{{localStorage.setItem('blokun.language','{lingua}')}}catch{{}}")
+        p = ctx.new_page(); # o relay de mentira dos testes tenta usar localStorage até dentro do quadro isolado; a recusa é esperada
+        p.on('pageerror', lambda e: 'sandboxed and lacks' in str(e) or erros.append(str(e))); p.goto(BASE + caminho); return p
+    def foto(p, nome):
+        if FOTOS: p.screenshot(path=os.path.join(FOTOS, nome + '.png'))
+
+    for lingua, largura, quadro in (('pt-BR', 1280, 'pt/exposicao/'), ('en', 390, 'en/exhibition/')):
+        @caso(f'menu Exposição abaixo da pool, abre e fecha sem tocar na carteira · {lingua} {largura}px')
+        def _():
+            p = pagina(lingua, largura=largura); p.wait_for_timeout(1200); p.locator('button', has_text=re.compile('Criar carteira nova|Create (a )?new wallet', re.I)).first.click(timeout=15000); p.wait_for_timeout(1200)
+            for _k in range(2):
+                for d in '123456': p.keyboard.press(d)
+                p.wait_for_timeout(1500)
+            p.locator('button', has_text=re.compile('Anotei no papel|wrote|paper', re.I)).last.click(timeout=15000)
+            p.get_by_role('button', name='Fechar carteira' if lingua == 'pt-BR' else 'Close wallet').click(timeout=15000)
+            b, pool = p.locator('.main-expo'), p.locator('.main-pool'); expect(b).to_be_visible(timeout=20000)
+            assert b.bounding_box()['y'] > pool.bounding_box()['y'], 'fica abaixo da pool'; foto(p, f'menu-{largura}')
+            b.click(); f = p.frame_locator('.expo-quadro'); expect(f.locator('#nome')).not_to_be_empty(timeout=30000); p.wait_for_timeout(3000); foto(p, f'dentro-{largura}')
+            q = next(x for x in p.frames if x.url.endswith(quadro))
+            assert q.evaluate("()=>{try{localStorage.length;return 'leu'}catch(e){return e.name}}") == 'SecurityError', 'o quadro não lê a carteira'
+            assert q.evaluate("()=>{try{return 'leu '+parent.document.title}catch(e){return e.name}}") == 'SecurityError', 'o quadro não alcança o app'
+            p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); p.context.close()
+
+    for lingua, caminho in (('pt-BR', 'pt/exposicao/'), ('en', 'en/exhibition/')):
+        for largura, altura in ((1440, 900), (1280, 640), (390, 844), (320, 640)):
+            @caso(f'galeria abre, confere, mostra os números e anda na cadeia · {lingua} {largura}x{altura}')
+            def _():
+                p = pagina(lingua, caminho, largura, altura); expect(p.locator('#nome')).not_to_be_empty(timeout=30000); p.wait_for_timeout(1500); foto(p, f'galeria-{lingua}-{largura}')
+                assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'estoura a largura'
+                fim = p.locator('.a').bounding_box(); topo = p.locator('.trilho').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os botões passam por cima da linha do tempo'
+                p.click('#verificar'); expect(p.locator('#prova.ok')).to_be_visible(timeout=20000)
+                p.click('#numeros'); expect(p.locator('#contas dd')).to_have_count(5, timeout=10000); expect(p.locator('#contas dd').last).not_to_be_empty(); p.wait_for_timeout(1500); foto(p, f'numeros-{lingua}-{largura}')
+                fim = p.locator('.a').bounding_box(); assert fim['y'] + fim['height'] <= topo['y'] + 2, 'os números empurram os botões para cima da linha do tempo'
+                p.click('#numeros'); antes = p.locator('#metal').inner_text(); p.click('#depois'); expect(p.locator('#metal')).not_to_have_text(antes, timeout=15000)
+                p.focus('#linha'); p.keyboard.press('End'); expect(p.locator('#cena.vazia')).to_be_visible(timeout=15000); expect(p.locator('#verificar')).to_be_hidden()
+                if altura >= 700: p.locator('#cunhos button').first.scroll_into_view_if_needed(); p.locator('#cunhos button').first.click(); expect(p.locator('#metal')).to_contain_text('Plasma', timeout=15000)
+                p.context.close()
+
+    @caso('as doze formas têm equação, e nenhuma trava a página')
+    def _():
+        p = pagina('pt-BR', 'pt/exposicao/', 1440, 900); expect(p.locator('#nome')).not_to_be_empty(timeout=30000)
+        for f in p.evaluate("Object.values(MELHOR)"):
+            p.evaluate("h=>{document.querySelector('#linha').dispatchEvent(new CustomEvent('ir',{detail:h}))}", f)
+            expect(p.locator('#linha')).to_have_attribute('aria-valuenow', str(f), timeout=20000)
+            if p.locator('#contas').is_hidden(): p.click('#numeros')
+            expect(p.locator('#contas dd').last).not_to_be_empty(timeout=10000); t = p.locator('#contas dd').last.inner_text(); assert 'NaN' not in t and 'undefined' not in t, t
+            print('     ', p.locator('#contas dd').nth(2).inner_text(), '|', t.replace('\n', ' ; '))
+        p.context.close()
+    nav.close()
+
+if erros: falhas.append('erros'); print('  ✗ erros na página:', *erros[:5], sep='\n    ')
+print(f'\n{len(oks)} ok, {len(falhas)} falha(s)'); sys.exit(1 if falhas else 0)

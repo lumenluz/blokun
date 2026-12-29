@@ -22,6 +22,6 @@ const Achador = (() => {
     return endereco(lista[2], lista.slice(3, 35));
   }
   const curto = (a) => a.slice(0, 9) + '…' + a.slice(-5);
-  return { dono, curto };
+  return { dono, endereco, curto };
 })();
 

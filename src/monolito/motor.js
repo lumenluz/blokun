@@ -17,13 +17,13 @@ const Escultura = (() => {
   }
   function ler(seed, forcada = null) {
     const r = fonte(seed); for (let i = 0; i < 12; i++) r();
-    let n = Math.floor(r() * 10000), familia = 0; while (n >= FORMAS[familia][1]) n -= FORMAS[familia++][1];
+    const sorteio = Math.floor(r() * 10000); let n = sorteio, familia = 0; while (n >= FORMAS[familia][1]) n -= FORMAS[familia++][1];
     if (forcada !== null) familia = forcada;
     const h = r(), puro = r(), escuro = r() < .16, mitica = familia === 11;
     const luz = mitica ? [1, .62, .16] : mistura(matiz(h), [1, .93, .82], puro < .1 ? .8 : puro * .22);
     const vidro = escuro ? [.3, .31, .35] : mistura([.96, .97, .98], luz.map((v) => Math.min(1, v)), .09), lado = matiz((h + .38 + r() * .24) % 1);
     const cor = '#' + luz.map((v) => Math.round(255 * Math.min(1, v) ** (1 / 2.2)).toString(16).padStart(2, '0')).join('').toUpperCase();
-    return { familia, nome: FORMAS[familia][0], nivel: FORMAS[familia][2], chance: FORMAS[familia][1], luz, vidro, lado, cor, p: Array.from({ length: 16 }, () => r()), giro: mitica ? [.6155, .7854] : [.32 + r() * .42, r() * 6.2832] };
+    return { familia, sorteio, nome: FORMAS[familia][0], nivel: FORMAS[familia][2], chance: FORMAS[familia][1], luz, vidro, lado, cor, p: Array.from({ length: 16 }, () => r()), giro: mitica ? [.6155, .7854] : [.32 + r() * .42, r() * 6.2832] };
   }
   // Cunhagem: a força da prova de trabalho. Prova k vezes mais forte que o exigido acontece em 1 de cada k blocos,
   // e não há como fingir: só gastando k vezes mais trabalho.
@@ -34,7 +34,7 @@ const Escultura = (() => {
 precision highp float;precision highp int;
 #define FAM ${fam}
 #define GANHO ${['.75','1.5','.5','1.6','.8','1.1','.75','.42','.34','.5','.55','.6'][fam]}
-uniform vec2 R;uniform vec2 O;uniform float P[16];uniform vec2 G;uniform vec3 LZ,TN,LL,MT;uniform int AA;out vec4 o;
+uniform vec2 R;uniform vec2 O;uniform float P[16];uniform vec2 G;uniform vec3 LZ,TN,LL,MT;uniform int AA;uniform float AB;out vec4 o;
 const float PI=3.14159265;
 mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 float cx(vec3 p,vec3 b){vec3 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);}
@@ -45,7 +45,7 @@ float hexp(vec3 p,float r,float h,float t){p.y-=0.;vec3 q=abs(p);float d=max(q.x
 float sm(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
 vec3 ico(vec3 p){const vec3 n=vec3(-.809017,-.5,.309017);p=abs(p);p-=2.*min(0.,dot(p,n))*n;p.xy=abs(p.xy);p-=2.*min(0.,dot(p,n))*n;p.xy=abs(p.xy);p-=2.*min(0.,dot(p,n))*n;return p;}
 // x = vidro, y = metal/obsidiana, z = luz
-vec3 mapa(vec3 p){float g=1e3,m=1e3,l=1e3;
+vec3 peca(vec3 p){float g=1e3,m=1e3,l=1e3;
 #if FAM==0
  float e=.045+P[0]*.05,b=.92;vec3 q=abs(p);if(q.x<q.y)q.xy=q.yx;if(q.y<q.z)q.yz=q.zy;if(q.x<q.y)q.xy=q.yx;
  g=mold(p,b,e)-.012;float t=.3+P[1]*.45,u=.25+P[2]*.6;
@@ -97,6 +97,13 @@ vec3 mapa(vec3 p){float g=1e3,m=1e3,l=1e3;
  float d=(r-R);g=(abs(d)-.03)*.30;float rib=abs(sin(n*ph*(1.+floor(P[5]*2.))+P[6]*8.*cos(th)));if(P[7]>.4)g=max(g,(.32-rib)*.12);m=1e3;l=length(p)-.2;l=min(l,(abs(d)+rib*.25-.003)*.30);
 #endif
  return vec3(g,m,l);}
+// AB: 0 = bloco bruto (27 cubos de metal com luz por dentro), 1 = peça aberta. No meio, os cubos se soltam e a peça cresce.
+vec3 mapa(vec3 p){if(AB>.999)return peca(p);
+ float k=smoothstep(.22,.95,AB),ab=smoothstep(0.,1.,AB),gp=1.035+ab*.95;vec3 v=vec3(1e3);
+ if(k>.02){float z=.12+.88*k;v=peca(p/z)*z;}else v.z=length(p)-.16;
+ vec3 id=clamp(floor(p/(.62*gp)+.5),-1.,1.),q=p-id*.62*gp;float a=ab*(1.7+dot(id,vec3(.9,1.7,2.3)));q.xy*=rot(a);q.yz*=rot(a*.7);
+ float t=.285*(1.-smoothstep(.30,.98,AB));if(t>.004){float c=(cx(q,vec3(t))-.018*(1.-ab))*.82;v.y=min(v.y,c);}
+ return v;}
 vec3 ceu(vec3 d){vec3 c=vec3(.010,.012,.017)+vec3(.02,.025,.034)*smoothstep(-.4,1.,d.y);
  float t=smoothstep(.80,.86,d.y)*smoothstep(.75,.6,abs(d.x));c+=vec3(.95,1.,1.06)*3.2*t*(.25+.75*smoothstep(-.6,.6,d.x))*(.72+.28*smoothstep(.25,.4,abs(fract(d.x*7.)-.5)));
  float e=smoothstep(.72,.80,-d.x)*smoothstep(.62,.5,abs(d.y-.1));c+=mix(LL,vec3(1),.16*smoothstep(.0,.5,d.y))*3.*e*smoothstep(-.5,.55,d.y)*(.7+.3*smoothstep(.2,.36,abs(fract(d.y*9.)-.5)));float r=smoothstep(.70,.78,d.x)*smoothstep(.55,.45,abs(d.y));c+=mix(LZ,vec3(1,.9,.75),.45)*2.9*r*smoothstep(.55,-.5,d.y);
@@ -148,12 +155,12 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
     return progs[f] = p;
   }
   /** Desenha em faixas, para o aparelho não travar. Devolve o canvas do motor. */
-  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, faixas = 16, parar = () => false } = {}) {
+  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, abre = 1, faixas = 16, parar = () => false } = {}) {
     motor(); if (cv.width !== L || cv.height !== A) { cv.width = L; cv.height = A; }
     const p = programa(e.familia), u = (n) => gl.getUniformLocation(p, n);
     gl.viewport(0, 0, L, A); gl.useProgram(p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.uniform2f(u('R'), L, A); gl.uniform2f(u('O'), 0, 0); gl.uniform1fv(u('P'), new Float32Array(e.p)); gl.uniform2f(u('G'), Math.max(-1.3, Math.min(1.3, e.giro[0] + sobe)), e.giro[1] + giro);
-    gl.uniform3fv(u('LZ'), e.luz); gl.uniform3fv(u('TN'), e.vidro); gl.uniform3fv(u('LL'), e.lado); gl.uniform3fv(u('MT'), e.metal || [1, .89, .73]); gl.uniform1i(u('AA'), aa);
+    gl.uniform3fv(u('LZ'), e.luz); gl.uniform3fv(u('TN'), e.vidro); gl.uniform3fv(u('LL'), e.lado); gl.uniform3fv(u('MT'), e.metal || [1, .89, .73]); gl.uniform1i(u('AA'), aa); gl.uniform1f(u('AB'), abre);
     gl.enable(gl.SCISSOR_TEST);
     for (let i = 0; i < faixas; i++) { if (parar()) return null; const y = Math.floor(A * i / faixas); gl.scissor(0, y, L, Math.ceil(A / faixas) + 1); gl.drawArrays(gl.TRIANGLES, 0, 3); if (faixas > 1) { gl.finish(); await new Promise((r) => setTimeout(r)); } }
     return cv;

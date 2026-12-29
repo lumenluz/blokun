@@ -218,6 +218,8 @@ export const zhHansTranslations = [
   ["Pool de mineração","矿池"],
   ["Minerar na pool","在矿池中挖矿"],
   ["Fechar pool","关闭矿池"],
+  ["Exposição","展览"],
+  ["Fechar exposição","关闭展览"],
   ["sua força","您的算力"],
   ["força da pool","矿池算力"],
   ["suas partes (6 h)","您的份额（6 小时）"],

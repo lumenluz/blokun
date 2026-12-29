@@ -218,6 +218,8 @@ export const translations = [
   ["Pool de mineração", "Mining pool", "Pool de minería"],
   ["Minerar na pool", "Mine in the pool", "Minerar en el pool"],
   ["Fechar pool", "Close pool", "Cerrar el pool"],
+  ["Exposição", "Exhibition", "Exposición"],
+  ["Fechar exposição", "Close exhibition", "Cerrar la exposición"],
   ["sua força", "your hash rate", "tu potencia"],
   ["força da pool", "pool hash rate", "potencia del pool"],
   ["suas partes (6 h)", "your shares (6 h)", "tus participaciones (6 h)"],
