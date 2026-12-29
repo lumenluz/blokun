@@ -142,18 +142,18 @@ async function mostrar(h, rapido) {
 function equacao({ familia, p }) {
   const n = (v, c = 3) => v.toLocaleString(X.local, { minimumFractionDigits: c, maximumFractionDigits: c }), i = Math.floor;
   return [
-    () => `max(|x|, |y|, |z|) = 0${X.v}92\n${X.eq.aresta} = ${n(.045 + p[0] * .05)}`,
+    () => { const S = [[1, 1, 1], [.6, 1.28, .6], [.98, 1.2, .44], [1.16, .6, 1.16], [.7 + p[3] * .45, .75 + p[4] * .5, .7 + p[5] * .45]][i(p[10] * 5)]; return `max(|x|/${n(S[0], 2)}, |y|/${n(S[1], 2)}, |z|/${n(S[2], 2)}) = 0${X.v}92\n${X.eq.aresta} = ${n(.04 + p[0] * .06)}`; },
     () => { const w = i(p[4] * 4), g = 'sin x·cos y + sin y·cos z + sin z·cos x'; return `|${[g, 'cos x + cos y + cos z', 'sin x·sin y·sin z + sin x·cos y·cos z\n+ cos x·sin y·cos z + cos x·cos y·sin z', g + '\n+ ½ sin 2x·sin 2y'][w]}| < ${n(.16 + p[6] * .2)}\n(x, y, z) = ${n(3.4 + p[0] * 3.2)} · p + φ`; },
     () => { const a = 2 + i(p[0] * 4); let k = a + 1 + i(p[1] * 3); if (a % 2 === 0 && k % 2 === 0) k++; if (a === 3 && k === 6) k = 7; const r = n(.36 + p[2] * .08); return `R(θ) = 0${X.v}82 + ${r}·cos(${k}θ/${a})\ny(θ) = ${r}·sin(${k}θ/${a})`; },
     () => `d₀ = ${[`max(|x|, |y|, |z|) − 0${X.v}95`, `|x| + |y| + |z| − 1${X.v}75`, `‖p‖ − 1${X.v}22`][i(p[0] * 3)]}\ndᵢ₊₁ = max(dᵢ, −${X.eq.corte}(3ⁱp) / 3ⁱ⁺¹),  i = 0, 1, 2`,
-    () => `p ← p − 2·min(0, p·n)·n\nn = (−φ/2, −1/2, 1/(2φ)),  φ = 1${X.v}618034\n${X.eq.raio} = ${n(.75 + p[0] * .6)}`,
+    () => `${[`p ← p − 2·min(0, p·n)·n\nn = (−φ/2, −1/2, 1/(2φ)),  φ = 1${X.v}618034`, 'p ← |p|,  z ≥ y ≥ x', `θ ← θ mod 2π/${4 + i(p[0] * 9)}`][i(p[10] * 3)]}\n${X.eq.raio} = ${n(.8 + p[0] * .65)}`,
     () => `θ(y) = ${n((p[1] - .5) * 4.5)} · y\n${3 + i(p[0] * 5)} ${X.eq.lados}, ${6 + i(p[2] * 8)} ${X.eq.andares}`,
-    () => `θᵢ = i · 2${X.v}39996 + ${n(p[0] * 6.28)},  i = 0 … 11\n${X.eq.aureo}`,
+    () => { const N = 5 + i(p[7] * 7.99); return p[6] < .8 ? `θᵢ = i · 2${X.v}39996 + ${n(p[0] * 6.28)},  i = 0 … ${N - 1}\n${X.eq.aureo}` : `θᵢ = 2π · i/${N},  i = 0 … ${N - 1}`; },
     () => { const N = 4 + i(p[0] * 3); return `rᵢ = 1${X.v}3 − 0${X.v}92 · i/${N},  i = 0 … ${N - 1}\n${X.eq.giro} = ${n(.5 + p[2] * .9)} · i`; },
-    () => `Lᵢ₊₁ = Lᵢ / ${n(1.32 + p[1] * .22)}\n${3 + i(p[2] * 3)} ${X.eq.ramos}, ${n(.42 + p[0] * .35)} rad, ${5 + i(p[4] * 1.99)} ${X.eq.niveis}`,
+    () => { const r = 2 + i(p[2] * 4); return `Lᵢ₊₁ = Lᵢ · 0${X.v}97 / ${n(1.28 + p[1] * .34)}\n${r} ${X.eq.ramos}, ${n(.3 + p[0] * p[0] * .8)} rad, ${r < 3 ? 7 : 5 + i(p[4] * 1.99)} ${X.eq.niveis}`; },
     () => { const a = 3 + i(p[0] * 7), k = 1 + i(p[1] * 4); return `w = ½ + ½·cos(${a}φ + ${n(p[2] * 6)}·sin ${k > 1 ? k : ''}θ)\nv = ½ + ½·cos(${2 * k}θ + ${n(p[3] * 6)})\nr = 0${X.v}6 + 0${X.v}6·w^${n(.8 + p[4] * 1.2)}·(0${X.v}35 + 0${X.v}65·sin θ)·(0${X.v}6 + 0${X.v}4·v)`; },
-    () => `‖p‖ = 0${X.v}46\nrᵢ = 0${X.v}6 + ${n(.036 + p[2] * .02)} · (i + ½)`,
-    () => `max(|x|, |y|, |z|) = 0${X.v}93\n− max(|x−a|, |y−a|, |z−a|) < 0${X.v}60,  a = 0${X.v}52`][familia]();
+    () => { const R = .26 + p[8] * .3, v = p[7] > .35 ? i(p[3] * 4) : 0; return `‖p‖ = ${n(R)}\nrᵢ = ${n(R + .08 + p[4] * .12)} + ${n(.03 + p[2] * .035)} · (i + ½${v ? ` + ${v}θ/2π` : ''})`; },
+    () => `max(|x|, |y|, |z|) = 0${X.v}93\n− max(|x−a|, |y−a|, |z−a|) < 0${X.v}60,  a = ${n(p[2] < .25 || p[2] >= .5 ? .5 + p[3] * .16 : .62)}`][familia]();
 }
 let escrita = 0;
 async function contas() {
