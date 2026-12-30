@@ -13,13 +13,14 @@ const meta = (html, nome) => html.match(new RegExp(`<meta (?:name|property)="${n
 const local = (url) => (assert.ok(url?.startsWith('https://blokun.org/'), `endereço completo: ${url}`), url.slice(19));
 
 const casos = [['index.html', 'https://blokun.org/', 60], ['en/index.html', 'https://blokun.org/en/', 1500], ['pt/index.html', 'https://blokun.org/pt/', 1500],
-  ['en/exhibition/index.html', 'https://blokun.org/en/exhibition/', 1200], ['pt/exposicao/index.html', 'https://blokun.org/pt/exposicao/', 1200]];
+  ['en/exhibition/index.html', 'https://blokun.org/en/exhibition/', 1200], ['pt/exposicao/index.html', 'https://blokun.org/pt/exposicao/', 1200],
+  ['en/bluncard/index.html', 'https://blokun.org/en/bluncard/', 1200], ['pt/bluncard/index.html', 'https://blokun.org/pt/bluncard/', 1200]];
 for (const [arquivo, endereco, minimo] of casos) {
   const html = lido(arquivo), t = texto(html);
   assert.ok(t.length >= minimo, `${arquivo}: o buscador recebe ${t.length} letras de texto, precisa de ${minimo}`);
   assert.equal((html.match(/<h1\b/g) || []).length, 1, `${arquivo}: um título principal`);
   assert.equal(html.match(/<link rel="canonical" href="([^"]+)"/)?.[1], endereco);
-  for (const [lingua, url] of /exposicao|exhibition/.test(arquivo) ? [['en', 'en/exhibition/'], ['pt', 'pt/exposicao/'], ['x-default', 'en/exhibition/']] : [['en', 'en/'], ['pt', 'pt/'], ['x-default', '']])
+  for (const [lingua, url] of /bluncard/.test(arquivo) ? [['en', 'en/bluncard/'], ['pt', 'pt/bluncard/'], ['x-default', 'en/bluncard/']] : /exposicao|exhibition/.test(arquivo) ? [['en', 'en/exhibition/'], ['pt', 'pt/exposicao/'], ['x-default', 'en/exhibition/']] : [['en', 'en/'], ['pt', 'pt/'], ['x-default', '']])
     assert.ok(html.includes(`<link rel="alternate" hreflang="${lingua}" href="https://blokun.org/${url}" />`), `${arquivo}: ${lingua}`);
   assert.ok(meta(html, 'description').length <= 165, `${arquivo}: descrição curta`);
   // WhatsApp, Telegram e X leem só o começo da página.

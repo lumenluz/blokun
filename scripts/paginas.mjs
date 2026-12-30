@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { logoSVG } from '../src/ui/brand.js';
 import { monolitos, MONOLITOS } from './monolitos.mjs';
+import { BLUNCARD, bluncard } from './bluncard.mjs';
 
 const SITE = 'https://blokun.org/';
 const REPO = 'https://github.com/lumenluz/blokun';
@@ -124,7 +125,7 @@ ${etiquetas({ url, lingua: cod, titulo: t.titulo, descricao: t.descricao, imagem
 <section class="c d"><div><h2>${t.porque}</h2>${t.porqueP.map((p) => `<p>${p}</p>`).join('')}</div><div><h2>${t.justo}</h2>${t.justoP.map((p) => `<p>${p}</p>`).join('')}</div></section>
 <section class="c"><h2>${t.perguntas}</h2><dl class="q">${pares(t.faq)}</dl></section>
 </main>
-<footer><div class="c"><nav aria-label="${t.canais}"><a href="/${MONOLITOS[cod].caminho}">${t.monolitos}</a><a href="${REPO}">${t.codigo}</a><a href="${REPO}/blob/main/docs/PROTOCOL.md">${t.protocolo}</a><a href="https://t.me/blokunorg">Telegram</a><a href="https://x.com/blokunorg">X</a></nav><p>${t.canais}: blokun.org · @blokunorg · github.com/lumenluz/blokun</p><p>${t.aviso}</p></div></footer>
+<footer><div class="c"><nav aria-label="${t.canais}"><a href="/${MONOLITOS[cod].caminho}">${t.monolitos}</a><a href="/${BLUNCARD[cod].caminho}">Bluncard</a><a href="${REPO}">${t.codigo}</a><a href="${REPO}/blob/main/docs/PROTOCOL.md">${t.protocolo}</a><a href="https://t.me/blokunorg">Telegram</a><a href="https://x.com/blokunorg">X</a></nav><p>${t.canais}: blokun.org · @blokunorg · github.com/lumenluz/blokun</p><p>${t.aviso}</p></div></footer>
 </body>
 </html>
 `;
@@ -134,7 +135,7 @@ export const ETIQUETAS_INICIO = etiquetas({ url: SITE, lingua: 'en', titulo: T.e
 
 /** Arquivos que acompanham o app em blokun.org: caminho → conteúdo. */
 export function paginas() {
-  const grupos = [{ en: 'en/', pt: 'pt/', 'x-default': '' }, { en: MONOLITOS.en.caminho, pt: MONOLITOS.pt.caminho, 'x-default': MONOLITOS.en.caminho }];
+  const grupos = [{ en: 'en/', pt: 'pt/', 'x-default': '' }, { en: MONOLITOS.en.caminho, pt: MONOLITOS.pt.caminho, 'x-default': MONOLITOS.en.caminho }, { en: BLUNCARD.en.caminho, pt: BLUNCARD.pt.caminho, 'x-default': BLUNCARD.en.caminho }];
   const mapa = grupos.flatMap((g) => [...new Set([g['x-default'], g.en, g.pt])].map((u) => `<url><loc>${SITE}${u}</loc>${Object.entries(g).map(([l, v]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${SITE}${v}"/>`).join('')}</url>`));
   const saida = new Map();
   for (const cod of Object.keys(T)) {
@@ -145,5 +146,6 @@ export function paginas() {
   saida.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${mapa.join('\n')}\n</urlset>\n`);
   saida.set('robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
   for (const [nome, conteudo] of monolitos(etiquetas)) saida.set(nome, conteudo);
+  for (const [nome, conteudo] of bluncard(etiquetas)) saida.set(nome, conteudo);
   return saida;
 }

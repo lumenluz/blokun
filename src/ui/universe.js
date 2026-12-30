@@ -7,6 +7,7 @@ import { projectAddressesPanel, projectRecipients } from './project-addresses.js
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
+import { ligaBluncard } from './bluncard-moldura.js';
 import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
 import { desenharMarca } from './brand-hero.js';
@@ -198,18 +199,22 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   // ela não enxerga a carteira, e a mineração continua por baixo.
   const expoLigada=chain.net.id==='blokun-1'&&/^https?:$/.test(location.protocol);
   let expo=null;
-  function toggleExpo(open=!expo){
-    if(!open){if(!expo)return;expo.remove();expo=null;expoBtn.setAttribute('aria-expanded','false');expoBtn.focus({preventScroll:true});return;}
+  const fechaExpo=()=>{if(!expo)return;const {janela,botao,solta}=expo;expo=null;solta?.();janela.remove();botao.setAttribute('aria-expanded','false');botao.focus({preventScroll:true});};
+  function abreExpo(botao,nome,textoFechar,pt,en,liga){
     if(expo)return;
     closeWallet();togglePool(false);
-    const quadro=h('iframe',{class:'expo-quadro',title:'Blokun Art',src:language().startsWith('pt')?'pt/exposicao/':'en/exhibition/',sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
-    const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t('Fechar Blokun Art'),onclick:()=>toggleExpo(false)},materialIcon('close',22));
-    expo=h('section',{class:'universe-expo',role:'dialog','aria-modal':'true','aria-label':'Blokun Art',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();toggleExpo(false);}}},quadro,fechar);
-    root.append(expo);expoBtn.setAttribute('aria-expanded','true');fechar.focus({preventScroll:true});
+    const quadro=h('iframe',{class:'expo-quadro',title:nome,src:language().startsWith('pt')?pt:en,sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
+    const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t(textoFechar),onclick:fechaExpo},materialIcon('close',22));
+    const janela=h('section',{class:'universe-expo'+(liga?' expo-jogo':''),role:'dialog','aria-modal':'true','aria-label':nome,onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();fechaExpo();}}},quadro,fechar);
+    expo={janela,botao,solta:liga?.(quadro)};
+    root.append(janela);botao.setAttribute('aria-expanded','true');fechar.focus({preventScroll:true});
   }
-  const expoBtn=h('button',{type:'button',class:'material-command main-expo','aria-label':'Blokun Art','aria-expanded':'false',title:'Blokun Art',hidden:!expoLigada,onclick:()=>toggleExpo()},materialIcon('gem',27));
-  cleanup.add(()=>toggleExpo(false));
-  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn);
+  const botaoExpo=(nome,classe,icone,abre)=>{const b=h('button',{type:'button',class:'material-command '+classe,'aria-label':nome,'aria-expanded':'false',title:nome,hidden:!expoLigada,onclick:()=>abre(b)},materialIcon(icone,27));return b;};
+  const expoBtn=botaoExpo('Blokun Art','main-expo','gem',b=>abreExpo(b,'Blokun Art','Fechar Blokun Art','pt/exposicao/','en/exhibition/'));
+  // O saldo de treino do jogo fica com o app: a moldura não tem armazenamento próprio.
+  const jogoBtn=botaoExpo('Bluncard','main-jogo','cards',b=>abreExpo(b,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',ligaBluncard));
+  cleanup.add(fechaExpo);
+  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn,jogoBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});

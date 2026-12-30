@@ -2,9 +2,9 @@ name: Telas em navegador
 on:
   push:
     branches: [main]
-    paths: ['src/ui/**', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
+    paths: ['src/ui/**', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
   pull_request:
-    paths: ['src/ui/**', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
+    paths: ['src/ui/**', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,3 +22,19 @@ jobs:
       - run: python3 tests/ui/network_ui_test.py
       - run: python3 tests/ui/mercado_fora_test.py
       - run: python3 tests/ui/exposicao_test.py
+  bluncard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        caso: ['menu', 'página', 'dois']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm run build
+      - run: pip install playwright==1.63.0
+      - run: python3 tests/ui/bluncard_test.py
+        env:
+          CASO: ${{ matrix.caso }}
