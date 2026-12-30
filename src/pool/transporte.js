@@ -6,6 +6,7 @@ import { toHex, toBase64, fromBase64 } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
 import { makeEvent } from '../transport/nostr.js';
 import { REGRA_POOL } from './regra.js';
+import { KIND_PROVA } from './prova.js';
 
 export const KIND_PARTE = 4749;
 export const KIND_LISTA = 4750;
@@ -38,8 +39,9 @@ export class PoolRelay {
    * @param {Uint8Array} o.sk         chave Nostr (só assina o envelope; não tem relação com as moedas)
    * @param {string} o.tag            rede (ex.: 'blokun-1')
    */
-  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {}, regra = REGRA_POOL }) {
-    Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar, regra });
+  constructor({ cadeia, sk, tag, relays = POOL_RELAYS, WebSocketImpl = globalThis.WebSocket, aoMudar = () => {}, regra = REGRA_POOL, guarda = null, insistir = 30_000 }) {
+    Object.assign(this, { cadeia, sk, tag, relays, WS: WebSocketImpl, aoMudar, regra, guarda, insistir });
+    this.provas = new Map((guarda?.get('pool.provas') ?? []).map((ev) => [ev.id, ev])); // minhas provas de bloco achado que o relay ainda não confirmou
     this.conns = new Map();
     this.fila = [];                 // eventos esperando conexão
     this.recebidas = 0;
@@ -143,12 +145,13 @@ export class PoolRelay {
         p.tentativas++; p.em = agora; this._enviar(p.ev);
       }
     }, 5000);
+    this.timerProvas = setInterval(() => this._enviarProvas(), this.insistir);
     for (const url of this.relays) this._conectar(url, 0);
   }
 
   stop() {
     this.rodando = false;
-    clearInterval(this.timerReenvio);
+    clearInterval(this.timerReenvio); clearInterval(this.timerProvas);
     for (const c of this.conns.values()) {
       clearTimeout(c.timerVivo);
       for (const pedido of c.pedidos.values()) pedido.falhar(new Error('Sincronização da pool encerrada.'));
@@ -172,6 +175,7 @@ export class PoolRelay {
       // com mais de um relay, o que estava na fila só foi para o primeiro que abriu: as listas
       // deste aparelho vão para cada relay que conecta (repetir não faz mal, o relay ignora a cópia)
       for (const lista of this.minhasListas) { try { ws.send(JSON.stringify(['EVENT', lista])); } catch { /* */ } }
+      this._enviarProvas();
       void this._sincronizar(c).catch(() => this._derrubar(c));
       this.aoMudar();
     };
@@ -318,6 +322,7 @@ export class PoolRelay {
       const ok = msg[2] === true || String(msg[3] || '').startsWith('duplicate');
       const motivo = String(msg[3] || '');
       const desconhecida = motivo.includes('anterior desconhecida');
+      if (this.provas.has(sub)) { if (ok || /^(invalid|blocked: bloco anterior)/.test(motivo)) { this.provas.delete(sub); this._guardarProvas(); } return; }
       // parte minha que este relay não guardou (mesmo que o outro já tenha confirmado): cura este relay
       if (!ok && desconhecida && !this.pendentes.has(sub) && this.minhasRecentes.has(sub)) { this._curar(c, this.minhasRecentes.get(sub)); return; }
       if (!this.pendentes.has(sub)) return;
@@ -362,6 +367,18 @@ export class PoolRelay {
     for (const c of this.conns.values()) if (c.ws.readyState === 1) { try { c.ws.send(JSON.stringify(['EVENT', ev])); foi = true; } catch { /* */ } }
     if (!foi) this.fila.push(ev);
   }
+
+  /**
+   * Guarda a prova de um bloco achado por este aparelho e insiste até o relay confirmar, mesmo depois de fechar e abrir o
+   * programa. Se o bloco sair da cadeia, o relay nunca a aceita: por isso só as 300 últimas ficam.
+   */
+  async publicarProva(bytes, hex, altura) {
+    const ev = await makeEvent(this.sk, KIND_PROVA, [['t', this.tag], ['x', hex], ['h', String(altura)]], toBase64(bytes));
+    this.provas.set(ev.id, ev); while (this.provas.size > 300) this.provas.delete(this.provas.keys().next().value);
+    this._guardarProvas(); this._enviarProvas();
+  }
+  _guardarProvas() { this.guarda?.set('pool.provas', [...this.provas.values()]); }
+  _enviarProvas() { for (const c of this.conns.values()) if (this._ativa(c)) for (const ev of [...this.provas.values()].slice(-20)) { try { c.ws.send(JSON.stringify(['EVENT', ev])); } catch { /* volta no próximo turno */ } } }
 
   /** Publica a lista de endereços do minerador (uma vez; repetir não faz mal). */
   async publicarLista(bytes) {

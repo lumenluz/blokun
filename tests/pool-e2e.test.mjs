@@ -9,8 +9,10 @@ import { createHash } from 'node:crypto';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { NETWORKS } from '../src/core/params.js';
 import { hashMeetsTarget, powHash, decodeBlock } from '../src/core/block.js';
-import { toHex } from '../src/core/bytes.js';
+import { fromBase64, toBase64, toHex } from '../src/core/bytes.js';
 import { addressToText } from '../src/core/address.js';
+import { donoPelaProva, KIND_PROVA } from '../src/pool/prova.js';
+import { makeEvent } from '../src/transport/nostr.js';
 import { PoolSessao } from '../src/pool/sessao.js';
 import { impressaoLista, chaveEnd } from '../src/pool/rede.js';
 
@@ -82,6 +84,12 @@ try {
   for (let i = 0; i < 50 && A.relay.confirmadas < partes; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(A.relay.confirmadas, partes, 'todas as partes confirmadas pelo relay');
   assert.equal(A.relay.pendentes.size, 0);
+  // prova de quem achou: espera o bloco chegar ao relay, e então sai da memória de A
+  assert.equal(A.relay.provas.size, blocos); { const ws = new WebSocket(`ws://127.0.0.1:${PORT}`); await new Promise((r) => (ws.onopen = r)); const donos = [];
+    for (let hgt = 1; hgt <= chain.height; hgt++) ws.send(JSON.stringify(['EVENT', await makeEvent(h32('rede'), 4747, [['t', NET.id], ['x', chain.entryAt(hgt).hex], ['h', String(hgt)]], toBase64(chain.entryAt(hgt).bytes))]));
+    await new Promise((r) => setTimeout(r, 500)); A.relay._enviarProvas(); for (let i = 0; i < 50 && A.relay.provas.size; i++) await new Promise((r) => setTimeout(r, 100)); assert.equal(A.relay.provas.size, 0, 'o relay guardou as provas');
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d[0] === 'EVENT') donos.push(d[2]); }; ws.send(JSON.stringify(['REQ', 'p', { kinds: [KIND_PROVA], '#t': [NET.id] }])); await new Promise((r) => setTimeout(r, 400)); assert.equal(donos.length, blocos);
+    for (const ev of donos) { const b = chain.entries.get(ev.tags.find((q) => q[0] === 'x')[1]), d = await donoPelaProva(fromBase64(ev.content), b.txs[0].tx.coinbase.extra), minha = new Set([...A.cadeia.listas.values()].flat().map((e) => chaveEnd(e.tipo, e.addr))); assert.ok(minha.has(chaveEnd(d.tipo, d.addr)), 'o dono é A'); } ws.close(); }
   // aparelho que entra depois (auditoria A1): baixa listas, depois partes, e chega à mesma ponta
   const C = await sessao('C').iniciar();
   for (let i = 0; i < 80 && !(C.pronta && C.cadeia.ponta?.hex === A.cadeia.ponta.hex); i++) await new Promise((r) => setTimeout(r, 100));
