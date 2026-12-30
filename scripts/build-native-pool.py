@@ -18,7 +18,7 @@ LINUX_PACKAGE = "blokun-official-miner-linux-x64.tar.gz"
 GPU_FILES = ("NOTICE", "LICENSE-Apache-2.0.txt")
 MINER_FILES = (
     "iniciar.mjs", "minerador.mjs", "chain-bootstrap.mjs", "relay-history.mjs",
-    "cadeia-inicial.bin", "package.json", "package-lock.json", "gpu.mjs",
+    "cadeia-inicial.bin", "package.json", "package-lock.json", "gpu.mjs", "estado.mjs",
 )
 
 

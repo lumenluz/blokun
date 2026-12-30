@@ -75,7 +75,7 @@ export async function makeEvent(sk, kind, tags, content, createdAt = Math.floor(
 }
 
 export class NostrSync {
-  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000, retryMs = 3000, connectTimeoutMs = 20_000 } = {}) {
+  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000, retryMs = 3000, connectTimeoutMs = 20_000, blockCooldownMs = 0 } = {}) {
     this.chain = chain;
     this.relays = [...relays];
     this.badAuthors = new Map();
@@ -99,6 +99,8 @@ export class NostrSync {
     this.retainFor = retainFor;
     this.backlogSize = backlog;
     this.gapMs = gapMs;
+    this.blockCooldownMs = blockCooldownMs;
+    this.blockPausedUntil = new Map();
     this.repairMs = repairMs;
     this.okTimeoutMs = okTimeoutMs;
     this.retryMs = retryMs;
@@ -925,7 +927,14 @@ export class NostrSync {
       this._savePublished();
       this._status();
     } else {
-      console.warn('[Blokun/Nostr] Relay recusou evento:', connection.url, p.q.kind, message || 'sem motivo');
+      if (this.blockCooldownMs && p.q.kind === KIND_BLOCK && message === 'rate-limited: devagar') {
+        if (!this._blocosEmPausa(connection, p.q)) {
+          this.blockPausedUntil.set(connection.url, Date.now() + this.blockCooldownMs);
+          console.warn('[Blokun/Nostr] Limite de blocos em', connection.url, '· envios a este relay retomam em', this.blockCooldownMs / 1000, 's.');
+        }
+      } else {
+        console.warn('[Blokun/Nostr] Relay recusou evento:', connection.url, p.q.kind, message || 'sem motivo');
+      }
       p.rateLimited ||= message.startsWith('rate-limited');
     }
     if (p.awaiting.size) return;
@@ -950,6 +959,11 @@ export class NostrSync {
     const p = this.proprios.get(id);
     return [...this.conns.values()].filter((c) => c.state === 'conectado' && !this.confirmados.get(c.url)?.has(id)
       && (!this.published.has(id) || (p?.tentativas.get(c.url) ?? 0) < TENTATIVAS_POR_RELAY));
+  }
+
+  _blocosEmPausa(connection, q) {
+    // Bloco recém-achado aqui não espera: cada segundo fora do relay é risco de outro bloco tomar o lugar dele.
+    return q.kind === KIND_BLOCK && !q.novo && (this.blockPausedUntil.get(connection.url) ?? 0) > Date.now();
   }
 
   /** Bloco sem pai: pede o pai pelo hash (tag "x"). A cadeia se completa de trás para frente. */
@@ -1110,12 +1124,18 @@ export class NostrSync {
       while (this.queue.length && this.running) {
         if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
         // Vez: bloco que acabou de nascer aqui, depois pagamento, depois o que é antigo. Dentro de cada um, a ordem de chegada.
-        const novo = this.queue.findIndex(item => item.novo), i = novo >= 0 ? novo : this.queue.findIndex(item => item.kind === KIND_TX);
-        const [q] = this.queue.splice(Math.max(0, i), 1);
+        const podeSair = q => !this.blockCooldownMs || q.kind !== KIND_BLOCK
+          || !this._falta(q.id) || this._destinos(q.id).some(c => !this._blocosEmPausa(c, q));
+        const novo = this.queue.findIndex(q => q.novo && podeSair(q));
+        const tx = novo < 0 ? this.queue.findIndex(q => q.kind === KIND_TX) : -1;
+        const i = novo >= 0 ? novo : tx >= 0 ? tx : this.queue.findIndex(podeSair);
+        if (i < 0) { await new Promise((r) => setTimeout(r, 1000)); continue; }
+        const [q] = this.queue.splice(i, 1);
         const epoch = this.epoch;
         try {
           const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
-          const awaiting = epoch === this.epoch ? new Set(this._destinos(q.id).filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
+          const awaiting = epoch === this.epoch ? new Set(this._destinos(q.id).filter(connection =>
+            !this._blocosEmPausa(connection, q) && this._send(connection, ['EVENT', ev]))) : new Set();
           const p = this.proprios.get(q.id);
           if (p) for (const c of awaiting) p.tentativas.set(c.url, (p.tentativas.get(c.url) ?? 0) + 1);
           if (awaiting.size) this.inflight.set(ev.id, { q, awaiting, at: Date.now() });
