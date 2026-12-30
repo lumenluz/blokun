@@ -174,24 +174,61 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
   vec3 bg=vec3(.0065,.0075,.0105)*(1.2-.35*dot(u,u))+LZ*.016*exp(-dot(u,u)*1.9);float y=length(u);vec3 c=traco(ro,rd);c=c+bg+poeira(u);s+=c;}
  s/=float(AA*AA);s*=1.12;s=(s*(2.51*s+.03))/(s*(2.43*s+.59)+.14);s=pow(clamp(s,0.,1.),vec3(1./2.2));o=vec4(s,1);}`;
   let gl, cv, progs = {}, ritmo = 500, atraso = null, veloz = 0; const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  function erroGPU(mensagem, code = 'BLOKITA_GPU') { return Object.assign(new Error(mensagem), { code }); }
+  function confereContexto() {
+    if (gl.isContextLost()) throw erroGPU('WebGL 2: o contexto da placa foi perdido.');
+  }
   /** Espera a placa terminar sem parar a página: o toque, a rolagem e o resto do navegador seguem vivos. */
-  async function terminar() { const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); do await espera(0); while (!gl.isContextLost() && gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED); gl.deleteSync(s); }
+  async function terminar() {
+    confereContexto();
+    const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!s) throw erroGPU('WebGL 2: a placa não aceitou a espera pelo quadro.');
+    const limite = performance.now() + 5000;
+    gl.flush();
+    try {
+      for (;;) {
+        await espera(0); confereContexto();
+        const estado = gl.clientWaitSync(s, 0, 0);
+        if (estado === gl.WAIT_FAILED) throw erroGPU('WebGL 2: falhou a espera pelo quadro.');
+        if (estado !== gl.TIMEOUT_EXPIRED) return;
+        if (performance.now() > limite) throw erroGPU('WebGL 2: a placa não respondeu ao desenho.');
+      }
+    } finally { gl.deleteSync(s); }
+  }
   function motor() {
-    if (gl) return gl;
+    if (gl) { confereContexto(); return gl; }
     cv = document.createElement('canvas'); gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
-    if (!gl) throw new Error('Este aparelho não abre WebGL 2');
+    if (!gl) throw erroGPU('Este aparelho não abre WebGL 2');
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     return gl;
   }
   /** Cada família é um programa da placa. Montar um leva tempo: ele é pedido, e só se pergunta o resultado quando está pronto. */
   async function programa(f) {
     if (progs[f]) return progs[f];
-    const p = gl.createProgram(), partes = [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f)]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; });
-    gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); const x = gl.getExtension('KHR_parallel_shader_compile');
-    while (x && !gl.isContextLost() && !gl.getProgramParameter(p, x.COMPLETION_STATUS_KHR)) await espera(16);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${f} ${partes.map((h) => gl.getShaderInfoLog(h)).join(' ')} ${gl.getProgramInfoLog(p)}`);
-    const u = {}; for (const n of ['R', 'O', 'P', 'G', 'LZ', 'TN', 'LL', 'MT', 'AA', 'AB']) u[n] = gl.getUniformLocation(p, n);
-    return progs[f] = { p, u };
+    const p = gl.createProgram();
+    if (!p) throw erroGPU('WebGL 2: a placa não criou o programa de desenho.');
+    const partes = [];
+    try {
+      for (const [tipo, fonte] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f)]]) {
+        const shader = gl.createShader(tipo);
+        if (!shader) throw erroGPU('WebGL 2: a placa não criou o shader.');
+        partes.push(shader); gl.shaderSource(shader, fonte); gl.compileShader(shader); gl.attachShader(p, shader);
+      }
+      gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); const x = gl.getExtension('KHR_parallel_shader_compile');
+      const limite = performance.now() + 5000;
+      while (x && !gl.isContextLost() && !gl.getProgramParameter(p, x.COMPLETION_STATUS_KHR)) {
+        if (performance.now() > limite) throw erroGPU('WebGL 2: a placa não terminou de preparar o desenho.');
+        await espera(16);
+      }
+      confereContexto();
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        const logs = [...partes.map((h) => gl.getShaderInfoLog(h)), gl.getProgramInfoLog(p)].filter(Boolean);
+        throw erroGPU('WebGL 2: falha ao preparar ' + FAMILIAS[f] + (logs.length ? ' · ' + logs.join(' ') : '.'), 'BLOKITA_FORMA');
+      }
+      const u = {}; for (const n of ['R', 'O', 'P', 'G', 'LZ', 'TN', 'LL', 'MT', 'AA', 'AB']) u[n] = gl.getUniformLocation(p, n);
+      return progs[f] = { p, u };
+    } catch (erro) { gl.deleteProgram(p); throw erro; }
+    finally { for (const h of partes) gl.deleteShader(h); }
   }
   /** Desenha e devolve o canvas do motor. `faixas: 1` é de uma vez, para o que se move agora. Senão vai em faixas de uns 8 ms com
    *  descanso entre elas (`folga`: quanto descansa para cada parte de trabalho), porque o navegador inteiro divide a mesma placa. */
