@@ -7,6 +7,7 @@ import { projectAddressesPanel, projectRecipients } from './project-addresses.js
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
+import { blokitasPanel } from './blokitas.js';
 import { ligaBluncard } from './bluncard-moldura.js';
 import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
@@ -358,6 +359,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const grid = h('nav', { class: 'wallet-menu-grid', 'aria-label': t('Menu da carteira') });
     const tools = h('div', { id: 'wallet-tools', class: 'wallet-tools', hidden: true });
     const project = h('div', { class: 'wallet-project-link', hidden: true });
+    const temAbas = () => expoLigada || !!ctx.mercado?.nasceu;
     const menu = h('button', { class: 'wallet-menu-toggle', type: 'button', 'aria-controls': 'wallet-tools',
       'aria-expanded': 'false', onclick: () => tools.hidden ? showMenu() : showOverview() },
     materialIcon('menu', 19), t('Menu'));
@@ -370,7 +372,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     function showOverview() {
       vault.hidePhrase?.();
       tools.hidden = true;
-      abasCarteira.hidden = !expoLigada;
+      abasCarteira.hidden = !temAbas();
       trocaAba(false);
       menu.setAttribute('aria-expanded', 'false');
       menu.focus({ preventScroll: true });
@@ -434,14 +436,22 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const blokitas = h('div', { class: 'wallet-blokitas', hidden: true, role: 'tabpanel', 'aria-label': 'Blokitas' });
     const abaMoedas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab on', 'aria-selected': 'true', onclick: () => trocaAba(false) }, 'BLUN');
     const abaBlokitas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab', 'aria-selected': 'false', onclick: () => trocaAba(true) }, language().startsWith('pt') ? 'Blokitas' : 'Blokites');
-    const abasCarteira = h('div', { class: 'wallet-main-tabs', role: 'tablist', hidden: !expoLigada }, abaMoedas, abaBlokitas);
+    // A primeira pode nascer com a carteira aberta: as abas e a espera mudam sozinhas.
+    const mudouArte = () => { if (tools.hidden) abasCarteira.hidden = !temAbas(); if (!blokitas.hidden && !!ctx.mercado?.nasceu !== !!painelBlokitas) trocaAba(true); };
+    addEventListener('blokun:blokitas', mudouArte); walletCleanup.add(() => removeEventListener('blokun:blokitas', mudouArte));
+    const abasCarteira = h('div', { class: 'wallet-main-tabs', role: 'tablist', hidden: !temAbas() }, abaMoedas, abaBlokitas);
+    let painelBlokitas = null;
     function trocaAba(pecas) {
       vault.hidePhrase?.();
       overview.hidden = pecas;
       blokitas.hidden = !pecas;
       for (const [aba, ligada] of [[abaMoedas, !pecas], [abaBlokitas, pecas]]) { aba.classList.toggle('on', ligada); aba.setAttribute('aria-selected', String(ligada)); }
       walletContent.scrollTop = 0;
-      if (pecas && !blokitas.children.length) blokitas.append(
+      // A espera sai quando a primeira nasce, e volta se um ramo da cadeia a levar embora.
+      const nasceu = !!ctx.mercado?.nasceu;
+      if (pecas && blokitas.children.length && nasceu !== !!painelBlokitas) { painelBlokitas = null; blokitas.replaceChildren(); }
+      if (pecas && nasceu && !painelBlokitas) { painelBlokitas = blokitasPanel(ctx, walletCleanup, { autoriza: (titulo) => ctx.pedirSenha(titulo, walletCleanup) }); blokitas.replaceChildren(painelBlokitas.element); }
+      else if (pecas && !blokitas.children.length) blokitas.append(
         h('iframe', { class: 'wallet-blokitas-quadro', title: 'Blokitas', tabindex: '-1', 'aria-hidden': 'true', src: (language().startsWith('pt') ? 'pt/exposicao/' : 'en/exhibition/') + '#carteira', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer' }),
         h('b', {}, t('A primeira Blokita ainda não nasceu')),
         h('p', {}, t('Quando você achar um bloco depois da estreia, a sua Blokita aparece aqui.')),

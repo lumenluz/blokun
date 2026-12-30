@@ -82,7 +82,8 @@ export async function doMeuEndereco(w, chain, donos, dono, saidas, taxa, devoluc
 
 // ---------- venda com sinal
 /** O app só reserva com folga para o resto, e só paga o resto com a reserva confirmada e longe do fim do prazo. */
-export const CONFIRMA_RESERVA = 3, ULTIMO_BLOCO = ESPERA - 24;
+export const CONFIRMA_RESERVA = 3;
+export const ULTIMO_BLOCO = ESPERA - 24;
 const dela = (donos, h) => donos.pecas.get(h) ?? erro('Esta Blokita não existe');
 const erro = (m) => { throw new Error(m); };
 /** Põe à venda, muda o preço ou retira (preco 0). Só a taxa sai do saldo. */

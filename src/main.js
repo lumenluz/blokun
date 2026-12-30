@@ -6,7 +6,7 @@ import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
-import { walletTab, welcomeScreen, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
+import { askPin, walletTab, welcomeScreen, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -17,6 +17,7 @@ import { TAXA_RAIZES } from './pool/taxa.js';
 import { PROJECT_PAYMENT_BATCHES } from './ui/project-addresses.js';
 import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
+import { Mercado, provasDoRelay } from './monolito/mercado.js';
 import { NostrSync } from './transport/nostr.js';
 import {networkOptIn} from './transport/net-preference.js';
 import { clearDiagnostic } from './transport/diagnostics.js';
@@ -384,6 +385,12 @@ async function boot() {
     },
   });
   ctx.pararRaizes = cuidarDasRaizes(ctx, { isActive: () => !pageLeaving && !locking && wallet.protected });
+  // Blokitas: uma leitura por bloco novo, só com a carteira aberta e a cadeia em dia.
+  ctx.mercado = new Mercado({ wallet, chain, taxa: 10_000, provas: provasDoRelay(chain.net.id), mudou: () => dispatchEvent(new Event('blokun:blokitas')) });
+  ctx.pedirSenha = (titulo, cleanup) => askPin(wallet, titulo, cleanup);
+  let lendoPecas = null;
+  const lerPecas = () => { if (lendoPecas || pageLeaving || locking || !wallet.ready || wallet.locked || !chain.net.raiz) return; lendoPecas = setTimeout(() => { lendoPecas = null; if (!pageLeaving && !locking && ctx.walletChainCaughtUp()) void ctx.mercado.atualizar().catch(() => { /* tenta de novo no próximo bloco */ }); }, 400); };
+  chain.onChange(lerPecas); addEventListener('blokun:net', lerPecas);
   ctx.setInternet = (enabled) => {
     if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
     kv.set('blokun.net.on', enabled ? '1' : '0');
@@ -404,7 +411,7 @@ async function boot() {
     const announce = primed && !activeTransfer && true;
     const items = wallet.history(chain, 25);
     for (const it of items) {
-      if (it.kind === 'minerado') continue;
+      if (it.kind === 'minerado' || !it.value) continue; // anúncio de Blokita: não entrou nem saiu valor
       if (it.height == null) { pendingSeen.set(it.txid, it); }
       if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
         seenRecv.add(it.txid);

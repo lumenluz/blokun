@@ -193,6 +193,8 @@ ${[[t.guia[0], t.guia[1]], [t.quando[0], t.quando[1](n(inicio), n(ESTREIA))]].ma
 export function monolitos(etiquetas) {
   const saida = new Map();
   for (const cod of ['en', 'pt']) saida.set(MONOLITOS[cod].caminho + 'index.html', paginaEspera(cod, etiquetas));
+  const programa = programaDe('semente', 'motor', 'desenhista').replace(/<\/script/gi, '<\\/script');
+  saida.set('arte/peca.html', `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="robots" content="noindex" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${createHash('sha256').update(programa).digest('base64')}'; base-uri 'none'; form-action 'none'" /><title>Blokun Art</title></head><body><script>${programa}</script></body></html>\n`);
   for (const [, , a] of FONTES) saida.set(`fontes/${a}.woff2`, readFileSync(new URL(`../src/site/fontes/${a}.woff2`, import.meta.url)));
   saida.set('og-exposicao.jpg', readFileSync(new URL('../src/site/og-exposicao.jpg', import.meta.url)));
   return saida;
