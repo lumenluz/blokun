@@ -17,7 +17,7 @@ const raiz = await criarRaiz(new Uint8Array(32).fill(3), 3), fixo = await addres
 const comum = async (i, value) => ({ value, addr: (await chave(i)).addr });
 
 await test('assinatura do bloco: o sinal da ativação não vira "um minerador só"', async () => {
-  const blocos = ['Blokun /raiz1/', 'Blokun', 'Blokun /raiz1/', 'Fulano /raiz1/', 'BlunMiner 1.2 /raiz1/', '/raiz1/'].map((texto, i) => ({ hex: `${i}`, target: 1n << 240n, txs: [{ tx: { coinbase: { extra: new TextEncoder().encode(texto) } } }] }));
+  const blocos = ['Blokun /raiz2/', 'Blokun', 'Blokun /raiz2/', 'Fulano /raiz2/', 'BlunMiner 1.2 /raiz2/', '/raiz2/'].map((texto, i) => ({ hex: `${i}`, target: 1n << 240n, txs: [{ tx: { coinbase: { extra: new TextEncoder().encode(texto) } } }] }));
   assert.deepEqual(blocos.map(scanBlockSignature), ['Blokun', 'Blokun', 'Blokun', 'Fulano', 'BlunMiner 1.2', '—']);
 });
 

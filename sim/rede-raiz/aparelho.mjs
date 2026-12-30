@@ -19,6 +19,7 @@ const { toHex, fromHex } = await usar('src/core/bytes.js');
 const { blockReward } = await usar('src/core/params.js');
 const { chaveEnd } = await usar('src/pool/rede.js');
 const nova = existsSync(join(op.raiz, 'src/core/raiz.js'));
+const SINAL = nova ? (await usar('src/core/raiz.js')).SINAL_RAIZ : ''; // cada versão avisa com o texto dela
 
 const net = networkParams('regtest', { genesisTime: op.genesis, maturity: 10, raiz: op.regraRaiz });
 const arq = (n) => join(op.pasta, n), json = (n, padrao) => (existsSync(arq(n)) ? JSON.parse(readFileSync(arq(n), 'utf8')) : padrao);
@@ -72,14 +73,14 @@ const fazer = {
       for (const o of cb.outputs) if (!o.addr.some((x) => x)) erros.push(`bloco ${h}: ${o.value} kostab sem dono`);
       const texto = Buffer.from(cb.coinbase.extra).toString('latin1');
       if (texto.includes('BKP1')) daPool++;
-      if (texto.includes('/raiz1/')) comSinal++;
+      if (texto.includes(SINAL)) comSinal++;
     }
     return { erros, daPool, comSinal };
   },
   async minerar({ n = 1, vazio = false } = {}) {
     for (let i = 0; i < n; i++) {
       if (!vazio) agora += 60;
-      const tpl = await chain.template(await w.minerAddress(), op.sinal ? 'Blokun /raiz1/' : 'Blokun'), { hb } = moer(tpl.headerBytes, tpl.target);
+      const tpl = await chain.template(await w.minerAddress(), op.sinal ? `Blokun ${SINAL}` : 'Blokun'), { hb } = moer(tpl.headerBytes, tpl.target);
       const r = await chain.addBlock(encodeBlock({ ...tpl.header, nonce: hb.slice(73, 81) }, tpl.txs));
       if (r.status !== 'aceito') throw new Error(`bloco recusado: ${r.status} ${r.reason ?? ''}`);
     }

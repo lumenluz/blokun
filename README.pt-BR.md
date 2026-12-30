@@ -53,8 +53,9 @@ Hoje cada endereço da Blokun recebe uma vez, porque uma chave pós-quântica de
 
 - Um endereço comum tem 1.024 chaves: 512 para pagamentos e 512 para mineração.
 - Endereços de hoje, 17 palavras, histórico, limite de 21 milhões e prova de trabalho não mudam.
-- Os sinais contam a partir do bloco 3.200, em janelas de 1.008 blocos. Quando 907 blocos (90%) de uma janela sinalizarem, a atualização liga uma janela depois. Sem isso, nada muda.
-- **Quem minera na pool:** baixe o minerador de novo, ou copie o comando novo da nuvem, antes do bloco 3.200. A partir dele, versões antigas ficam fora da divisão da pool.
+- Os sinais contam a partir do bloco 3.200, em janelas de 144 blocos, cerca de um dia. Quando 130 blocos (90%) de uma janela sinalizarem, a atualização liga uma janela depois. Sem isso, nada muda.
+- **Quem minera na pool:** baixe o minerador de novo, ou copie o comando novo da nuvem, antes do bloco 3.200. A partir dele, versões antigas ficam fora da divisão da pool. Vale também para quem baixou até 30/12: o prazo mudou, e o sinal também.
+- **Quem roda nó próprio:** atualize antes da ativação. Um nó antigo recusa os blocos que usam endereços fixos e se separa da rede.
 
 Especificação completa: [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md) · Resumo em inglês, com custos e testes: [docs/ROOT-ADDRESS.md](docs/ROOT-ADDRESS.md)
 

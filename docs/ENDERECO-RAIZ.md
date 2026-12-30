@@ -232,12 +232,13 @@ CVE-2012-2459 do Bitcoin. Corrigido antes de existir em qualquer rede (`tests/ra
 O cabeçalho não serve para sinalizar: os nós atuais recusam bloco com versão diferente de 1. O sinal vai no texto
 livre da coinbase, que todos os nós já aceitam.
 
-1. A partir da altura de início `S` (escolhida pelo Batista), a cadeia é dividida em janelas de 1.008 blocos,
-   cerca de 7 dias.
-2. Só contam os blocos do próprio ramo. Um bloco **sinaliza** quando o texto da coinbase contém `/raiz1/`.
-3. Se pelo menos 907 blocos de uma janela sinalizarem (90%), a regra fica **travada**.
-4. A regra fica **ativa** no primeiro bloco da janela seguinte à de trava. Isso dá mais 1.008 blocos para os
-   atrasados atualizarem.
+1. A partir da altura de início `S` (escolhida pelo Batista), a cadeia é dividida em janelas de 144 blocos,
+   cerca de 1 dia. Até 30/12/2026 a proposta usava 1.008 blocos; a rede ainda é pequena, e o Batista encurtou o prazo.
+2. Só contam os blocos do próprio ramo. Um bloco **sinaliza** quando o texto da coinbase contém `/raiz2/`. O `/raiz1/`,
+   da versão de 26/12/2026, não conta: ela esperaria 1.008 blocos e ligaria a regra em outra altura.
+3. Se pelo menos 130 blocos de uma janela sinalizarem (90%), a regra fica **travada**.
+4. A regra fica **ativa** no primeiro bloco da janela seguinte à de trava. Isso dá mais 144 blocos para os
+   atrasados atualizarem. No mínimo, a regra liga no bloco 3.488.
 5. Sem prazo final: se o sinal não chegar a 90%, a regra simplesmente não liga, e nada muda.
 
 Isso evita o risco principal da rede de hoje: se a maior parte da força continuar em código antigo, como o
@@ -264,7 +265,7 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
     na pool. Se também não houver endereços, pausa e avisa, como hoje. Assim o autor de uma parte sempre tem onde
     receber, e o caso "ninguém pode receber" não acontece.
   - **regra 3** (`src/pool/regra.js`, sem data): a partir de uma altura escolhida pelo Batista, a coinbase da parte é
-    `"BKP1" ‖ SHA-256(meta) ‖ "/raiz1/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
+    `"BKP1" ‖ SHA-256(meta) ‖ "/raiz2/"` (43 bytes). Antes dela, 36 bytes, como hoje. Só o texto muda. Quem não
     atualizar até lá fica fora da divisão da pool até atualizar. O relay recusa a parte sem o sinal, com o mesmo
     número.
 - **Minerador** (não guarda segredo; só lê o `enderecos.txt` da carteira):
@@ -273,7 +274,7 @@ BlunMiner na versão a8c50dc, os blocos com pagamentos para raízes seriam desfe
   - a principal e a reserva da vez saem só da cadeia: primeiro as raízes com menos da metade usada, depois as metades
     que sobraram. Nada é guardado, então dois aparelhos com o mesmo arquivo escolhem igual e a versão antiga continua
     abrindo a pasta `dados`;
-  - quem minera sozinho sinaliza com `Blokun /raiz1/`, só se os parâmetros da rede já trazem a proposta.
+  - quem minera sozinho sinaliza com `Blokun /raiz2/`, só se os parâmetros da rede já trazem a proposta.
 - **Carteira** (`src/core/keys.js`; só age com a proposta ativa):
   - raiz de 1.024 chaves; cria a seguinte quando metade da fila comum foi usada, e a antiga continua gastável;
   - guarda por raiz cerca de 1 KB de dados públicos e recalcula 32 chaves para assinar;
@@ -402,4 +403,4 @@ Ordem de publicação, cada passo com aprovação:
 2. Relay.
 3. Site, minerador e nó, com `S` marcado. Sinalizar começa aqui.
 4. Regra 3 da pool.
-5. 90% dos blocos em 1.008, uma janela de espera, e a proposta fica ativa.
+5. 90% dos blocos em 144, uma janela de espera, e a proposta fica ativa.

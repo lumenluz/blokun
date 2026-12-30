@@ -2131,7 +2131,7 @@ export function extrairMetaParte(b) {
 export const POOL_REGRA_2 = { 'blokun-1': 1750 };
 // Regra 3: desde esta altura a coinbase da parte termina com o sinal do Endereço Raiz. Mesmo número de regra.js.
 export const POOL_REGRA_3 = { 'blokun-1': 3200 };
-const POOL_SINAL_RAIZ = '/raiz1/';
+const POOL_SINAL_RAIZ = '/raiz2/';
 const POOL_MINIMO = 10_000_000n; // 0,1 BLUN
 
 /** Altura do bloco e saídas da coinbase que vem dentro da parte; null se o formato não confere. */

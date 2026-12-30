@@ -212,12 +212,14 @@ async function verify(engine, viewport, initial, upgrading = false) {
       await aviso.waitFor({ state: 'hidden' });
       const copia = page.locator('.server-command-dialog');
       if (await copia.isVisible()) await copia.getByRole('button', { name: 'Fechar', exact: true }).click();
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('blokun.keys.blokun-1')).pcMinerRegra), 3);
-      // quem segue a regra 2 ainda divide: o aviso diz até quando
-      await page.evaluate(() => { const chave = 'blokun.keys.blokun-1', estado = JSON.parse(localStorage.getItem(chave)); estado.pcMinerRegra = 2; localStorage.setItem(chave, JSON.stringify(estado)); });
-      await page.reload(); await openExisting(); await aviso.waitFor();
-      assert.match(await aviso.locator('p').textContent(), /antes do bloco #3\.200/); if (process.env.FOTO_AVISO) await page.screenshot({ path: `${process.env.FOTO_AVISO}-regra2-${engine.name()}-${viewport.width}.png` });
-      await aviso.getByRole('button', { name: 'Já atualizei' }).click(); await aviso.waitFor({ state: 'hidden' });
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('blokun.keys.blokun-1')).pcMinerRegra), 4);
+      // quem segue a regra 2, ou baixou a 3 com o sinal antigo, ainda divide: o aviso diz até quando
+      for (const regra of [2, 3]) {
+        await page.evaluate((r) => { const chave = 'blokun.keys.blokun-1', estado = JSON.parse(localStorage.getItem(chave)); estado.pcMinerRegra = r; localStorage.setItem(chave, JSON.stringify(estado)); }, regra);
+        await page.reload(); await openExisting(); await aviso.waitFor();
+        assert.match(await aviso.locator('p').textContent(), /antes do bloco #3\.200/); if (process.env.FOTO_AVISO) await page.screenshot({ path: `${process.env.FOTO_AVISO}-regra${regra}-${engine.name()}-${viewport.width}.png` });
+        await aviso.getByRole('button', { name: 'Já atualizei' }).click(); await aviso.waitFor({ state: 'hidden' });
+      }
       console.log(`✓ ${engine.name()} ${viewport.width}px · cópia e download do script Linux com os mesmos 100 endereços da carteira`);
     }
     await button('Ocultar saldo').click();
