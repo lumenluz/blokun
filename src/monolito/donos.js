@@ -17,10 +17,14 @@ import { toHex, textEncoder, concatBytes, u64be, readU64be, bytesEqual } from '.
 import { TIPOS_RAIZ } from '../core/raiz.js';
 import { julga, parcelas, grau, jogadaValida } from '../bluncard/regras.js';
 
-export const MARCA = 1_000_000, ESPERA = 72, CONFIRMA = 12, MAX_CARTAS = 5;
+export const MARCA = 1_000_000;
+export const ESPERA = 72;
+export const CONFIRMA = 12;
+export const MAX_CARTAS = 5;
 const DUELO = textEncoder.encode('BLOKUN/DUELO/1'), CARTA = 1, MOEDA = 0;
 /** Sinal da reserva: 5% do preço (decisão do Batista em 30/12/2026), arredondado para cima, no mínimo 0,01 BLUN. */
-export const SINAL = 20, MIN_PRECO = 2 * MARCA, MAX_PRECO = 21e6 * 1e8;
+const SINAL = 20, MAX_PRECO = 21e6 * 1e8;
+export const MIN_PRECO = 2 * MARCA;
 export const sinalDe = (preco) => Math.max(MARCA, Math.ceil(preco / SINAL), preco > MARCA && preco - Math.ceil(preco / SINAL) < MARCA ? preco - MARCA : 0);
 export const precoValido = (p) => Number.isSafeInteger(p) && p >= MIN_PRECO && p <= MAX_PRECO;
 export const pessoa = (o) => `${o.type}:${toHex(o.addr)}`;

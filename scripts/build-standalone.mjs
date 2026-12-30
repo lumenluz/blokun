@@ -23,6 +23,7 @@ const DIST = join(ROOT, testnet ? 'sim/www/localization' : 'dist');
 const OUT = join(DIST, 'blokun.html');
 
 const modules = new Map(); // caminho → código transformado
+const exportados = new Map(), usados = []; // confere no fim: nome importado que não saiu do outro módulo viraria undefined sem aviso
 const { logoSVG } = await import('../src/ui/brand.js');
 const ICON = logoSVG(512);
 const INSTALL_ICONS = [
@@ -47,6 +48,7 @@ function load(path) {
     const target = posix.normalize(posix.join(posix.dirname(path), spec));
     load(target);
     const binds = names.split(',').map((s) => s.trim()).filter(Boolean).map((s) => s.replace(/\s+as\s+/, ': '));
+    for (const b of binds) usados.push([path, target, b.split(':')[0].trim()]);
     return `const { ${binds.join(', ')} } = __require(${JSON.stringify(target)});`;
   });
   code = code.replace(EXPORT_DECL_RE, (_, kind, name) => { exportsList.push(name); return `${kind} ${name}`; });
@@ -56,10 +58,12 @@ function load(path) {
   });
   if (/^\s*(import|export)\s/m.test(code)) throw new Error(`Sintaxe de import/export não suportada em ${path}`);
   const unique = [...new Set(exportsList)];
+  exportados.set(path, new Set(unique));
   modules.set(path, `__define(${JSON.stringify(path)}, function () {\n${code}\nreturn { ${unique.join(', ')} };\n});`);
 }
 
 load(ENTRY);
+for (const [de, alvo, nome] of usados) if (!exportados.get(alvo)?.has(nome)) throw new Error(`${de} importa ${nome}, que ${alvo} não exporta (um nome por export const)`);
 
 const runtime = `(function () {
 'use strict';
