@@ -70,6 +70,6 @@ ${etiquetas({ url: 'https://blokun.org/' + t.caminho, lingua: cod, titulo: t.tit
 /** Arquivos da prévia: caminho → conteúdo. */
 export function bluncard(etiquetas) {
   const s = new Map(); for (const c of ['en', 'pt']) { s.set(BLUNCARD[c].caminho + 'index.html', pagina(c, etiquetas)); s.set(BLUNCARD[c].caminho + 'jogo.html', jogo(c)); }
-  for (const p of ['holo', 'retrato']) for (const f of readdirSync(new URL(`../src/bluncard/${p}/`, import.meta.url))) s.set(`bluncard/${p}/${f}`, ler(`bluncard/${p}/${f}`));
+  for (const p of ['holo', 'retrato', 'moeda']) for (const f of readdirSync(new URL(`../src/bluncard/${p}/`, import.meta.url))) s.set(`bluncard/${p}/${f}`, ler(`bluncard/${p}/${f}`));
   for (const [, , a] of FONTES) s.set(`fontes/${a}.woff2`, ler(`site/fontes/${a}.woff2`)); s.set('og-bluncard.jpg', ler('site/og-bluncard.jpg')); return s;
 }

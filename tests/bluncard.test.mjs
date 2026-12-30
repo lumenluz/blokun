@@ -14,7 +14,7 @@ const { abreCanal, assina, confere, KIND_JOGO } = await import('../src/bluncard/
 
 assert.ok(readFileSync('src/bluncard/pronto.js', 'utf8').startsWith('// fontes ' + marca()), 'pronto.js está velho: rode node scripts/bluncard-montar.mjs');
 const LISTA = JSON.parse(readFileSync('src/bluncard/cartas.json', 'utf8')); assert.deepEqual(LISTA, JSON.parse(JSON.stringify(cartas()))); assert.equal(LISTA.length, 72);
-for (const p of ['holo', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
+assert.deepEqual(readdirSync('src/bluncard/moeda'), ['0.webp']); for (const p of ['holo', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
 const C = LISTA.map(([h, f, m, g]) => ({ h, f, m, g })), existe = (h) => C.some((c) => c.h === h), joga = (n) => robo(C, [], n), poe = (l) => l.map(([h, p]) => ({ ...C.find((c) => c.h === h), p })); console.log('  ✓ 72 cartas iguais às que os blocos geram, e o programa pronto é o destas fontes');
 
 for (let i = 0; i < 200; i++) assert.ok([0, 1, 2].includes(acaso(3)));
