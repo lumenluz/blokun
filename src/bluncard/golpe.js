@@ -1,7 +1,7 @@
 // O golpe na própria mesa: as peças acendem, a luz atravessa a coluna e quem perde se desfaz. Nada sai do lugar.
 import * as T from 'three';
 import { stream } from './attacks.js';
-import { ease, add } from './efeitos.js';
+import { ease, add, orbitTexture } from './efeitos.js';
 import { halo, LARG } from './arena.js';
 import { fx } from './sound.js';
 import { COR } from './carta.js';
@@ -12,6 +12,7 @@ export class Golpes {
     this.raios = [0, 1].map(() => { const q = new T.Group(); q.matrixAutoUpdate = false; g.add(q); const anda = stream(q, 0, 1, '#ffffff'), m = q.children[0]; m.frustumCulled = false; m.renderOrder = 5; return { q, anda, u: m.material.uniforms }; });
     const esfera = new T.SphereGeometry(1.3, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2);
     this.escudos = [0, 1].map(() => poe(esfera, sombreia('uniform float b;float hx(vec2 q){q=abs(q);return max(q.x*.866+q.y*.5,q.y);}void main(){vec2 s=vec2(atan(p.z,p.x)*3.2,p.y*3.6),r=vec2(1.,1.732);vec2 a=mod(s,r)-r*.5,d=mod(s+r*.5,r)-r*.5;vec2 k=dot(a,a)<dot(d,d)?a:d;float e=smoothstep(.40,.5,hx(k.yx)),f=pow(1.-abs(dot(n,v)),2.);gl_FragColor=vec4(c*(e*.75+f*.9+.07+b*(.35+e))*o*smoothstep(0.,.12,p.y+.06),1.);}', { b: { value: 0 } })));
+    this.contras = [0, 1].map(() => poe(new T.PlaneGeometry(2.9, 2.9), new T.MeshBasicMaterial({ ...add, map: this.trilha ??= orbitTexture(), color: COR[2], side: T.DoubleSide, forceSinglePass: true })));
     this.onda = poe(new T.PlaneGeometry(2.1, 2.1).rotateX(-Math.PI / 2), sombreia('void main(){float r=length(u-.5)*2.1,f=smoothstep(.45,.97,r)*step(r,.97),b=exp(-pow((r-.97)/.014,2.));gl_FragColor=vec4((c*pow(f,4.)*.5+mix(c,vec3(1),.6)*b)*o,1.);}'));
     this.clarao = halo(g, 0xffffff, 1, 0, 0); this.clarao.renderOrder = 6; const n = this.n = 90; this.cacos = poe(new T.OctahedronGeometry(1), 0); g.remove(this.cacos); this.cacos = new T.InstancedMesh(new T.OctahedronGeometry(1), new T.MeshBasicMaterial({ ...add }), n); this.cacos.frustumCulled = false; this.cacos.renderOrder = 5; g.add(this.cacos);
     this.vel = Array.from({ length: n }, (_, i) => { const t = i * 2.4, r = .7 + 2.6 * Math.random(); return [Math.cos(t) * r, 1 + Math.random() * 4.2, Math.sin(t) * r, .035 + .1 * Math.random(), Math.random() * .7]; }); this.o = new T.Object3D(); this.esconde();
@@ -23,13 +24,14 @@ export class Golpes {
   roda(dur, pressa, f) { return new Promise((fim) => { let t = 0, ant = performance.now(); const passo = (agora) => { const dt = Math.min(50, agora - ant); ant = agora; t = Math.min(1, t + dt / dur * (pressa() ? 3 : 1)); f(t, t * dur / 1000); if (t < 1) requestAnimationFrame(passo); else fim(); }; requestAnimationFrame(passo); }); }
   /** Uma coluna. `bate(f)` é chamada no instante do impacto. */
   async coluna({ i, f, cartas, calmo, pressa, dur = 1250, bate }) {
-    const A = this.a, p = cartas.map((c) => c.p), casa = [A.casas[0][i], A.casas[1][i]], C = [A.centro(0, i), A.centro(1, i)], perde = f.loser, dois = p[0] < 3 && p[1] < 3, meio = C[0].clone().lerp(C[1], .5), lanca = [0, 1].map((s) => f.loser >= 0 && (p[s] === 0 || s === 1 - f.loser)), nada = f.tipo === 'nada' || (f.tipo === 'aberta' && perde < 0), alvo = perde >= 0 ? C[perde].clone() : meio.clone(); if (perde >= 0 && p[perde] > 2) alvo.y = .25;
+    const A = this.a, p = cartas.map((c) => c.p), casa = [A.casas[0][i], A.casas[1][i]], C = [A.centro(0, i), A.centro(1, i)], perde = f.loser, dois = p[0] < 3 && p[1] < 3, meio = C[0].clone().lerp(C[1], .5), lanca = [0, 1].map((s) => f.loser >= 0 ? p[s] === 0 || s === 1 - f.loser : f.tipo === 'escudo-aguenta' && p[s] === 0), nada = f.tipo === 'nada' || (f.tipo === 'aberta' && perde < 0), alvo = perde >= 0 ? C[perde].clone() : meio.clone(); if (perde >= 0 && p[perde] > 2) alvo.y = .25;
     const cor = cartas.map((c) => c.art.cor), imp = .56; let fogo = false, bateu = false; A.agito = true;
     if (nada) dur *= .6; await this.roda(calmo ? 350 : dur, pressa, (t, s) => {
       const liga = ease(t / .2), sai = ease((t - .8) / .2), depois = t - imp;
       [0, 1].forEach((k) => {
-        const outro = 1 - k; casa[k].ganho = p[k] > 2 ? 0 : liga * (1 - ease((t - imp) / .25)) * (nada ? .35 : .75); const E = this.escudos[k];
+        const outro = 1 - k; casa[k].ganho = p[k] > 2 ? 0 : liga * (1 - ease((t - imp) / .25)) * (nada ? .35 : .75); const E = this.escudos[k], R = this.contras[k];
         if (p[k] === 1) { E.visible = true; E.position.set(C[k].x, .1, A.z(k)); E.scale.setScalar(.6 + .4 * liga); E.material.uniforms.c.value.set(COR[1]); E.material.uniforms.b.value = Math.max(0, 1 - Math.abs(depois) * 7); E.material.uniforms.o.value = liga * (perde === k ? (depois < 0 ? 1 : 0) : 1 - sai); }
+        if (p[k] === 2) { R.visible = true; R.position.copy(C[k]); R.quaternion.copy(A.cam.quaternion); R.rotateZ(-s * 9); R.scale.setScalar(1.25 - .25 * liga); R.material.opacity = liga * (1 - (perde === k ? ease(depois / .1) : sai)); }
         const fim = C[outro].clone(); if (p[outro] > 2) fim.y = .25; else if (f.tipo === 'escudo-aguenta' && p[outro] === 1) fim.lerp(C[k], .27);
         if (lanca[k] && !calmo) { const d = this.mira(k, C[k], fim, cor[k], cartas[k].f, f.tipo === 'contra' && p[k] === 0 ? .3 : .46), ambos = lanca[0] && lanca[1], av = ease((t - .2) / .2), em = ease((t - .42) / .14), choque = ambos ? d * (.5 * av + (perde < 0 ? 0 : perde === k ? -.42 : .5) * em) : d * ease((t - .2) / .36), apaga = ease((t - imp - .08) / .2); this.raios[k].anda(choque * apaga, Math.max(.001, choque), s); this.raios[k].q.visible = t > .2 && apaga < 1; }
       });

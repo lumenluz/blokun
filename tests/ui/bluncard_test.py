@@ -39,6 +39,14 @@ with sync_playwright() as pw:
         assert q.evaluate("()=>{try{return 'leu '+parent.document.title}catch(e){return e.name}}") == 'SecurityError', 'o jogo não alcança a página'
     def saldo(p): return p.evaluate("JSON.parse(localStorage.getItem('bluncard.treino')||'{}').saldo ?? 1e10")
 
+    def dado(p, k, d=None): return p.evaluate("([k,d])=>JSON.parse(localStorage.getItem('bluncard.treino')||'{}')[k]??d", [k, d])
+    def escolhe(f, n):
+        """Abre o baralho e escolhe n cartas; elas vão sozinhas para a mesa, abertas."""
+        f.locator('#monte').click(); f.locator('body.mao').wait_for(); q = f.locator('#leque button'); assert q.count() >= 5
+        for k in range(n): q.nth(k).click()
+        f.locator('body.arma').wait_for(timeout=60000); assert f.locator('#modos div').count() == n
+    def joga(f, i, m): f.locator(f'#modos [data-i="{i}"][data-p="{m}"]').click(); expect(f.locator(f'#modos [data-i="{i}"][data-p="{m}"]')).to_have_attribute('aria-pressed', 'true')
+
     for lingua, largura, altura in (('pt-BR', 1280, 844), ('en', 390, 844), ('pt-BR', 320, 640)):
         @caso(f'menu Bluncard abaixo da exposição, joga por cima do app sem tocar na carteira · {lingua} {largura}px')
         def _():
@@ -52,7 +60,7 @@ with sync_playwright() as pw:
             antes = p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())")
             b.click(); f = p.frame_locator('.expo-quadro'); pronto(f); isolado(p, 'jogo.html'); f.locator('#jogar').click(); f.locator('body.pede').wait_for()
             x, a = p.locator('.expo-fechar').bounding_box(), f.locator('#bAjuda').bounding_box(); assert a['x'] + a['width'] <= x['x'], 'o botão de fechar cobre a ajuda'
-            f.locator('#monte').click(); f.locator('body.fim').wait_for(timeout=60000); p.wait_for_timeout(900); foto(p, f'bluncard-app-{largura}'); s = saldo(p); assert s in (99e8, 1e10, 101e8), s
+            escolhe(f, 3); f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=60000); p.wait_for_timeout(900); foto(p, f'bluncard-app-{largura}'); s = saldo(p); assert 99e8 <= s <= 101e8, s
             p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); assert p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())") == antes, 'mexeu no que é da carteira'
             b.click(); pronto(p.frame_locator('.expo-quadro')); p.frame_locator('.expo-quadro').locator('#jogar').click(); expect(p.frame_locator('.expo-quadro').locator('#saldo b')).to_have_text(re.compile(str(int(s / 1e8)))); p.context.close()
 
@@ -62,11 +70,21 @@ with sync_playwright() as pw:
             def _():
                 p = pagina(lingua, caminho, largura, altura); fora = []; p.on('request', lambda r: r.url.startswith((BASE, 'data:')) or fora.append(r.url)); f = p.frame_locator('#jogo'); pronto(f); isolado(p, 'jogo.html'); assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'); quadro = p.locator('#jogo').bounding_box()
                 for n in ((1, 2, 3, 4, 5) if largura == 1536 else (1, 5)):
-                    f.locator(f'#tam button >> nth={n - 1}').click(); f.locator('#jogar').click(); f.locator('body.pede').wait_for(); f.locator('#mais').click(); antes = saldo(p)
-                    for s in ('#toque', '#saldo', '.quanto', '#bInicio', '#bAjuda', '#linha'):
+                    f.locator(f'#tam button >> nth={n - 1}').click(); f.locator('#jogar').click(); f.locator('body.pede').wait_for(); f.locator('#tBlun').click(); f.locator('#mais').click(); antes = saldo(p)
+                    for s in ('#toque', '#saldo', '.quanto', '#tipo', '#bInicio', '#bAjuda', '#linha'):
                         c = f.locator(s).bounding_box(); assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1, f'{s} fora com {n}: {c}'
-                    f.locator('#monte').click(); f.locator('body.fim').wait_for(timeout=60000); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
-                    assert (d > 0) == (r in ('Vitória', 'Victory')) and (d < 0) == (r in ('Derrota', 'Defeat')), (r, d); assert a == b or (a > b) == (d > 0), (a, b, d); f.locator('#bInicio').click(); f.locator('body.inicio').wait_for()
+                    carta = n in (3, 5); f.locator('#tCarta' if carta else '#tBlun').click(); tinha = dado(p, 'cartas'); escolhe(f, n); joga(f, 0, 1); joga(f, n - 1, 2)
+                    if n > 1: joga(f, 0, 2); assert f.locator('#modos .m2[aria-pressed=true]').count() == 1, 'só um Reverte'; assert f.locator(f'#modos [data-i="{n - 1}"][data-p="0"]').get_attribute('aria-pressed') == 'true'
+                    caixas = [f.locator('#modos button').nth(k).bounding_box() for k in range(3 * n)] + [f.locator(x).bounding_box() for x in ('#vai', '#troca')]
+                    for c in caixas: assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1 and c['height'] >= 40 and c['width'] >= 18, f'botão fora ou pequeno com {n}: {c}'
+                    for k, c in enumerate(caixas):
+                        for e in caixas[k + 1:]: assert c['x'] + c['width'] <= e['x'] + 1 or e['x'] + e['width'] <= c['x'] + 1 or c['y'] + c['height'] <= e['y'] + 1 or e['y'] + e['height'] <= c['y'] + 1, f'botões um sobre o outro com {n}: {c} {e}'
+                    assert all(abs(caixas[3 * k + a]['y'] - caixas[3 * k]['y']) < 6 for k in range(n) for a in (1, 2)), 'os três símbolos ficam lado a lado'; assert f.locator('#modos button').evaluate_all("l=>l.every(e=>e.getAttribute('aria-label')&&e.querySelector('svg'))"); n == 5 and foto(p, f'bluncard-jogada-{lingua}-{largura}')
+                    f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=60000); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
+                    assert (a > b) == (r in ('Vitória', 'Victory')) and (a < b) == (r in ('Derrota', 'Defeat')), (r, a, b); assert a + b <= n
+                    if carta: assert d == 0; fica = dado(p, 'cartas'); assert len(fica) == len(tinha) + a - b or len(fica) == 10, (len(tinha), a, b, len(fica))
+                    else: assert dado(p, 'cartas') == tinha; assert (d > 0) == (a > b) and (d < 0) == (a < b), (a, b, d)
+                    f.locator('#bInicio').click(); f.locator('body.inicio').wait_for()
                 foto(p, f'bluncard-{lingua}-{largura}'); assert not fora, fora; p.context.close()
 
     @caso('duelo a dois pelos relays: combinar, contrapropor, aceitar, e os saldos fecham')
@@ -92,10 +110,11 @@ with sync_playwright() as pw:
             q, o = ((a, b), (b, a), (a, b))[k]; q.locator('#valor').fill(v); q.locator('#valor').press('Enter')
             if k < 2: expect(o.locator('#linha')).to_contain_text(texto, timeout=15000)
             else: A.wait_for_timeout(4000)
-            antes = saldo(A) + saldo(B); q.locator('#monte').click(); expect(o.locator('#linha')).to_have_class('bom', timeout=15000); k == 0 and foto(B, 'bluncard-aceitou'); o.locator('#monte').click()
+            if k == 2: q.locator('#tCarta').click(); expect(o.locator('#linha')).to_contain_text('carta' if o is a else 'card', timeout=15000)
+            antes = saldo(A) + saldo(B); cartas = sorted(dado(A, 'cartas') + dado(B, 'cartas')); escolhe(q, 2); joga(q, 1, 2); q.locator('#vai').click(); expect(o.locator('#linha')).to_have_class('bom', timeout=15000); k == 0 and foto(B, 'bluncard-aceitou'); escolhe(o, 2); joga(o, 0, 1); assert o.locator('body.joga').count() == 0; o.locator('#vai').click()
             for z in (a, b): z.locator('body.joga').wait_for(timeout=20000)
             for z in (a, b): z.locator('body.fim').wait_for(timeout=60000)
-            A.wait_for_timeout(300); assert (a.locator('#eu').inner_text(), a.locator('#ele').inner_text()) == (b.locator('#ele').inner_text(), b.locator('#eu').inner_text()); assert saldo(A) + saldo(B) == antes == 2e10, (saldo(A), saldo(B)); k == 0 and foto(A, 'bluncard-dois')
+            A.wait_for_timeout(300); assert (a.locator('#eu').inner_text(), a.locator('#ele').inner_text()) == (b.locator('#ele').inner_text(), b.locator('#eu').inner_text()); assert saldo(A) + saldo(B) == antes == 2e10, (saldo(A), saldo(B)); k == 0 and foto(A, 'bluncard-dois'); assert sorted(dado(A, 'cartas') + dado(B, 'cartas')) == cartas, 'carta que sai de um entra no outro'
         assert all('ABC' not in json.dumps(e) and cod not in json.dumps(e) for _, e in ligados), 'o relay não vê o código'; [p.context.close() for p in ps]
 
     nav.close()

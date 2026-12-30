@@ -1,12 +1,12 @@
-// Bluncard: cartas saídas dos blocos, sorteio sem lado, duelo a dois em rede ruim, trapaça, canal assinado e isolamento da carteira.
+// Bluncard: cartas saídas dos blocos, jogada lacrada, duelo a dois em rede ruim, trapaça, canal assinado e isolamento da carteira.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import vm from 'node:vm';
 import { marca } from '../scripts/bluncard-montar.mjs';
 import { cartas } from '../scripts/bluncard-cartas.mjs';
-import { acaso, julga, sorteia } from '../src/bluncard/sorte.js';
-import { baralha, codigoNovo, Mesa2, valida } from '../src/bluncard/mesa2.js';
+import { acaso, acerta, julga, robo } from '../src/bluncard/regras.js';
+import { codigoNovo, Mesa2, valida } from '../src/bluncard/mesa2.js';
 import { BLUN, degrau, le, texto } from '../src/bluncard/valor.js';
 import { limpaBluncard } from '../src/ui/bluncard-moldura.js';
 vm.runInThisContext(readFileSync('src/vendor/noble-schnorr.js', 'utf8'));
@@ -15,16 +15,9 @@ const { abreCanal, assina, confere, KIND_JOGO } = await import('../src/bluncard/
 assert.ok(readFileSync('src/bluncard/pronto.js', 'utf8').startsWith('// fontes ' + marca()), 'pronto.js está velho: rode node scripts/bluncard-montar.mjs');
 const LISTA = JSON.parse(readFileSync('src/bluncard/cartas.json', 'utf8')); assert.deepEqual(LISTA, JSON.parse(JSON.stringify(cartas()))); assert.equal(LISTA.length, 72);
 for (const p of ['holo', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
-const C = LISTA.map(([h, f, m, a, d]) => ({ h, f, m, a, d })); console.log('  ✓ 72 cartas iguais às que os blocos geram, e o programa pronto é o destas fontes');
+const C = LISTA.map(([h, f, m, g]) => ({ h, f, m, g })), existe = (h) => C.some((c) => c.h === h), joga = (n) => robo(C, [], n), poe = (l) => l.map(([h, p]) => ({ ...C.find((c) => c.h === h), p })); console.log('  ✓ 72 cartas iguais às que os blocos geram, e o programa pronto é o destas fontes');
 
-for (let n = 1; n <= 5; n++) {
-  const N = 20000, v = [0, 0, 0], vezes = {}; let ataque = 0; for (let i = 0; i < N; i++) { const l = sorteia(C, n); assert.equal(new Set(l.flat().map((c) => c.h)).size, 2 * n); for (const c of l.flat()) { ataque += c.p === 0; vezes[c.h] = (vezes[c.h] ?? 0) + 1; } v[julga(l).vence + 1]++; }
-  assert.ok(Math.abs(v[1] - v[2]) / Math.sqrt(N) < 5, `lado favorecido com ${n}`); assert.ok(Math.abs(ataque / (2 * n * N) - .5) < .02); const e = 2 * n * N / 72; assert.ok(Object.values(vezes).every((q) => Math.abs(q - e) < 7 * Math.sqrt(e)));
-}
 for (let i = 0; i < 200; i++) assert.ok([0, 1, 2].includes(acaso(3)));
-{ const c = (a, d, p) => ({ a, d, p }), r = julga([[c(2000, 1, 0), c(1000, 1, 0)], [c(1000, 1, 0), c(1, 1100, 1)]]); assert.deepEqual([r.placar, r.vence, r.desempate], [[1, 1], 0, true]); assert.equal(julga([[c(5, 1, 0)], [c(1, 5, 1)]]).vence, -1); }
-console.log('  ✓ 100.000 sorteios: os dois lados com a mesma chance, sem carta repetida');
-
 let q = 7;
 const R = () => (q = q * 48271 % 2147483647) / 2147483647;
 const espera = () => new Promise((r) => setImmediate(r));
@@ -55,7 +48,7 @@ class Rede {
 function par(perda, sa = 1e10, sb = 1e10, n = 3) {
   const net = new Rede(perda), fim = [[], []];
   const cria = (papel, k, saldo) => {
-    const m = new Mesa2({ papel, codigo: "ABC234", n, saldo: () => saldo + fim[k].reduce((t, f) => t + f.ganho, 0), manda: (e) => net.manda(m, e), fim: (f) => fim[k].push({ ...f, ganho: 0 }) });
+    const m = new Mesa2({ papel, codigo: "ABC234", n, existe, saldo: () => saldo + fim[k].reduce((t, f) => t + f.ganho, 0), manda: (e) => net.manda(m, e), fim: (f) => fim[k].push({ ...f, ganho: acerta(julga(f.jogadas.map(poe)), f.tipo, f.valor, f.jogadas.map(poe)).moedas }) });
     net.no.push(m);
     return m;
   };
@@ -71,21 +64,18 @@ for (let t = 0; t < 120; t++) {
       a.pulsa();
       b.pulsa();
       await net.passo();
-      if (R() < 0.1 && !a.c && fim[0].length < k) a.propoe(Math.floor(R() * 1e9));
+      if (R() < 0.1 && !a.c && fim[0].length < k) a.propoe(Math.floor(R() * 1e9), R() < 0.3 ? 'carta' : 'blun');
       if (R() < 0.1 && !b.c && fim[1].length < k) b.propoe(Math.floor(R() * 1e9));
-      if (a.par && fim[0].length < k && !a.c && R() < 0.5) await a.aceita();
-      if (b.par && fim[1].length < k && !b.c && R() < 0.5) await b.aceita();
+      if (a.par && fim[0].length < k && !a.c && R() < 0.5) await a.aceita(joga(a.n));
+      if (b.par && fim[1].length < k && !b.c && R() < 0.5) await b.aceita(joga(b.n));
       if (R() < 0.02) a.desiste();
       await espera();
     }
     const x = fim[0][k - 1], y = fim[1][k - 1];
-    assert.equal(x.semente, y.semente);
-    assert.equal(x.valor, y.valor);
-    assert.equal(x.n, y.n);
-    assert.equal(x.r, y.r);
-    const la = await baralha(C, x.n, x.semente, "a"), lb = await baralha(C, y.n, y.semente, "b");
-    assert.deepEqual(la.map((l) => l.map((c) => [c.h, c.p])), lb.slice().reverse().map((l) => l.map((c) => [c.h, c.p])));
-    const ja = julga(la), jb = julga(lb);
+    assert.deepEqual(x.jogadas, y.jogadas.slice().reverse(), "cada um vê a mesma jogada, do seu lado");
+    for (const c of ["valor", "tipo", "n", "r"]) assert.equal(x[c], y[c]);
+    assert.equal(x.ganho + y.ganho, 0, "nenhum kostab some nem aparece");
+    const ja = julga(x.jogadas.map(poe)), jb = julga(y.jogadas.map(poe));
     assert(ja.vence === -1 ? jb.vence === -1 : ja.vence === 1 - jb.vence);
     vit[ja.vence + 1]++;
     rodadas++;
@@ -96,7 +86,7 @@ for (let t = 0; t < 120; t++) {
     if (m.c) visto[m.papel + m.r + ":" + m.ver] = 1;
   }
 }
-console.log(rodadas, "duelos a dois iguais nos dois lados, com até 80% das mensagens perdidas");
+console.log('  ✓', rodadas, "duelos a dois iguais nos dois lados, com até 80% das mensagens perdidas");
 {
   const { net, a, b } = par(0);
   let pego = "";
@@ -106,10 +96,10 @@ console.log(rodadas, "duelos a dois iguais nos dois lados, com até 80% das mens
     b.pulsa();
     await net.passo();
   }
-  await a.aceita();
-  await b.aceita();
-  const m = b.manda;
-  b.manda = (e) => m(e.s ? { ...e, s: "0".repeat(64) } : e);
+  await a.aceita([[36, 1], [46, 2], [1601, 0]]);
+  await b.aceita([[36, 0], [46, 0], [66, 0]]);
+  const m = b.manda; // depois de lacrar, tenta trocar a carta mais fraca pela mais forte
+  b.manda = (e) => m(e.s ? { ...e, s: e.s.replace("66.0", "1601.0") } : e);
   for (let i = 0; i < 6; i++) {
     a.pulsa();
     b.pulsa();
@@ -117,6 +107,12 @@ console.log(rodadas, "duelos a dois iguais nos dois lados, com até 80% das mens
     await espera();
   }
   assert.equal(pego, "trapaca");
+}
+for (const ruim of ["36.2,46.2,66.0", "36.0,46.0", "36.0,46.0,999999.0"]) { // lacra uma jogada proibida: dois Revertes, carta a menos, carta que não existe
+  const { net, a, b } = par(0); let pego = ""; a.erro = (e) => pego = e;
+  for (let i = 0; i < 4; i++) { a.pulsa(); b.pulsa(); await net.passo(); }
+  await b.aceita([[36, 2], [46, 2], [66, 0]]); assert.equal(b.c, null, "o próprio aparelho recusa"); b.s = "a".repeat(64) + ":" + ruim; b.c = await b.lacre(b.s, "b");
+  await a.aceita([[36, 0], [46, 0], [66, 0]]); for (let i = 0; i < 6; i++) { a.pulsa(); b.pulsa(); await net.passo(); await espera(); } assert.equal(pego, "trapaca", ruim);
 }
 {
   const { net, a, b } = par(0, 1e10, 5e8);
@@ -140,22 +136,12 @@ console.log(rodadas, "duelos a dois iguais nos dois lados, com até 80% das mens
   }
   assert.equal(cheia, "cheia");
   assert.equal(a.par, b.de);
-  for (const x of [null, 1, "x", [], {}, { v: 1 }, { ...a.estado(), valor: -5 }, { ...a.estado(), valor: 1.5 }, { ...a.estado(), n: 9 }, { ...a.estado(), s: "<img>" }, { ...a.estado(), de: {} }]) {
+  for (const x of [null, 1, "x", [], {}, { v: 1 }, { ...a.estado(), v: 1 }, { ...a.estado(), tipo: 'real' }, { ...a.estado(), s: 'a'.repeat(64) + ':1.0;<img>' }, { ...a.estado(), valor: -5 }, { ...a.estado(), valor: 1.5 }, { ...a.estado(), n: 9 }, { ...a.estado(), s: "<img>" }, { ...a.estado(), de: {} }]) {
     assert.equal(valida(x), false);
     await b.recebe(x);
   }
 }
 assert(/^[A-HJ-NP-Z2-9]{6}$/.test(codigoNovo()));
-{
-  const v = [0, 0, 0], N = 6e3;
-  for (let i = 0; i < N; i++) {
-    const b = new Uint8Array(32);
-    crypto.getRandomValues(b);
-    v[julga(await baralha(C, 3, Buffer.from(b).toString("hex"), "a")).vence + 1]++;
-  }
-  assert(Math.abs(v[1] - v[2]) / Math.sqrt(N) < 4);
-  console.log("lado a", (100 * v[1] / N).toFixed(1) + "%, lado b", (100 * v[2] / N).toFixed(1) + "%");
-}
 assert.equal(le("1,5", "blun"), 1.5 * BLUN);
 assert.equal(le("0.00000001", "blun"), 1);
 assert.equal(le("0,1", "blun"), 1e7);
@@ -181,11 +167,11 @@ console.log("valores ok");
   // Três relays de mentira: um mudo, um que cai e volta, um que repete tudo e joga lixo.
   const casas = {}; class WS { constructor(u) { this.u = u; if (u === 'mudo') return; (casas[u] ??= new Set()).add(this); setTimeout(() => this.onopen?.(), 2); } send(m) { const d = JSON.parse(m); if (d[0] === 'REQ') { this.f = d[2]; assert.deepEqual(d[2].kinds, [KIND_JOGO]); assert.ok(!m.includes('ABC234'), 'o relay não vê o código'); return; } for (const w of casas[this.u]) for (let i = 0; i < (this.u === 'eco' ? 2 : 1); i++) { w.onmessage?.({ data: JSON.stringify(['EVENT', 'mesa', d[1]]) }); if (this.u === 'eco') w.onmessage?.({ data: '{lixo' }); } } close() { casas[this.u]?.delete(this); } }
   const fim = [[], []], ms = ['a', 'b'].map((papel, i) => new Mesa2({ papel, codigo: 'ABC234', n: 3, valor: 5e8, saldo: () => 1e10, manda: (x) => cs[i]?.manda(x), fim: (f) => fim[i].push(f) })), cs = []; for (const m of ms) { const c = await abreCanal('ABC234', (x) => m.recebe(x), { relays: ['mudo', 'cai', 'eco'], WS, prazo: 500 }); m.de = c.de; cs.push(c); }
-  for (let k = 0; k < 40 && !(fim[0].length && fim[1].length); k++) { ms.forEach((m) => { m.pulsa(); if (m.par) m.aceita(); }); if (k === 1) for (const w of [...casas.cai]) w.onclose?.(); await new Promise((r) => setTimeout(r, 30)); }
-  assert.equal(fim[0][0].semente, fim[1][0].semente); assert.equal(fim[0][0].valor, 5e8); cs.forEach((c) => c.fecha()); assert.equal(await abreCanal('ABC234', () => {}, { relays: ['mudo'], WS, prazo: 20 }), null, 'sem relay, avisa'); console.log('  ✓ canal assinado: mensagem falsa não entra, e basta um relay vivo');
+  for (let k = 0; k < 40 && !(fim[0].length && fim[1].length); k++) { ms.forEach((m) => { m.pulsa(); if (m.par) m.aceita([[36, 0], [46, 2], [66, 1]]); }); if (k === 1) for (const w of [...casas.cai]) w.onclose?.(); await new Promise((r) => setTimeout(r, 30)); }
+  assert.deepEqual(fim[0][0].jogadas, fim[1][0].jogadas); assert.equal(fim[0][0].valor, 5e8); cs.forEach((c) => c.fecha()); assert.equal(await abreCanal('ABC234', () => {}, { relays: ['mudo'], WS, prazo: 20 }), null, 'sem relay, avisa'); console.log('  ✓ canal assinado: mensagem falsa não entra, e basta um relay vivo');
 }
-{ // a página de fora só aceita os quatro campos do treino
-  assert.deepEqual(limpaBluncard({ saldo: 5, aposta: 1e8, tam: 3, un: 'kostab' }), { saldo: 5, aposta: 1e8, tam: 3, un: 'kostab' }); for (const x of [null, 1, 'a', [], { saldo: -1, tam: 9, un: 'x', aposta: 1.5, 'blokun.wallet': 1 }, { saldo: '<b>' }, { __proto__: { saldo: 1 }, tam: '3' }]) assert.deepEqual(Object.keys(limpaBluncard(x)).filter((k) => k !== 'saldo'), []);
+{ // a página de fora só aceita os campos do treino
+  { const d = { saldo: 5, aposta: 1e8, tam: 3, un: 'kostab', tipo: 'carta', cartas: [36, 46] }; assert.deepEqual(limpaBluncard(d), d); } for (const x of [null, 1, 'a', [], { saldo: -1, tam: 9, un: 'x', aposta: 1.5, 'blokun.wallet': 1 }, { saldo: '<b>' }, { cartas: ['<b>'] }, { cartas: Array(501).fill(1) }, { cartas: { length: 1 } }, { tipo: 'real' }, { __proto__: { saldo: 1 }, tam: '3' }]) assert.deepEqual(Object.keys(limpaBluncard(x)).filter((k) => k !== 'saldo'), []);
   execFileSync(process.execPath, ['scripts/build-standalone.mjs'], { stdio: 'pipe' });
   for (const p of ['pt', 'en']) {
     const fora = readFileSync(`dist/${p}/bluncard/index.html`, 'utf8'), jogo = readFileSync(`dist/${p}/bluncard/jogo.html`, 'utf8'); assert.match(fora, /<iframe id="jogo"[^>]* sandbox="allow-scripts"/); assert.ok(!/allow-same-origin/.test(fora)); assert.match(fora, /default-src 'none'/);
