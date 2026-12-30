@@ -2589,8 +2589,10 @@ class RelayBase {
       const list = (col, arr, fn = (v) => v) => {
         if (!Array.isArray(arr)) return;
         const vals = arr.slice(0, 500).map(fn).filter((v) => v !== null);
-        where.push(vals.length ? `${col} IN (${vals.map(() => '?').join(',')})` : '0');
-        args.push(...vals);
+        // O banco da Cloudflare recusa consulta com mais de 100 valores, e quem pediu ficava sem resposta: lista grande vai
+        // inteira num valor só. As pequenas ficam como estão, porque assim a consulta comum aproveita a ordem do índice.
+        if (vals.length > 16) { where.push(`${col} IN (SELECT value FROM json_each(?))`); args.push(JSON.stringify(vals)); }
+        else { where.push(vals.length ? `${col} IN (${vals.map(() => '?').join(',')})` : '0'); args.push(...vals); }
       };
       list('kind', f.kinds, (k) => (Number.isSafeInteger(k) ? k : null));
       list('t', f['#t'], (v) => (typeof v === 'string' ? v : null));

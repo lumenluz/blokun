@@ -244,7 +244,7 @@ export class BlockIndex {
     if (!this.networks.get(t)?.raiz || !m.length || !k.length) return [];
     const depois = Number(textos(f['#d'], /^\d{1,15}$/, 1)[0] ?? 0), lista = (v) => v.map(() => '?').join(',');
     return this.sql.exec(`SELECT n AS cursor, t, x, bytes FROM raiz_orfas WHERE t = ? AND n IN
-      (SELECT n FROM raiz_orfas_chaves WHERE m IN (${lista(m)}) AND k IN (${lista(k)}) AND n > ?) ORDER BY n LIMIT ${ORFAS_POR_PAGINA}`, t, ...m, ...k, depois).toArray();
+      (SELECT n FROM raiz_orfas_chaves WHERE m IN (${lista(m)}) AND k IN (SELECT value FROM json_each(?)) AND n > ?) ORDER BY n LIMIT ${ORFAS_POR_PAGINA}`, t, ...m, JSON.stringify(k), depois).toArray();
   }
 
   /** Preserva a cadeia de maior trabalho e a ancestralidade de ramos ainda na janela. */
