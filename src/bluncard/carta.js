@@ -59,6 +59,12 @@ export function placas(c) {
   ['ataque', 'escudo', 'reverte'].forEach((k, p) => { const cor = COR[p], Y = p * 128, g = x.createLinearGradient(0, Y, 0, Y + 128); g.addColorStop(0, cor); g.addColorStop(1, cor + 'b0'); x.fillStyle = '#05070b'; x.fillRect(0, Y, 412, 128); x.fillStyle = g; x.beginPath(); x.roundRect(4, Y + 4, 404, 120, 16); x.fill(); x.save(); x.translate(16, Y + 26); x.scale(3.1, 3.1); icone(x, k, '#0a0c10', 2.6); x.restore(); x.fillStyle = '#0a0c10'; x.textAlign = 'center'; x.textBaseline = 'alphabetic'; let t = 104; const v = poder(forca({ g: c.g, p })); do x.font = `700 ${t}px 'Chakra Petch',sans-serif`; while (x.measureText(v).width > 296 && t-- > 60); x.fillText(v, 250, Y + 100); });
   return cv;
 }
+/** O símbolo da tecla: gravado no metal (apagado) ou só o sulco com luz (aceso). */
+export function sulco(p, aceso) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const x = cv.getContext('2d'), k = ['ataque', 'escudo', 'reverte'][p], poe = (cor, dx, dy) => { x.save(); x.translate(44 + dx, 44 + dy); x.scale(7, 7); icone(x, k, cor, 2.1); x.restore(); };
+  if (aceso) { x.shadowColor = COR[p]; x.shadowBlur = 26; poe(COR[p], 0, 0); } else { poe('rgba(225,236,250,.5)', 0, 4); poe('rgba(0,0,0,.85)', 0, -3); poe('#10141b', 0, 0); }
+  return cv;
+}
 /** O verso: dourado no baralho de quem joga, vermelho nas cartas do rival. */
 export function verso(rival) {
   const cv = document.createElement('canvas'); cv.width = 480; cv.height = 640; const x = cv.getContext('2d'), o = x.createLinearGradient(0, 0, 480, 640); for (const [p, c] of rival ? [[0, '#ff9aa8'], [.3, '#7a1f2e'], [.55, '#f2566f'], [.8, '#6a1826'], [1, '#e04a62']] : [[0, '#f3d79a'], [.3, '#7a5a26'], [.55, '#e2b668'], [.8, '#6d4f20'], [1, '#d9ab5b']]) o.addColorStop(p, c);

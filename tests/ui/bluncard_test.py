@@ -74,12 +74,12 @@ with sync_playwright() as pw:
                     for s in ('#toque', '#saldo', '.quanto', '#tipo', '#bInicio', '#bAjuda', '#linha'):
                         c = f.locator(s).bounding_box(); assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1, f'{s} fora com {n}: {c}'
                     carta = n in (3, 5); f.locator('#tCarta' if carta else '#tBlun').click(); tinha = dado(p, 'cartas'); escolhe(f, n); joga(f, 0, 1); joga(f, n - 1, 2)
-                    if n > 1: joga(f, 0, 2); assert f.locator('#modos .m2[aria-pressed=true]').count() == 1, 'só um Reverte'; assert f.locator(f'#modos [data-i="{n - 1}"][data-p="0"]').get_attribute('aria-pressed') == 'true'
+                    if n > 1: joga(f, 0, 2); assert f.locator('#modos [data-p="2"][aria-pressed=true]').count() == 1, 'só um Reverte'; assert f.locator(f'#modos [data-i="{n - 1}"][data-p="0"]').get_attribute('aria-pressed') == 'true'
                     caixas = [f.locator('#modos button').nth(k).bounding_box() for k in range(3 * n)] + [f.locator(x).bounding_box() for x in ('#vai', '#troca')]
                     for c in caixas: assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1 and c['height'] >= 40 and c['width'] >= 18, f'botão fora ou pequeno com {n}: {c}'
                     for k, c in enumerate(caixas):
                         for e in caixas[k + 1:]: assert c['x'] + c['width'] <= e['x'] + 1 or e['x'] + e['width'] <= c['x'] + 1 or c['y'] + c['height'] <= e['y'] + 1 or e['y'] + e['height'] <= c['y'] + 1, f'botões um sobre o outro com {n}: {c} {e}'
-                    assert all(abs(caixas[3 * k + a]['y'] - caixas[3 * k]['y']) < 6 for k in range(n) for a in (1, 2)), 'os três símbolos ficam lado a lado'; assert f.locator('#modos button').evaluate_all("l=>l.every(e=>e.getAttribute('aria-label')&&e.querySelector('svg'))"); n == 5 and foto(p, f'bluncard-jogada-{lingua}-{largura}')
+                    assert all(abs(caixas[3 * k + a]['y'] - caixas[3 * k]['y']) < 6 for k in range(n) for a in (1, 2)), 'os três símbolos ficam lado a lado'; assert f.locator('#modos button').evaluate_all("l=>l.every(e=>e.getAttribute('aria-label'))"); n == 5 and foto(p, f'bluncard-jogada-{lingua}-{largura}')
                     f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=60000); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
                     assert (a > b) == (r in ('Vitória', 'Victory')) and (a < b) == (r in ('Derrota', 'Defeat')), (r, a, b); assert a + b <= n
                     if carta: assert d == 0; fica = dado(p, 'cartas'); assert len(fica) == len(tinha) + a - b or len(fica) == 10, (len(tinha), a, b, len(fica))

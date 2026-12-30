@@ -1,9 +1,9 @@
 // A arena: mesa de pedra e metal com relevo de verdade, iluminada por área, num salão de monolitos. Tudo é calculado; nenhuma imagem é baixada.
 import * as T from 'three';
-import { campo, placas, verso } from './carta.js';
+import { campo, placas, verso, sulco } from './carta.js';
 const luzinha = { transparent: true, depthWrite: false, blending: T.AdditiveBlending };
 const tau = Math.PI * 2, V = (...a) => new T.Vector3(...a);
-const LARG = 2.1, ALT = 2.8, FILA = 2.3, FUNDO = 9.2, CORTE = 1.15, ALTO = 1.18, PECA = 2.35, SWING = 5.5; let PASSO = 3.7;
+const LARG = 2.1, ALT = 2.8, FILA = 2.3, FUNDO = 9.2, CORTE = 1.15, ALTO = 1.18, PECA = 2.35, SWING = 5.5, TECLA = .68, VAO = .72, TZ = 4.43; let PASSO = 3.7;
 const semente = (s) => () => (s = s * 48271 % 2147483647) / 2147483647;
 const tela = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d', { willReadFrequently: true }), w, h); return c; };
 const mapa = (c, cor) => { const t = new T.CanvasTexture(c); if (cor) t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t; };
@@ -98,6 +98,7 @@ export class Arena {
     const face = new T.ShapeGeometry(octo(w, h, CORTE)), p = face.attributes.position, uv = face.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + .5, p.getY(i) / h + .5);
     this.mTampo ??= new T.MeshStandardMaterial({ normalScale: new T.Vector2(1.1, 1.1), roughness: 1, metalness: 1, envMapIntensity: 1.75, emissive: 0xffffff, emissiveIntensity: 2.5 }); Object.assign(this.mTampo, pele); const topo = new T.Mesh(face, this.mTampo); topo.rotation.x = -Math.PI / 2; g.add(topo);
     const aro = octo(w + .7, h + .7, CORTE + .2); aro.holes.push(octo(w - .06, h - .06, CORTE)); this.mAro ??= new T.MeshStandardMaterial({ color: 0x3a4454, roughness: .28, metalness: 1 }); const a = new T.Mesh(new T.ExtrudeGeometry(aro, { depth: .16, bevelSize: .07, bevelThickness: .07, bevelSegments: 4 }), this.mAro); a.rotation.x = -Math.PI / 2; a.position.y = -.12; g.add(a);
+    this.borda(g, n, w);
     this.mCorpo ??= new T.MeshStandardMaterial({ color: 0x12161e, roughness: .5, metalness: .8 }); const corpo = new T.Mesh(new T.ExtrudeGeometry(octo(w + .5, h + .5, CORTE + .15), { depth: .8, bevelSize: .1, bevelThickness: .12, bevelSegments: 3 }), this.mCorpo); corpo.rotation.x = -Math.PI / 2; corpo.position.y = -1.08; g.add(corpo);
     this.mFio ??= [0x46d6ff, 0xff4a72].map((c) => [new T.MeshBasicMaterial({ color: c }), new T.MeshBasicMaterial({ map: brilho(), color: c, opacity: .42, ...luzinha })]);
     for (const [z, k] of [[1, 0], [-1, 1]]) { const f = new T.Mesh(new T.BoxGeometry(w - 2.6 * CORTE, .035, .035), this.mFio[k][0]); f.position.set(0, -.36, z * (h / 2 + .37)); g.add(f); const b = new T.Mesh(new T.PlaneGeometry(w * .95, 1.5), this.mFio[k][1]); b.position.set(0, -.36, z * (h / 2 + .4)); if (z < 0) b.rotation.y = Math.PI; g.add(b); }
@@ -109,6 +110,19 @@ export class Arena {
     if (!this.nucleo) { this.nucleo = new T.Group(); const cubo = new T.Mesh(new T.BoxGeometry(.3, .3, .3), new T.MeshStandardMaterial({ color: 0xffb53c, emissive: 0xe07b08, emissiveIntensity: .9, roughness: .25, metalness: .6 })); this.nucleo.add(cubo); halo(this.nucleo, 0xffa530, 1.3, 0, .45); this.nucleo.add(new T.PointLight(0xffa640, 7, 6, 1.8)); this.cena.add(this.nucleo); }
     this.limpa(); this.kElo = null; this.ajusta();
   }
+  /** A borda de quem joga: uma régua do mesmo metal, com três teclas cunhadas na frente de cada carta. */
+  borda(g, n, w) {
+    const d = TECLA / 2, r = .09, regua = new T.Shape([[-w / 2 + .06, -3.95], [w / 2 - .06, -3.95], [w / 2 - 1.02, -4.91], [-w / 2 + 1.02, -4.91]].map(([a, b]) => new T.Vector2(a, b))), furo = (x, y, e) => { const s = new T.Path(), m = d + e; s.moveTo(x - m + r, y - m); s.lineTo(x + m - r, y - m); s.quadraticCurveTo(x + m, y - m, x + m, y - m + r); s.lineTo(x + m, y + m - r); s.quadraticCurveTo(x + m, y + m, x + m - r, y + m); s.lineTo(x - m + r, y + m); s.quadraticCurveTo(x - m, y + m, x - m, y + m - r); s.lineTo(x - m, y - m + r); s.quadraticCurveTo(x - m, y - m, x - m + r, y - m); return s; };
+    for (let i = 0; i < n; i++) for (let p = 0; p < 3; p++) regua.holes.push(furo(this.x(i) + (p - 1) * VAO, -TZ, -.004));
+    const base = new T.Mesh(new T.ExtrudeGeometry(regua, { depth: .22, bevelSize: .012, bevelThickness: .02, bevelSegments: 2 }), this.mAro); base.rotation.x = -Math.PI / 2; base.position.y = .06; g.add(base);
+    const poco = new T.Mesh(new T.PlaneGeometry(w - 2.2, TECLA + .12).rotateX(-Math.PI / 2), this.mPoco ??= new T.MeshBasicMaterial({ color: 0x020305 })); poco.position.set(0, .125, TZ); g.add(poco);
+    this.mTecla ??= new T.MeshStandardMaterial({ color: 0x4a5568, roughness: .34, metalness: 1 }); this.tSulco ??= [0, 1, 2].map((p) => [0, 1].map((a) => mapa(sulco(p, a), true))); const corpo = new T.ExtrudeGeometry(chapa(TECLA - .075, TECLA - .075, r), { depth: .2, bevelSize: .022, bevelThickness: .03, bevelSegments: 3 }).rotateX(-Math.PI / 2), face = new T.PlaneGeometry(TECLA, TECLA).rotateX(-Math.PI / 2);
+    this.teclas = Array.from({ length: n }, (_, i) => [0, 1, 2].map((p) => { const t = new T.Group(), a = new T.Mesh(face, new T.MeshBasicMaterial({ map: this.tSulco[p][0], transparent: true, depthWrite: false })), b = new T.Mesh(face, new T.MeshBasicMaterial({ map: this.tSulco[p][1], opacity: 0, toneMapped: false, ...luzinha })); a.position.y = .233; b.position.y = .236; const metal = this.mTecla.clone(); t.add(new T.Mesh(corpo, metal), a, b); t.position.set(this.x(i) + (p - 1) * VAO, .11, TZ); g.add(t); return { t, metal, luz: b.material, v: 0, alvo: 0, sobre: 0 }; }));
+  }
+  /** Afunda a tecla da jogada escolhida; `null` solta todas. */
+  aperta(modos) { this.teclas?.forEach((l, i) => l.forEach((k, p) => { k.alvo = modos?.[i] === p ? 1 : 0; })); }
+  /** Centro e meia largura da área de toque de uma tecla, na tela. */
+  tecla(i, p) { const e = this.r.domElement, q = (x, z) => { const v = V(x, .3, z).project(this.cam); return [(v.x + 1) / 2 * e.clientWidth, (1 - v.y) / 2 * e.clientHeight]; }, x = this.x(i) + (p - 1) * VAO, m = Math.min(VAO, PASSO / 3) / 2, [cx, cy] = q(x, TZ); return [cx, cy, q(x + m, TZ)[0] - q(x - m, TZ)[0], q(x, TZ + VAO / 2)[1] - q(x, TZ - VAO / 2)[1]]; }
   limpa() { this.casas.flat().forEach((c) => this.solta(c)); this.casas = [[], []]; }
   x(i) { return (i - (this.n - 1) / 2) * PASSO; } z(s) { return s ? -FILA : FILA; }
   /** Centro do holograma de uma casa. */
@@ -157,6 +171,7 @@ export class Arena {
   quadro(dt, { sel = -1, calmo = false } = {}) {
     this.tempo += dt; const t = this.tempo; let vivo = false;
     if (this.tremor) this.camera();
+    this.teclas?.forEach((l) => l.forEach((k) => { if (Math.abs(k.alvo - k.v) > .002) { k.v = calmo ? k.alvo : k.v + (k.alvo - k.v) * Math.min(1, dt * 22); vivo = true; } k.t.position.y = .11 - k.v * .14; k.metal.color.setRGB(.069 - .06 * k.v, .091 - .08 * k.v, .138 - .12 * k.v); k.luz.opacity = Math.max(k.v, k.sobre * .35); }));
     for (const c of this.casas.flat()) {
       const eu = c.s === 0 && c.i === sel, alvo = c.arraste ? .55 : eu ? .2 : 0, U = c.h.material.uniforms, ir = (a, b, k) => a + (b - a) * Math.min(1, dt * k); c.y = ir(c.y, alvo, 11); c.some = ir(c.some, c.apaga ? 1 : 0, 6); if (Math.abs(alvo - c.y) > .003 || Math.abs(c.some - (c.apaga ? 1 : 0)) > .01) vivo = true;
       const abre = c.abre, v = c.voo, D = this.monte.position, voa = Math.sin(Math.PI * v), gira = Math.sin(Math.PI * c.vira); c.g.visible = v > 0; if (!c.arraste) c.g.position.x = ir(c.g.position.x, this.x(c.i), 12); c.deita.position.set((D.x - this.x(c.i)) * (1 - v), c.y + (D.y + .5) * (1 - v) + voa * 2.3 + gira * 1.5 + .05, (D.z - this.z(c.s)) * (1 - v)); c.deita.rotation.set(-voa * .5, (1 - v) * (c.s ? -5 : 4.2), Math.PI * (1 - c.vira)); const f = c.frente.material.uniforms; f.op.value = 1; f.z.value = eu ? 1 : 0; f.luz.value = 1 - c.some * .85; f.f.value = calmo ? -9 : ((t * .13 + c.i * .23 + c.s * .4) % 3) - 1;
