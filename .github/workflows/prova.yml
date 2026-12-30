@@ -30,4 +30,4 @@ jobs:
           for a in index.html sw.js manifest.webmanifest icon.svg icon-maskable.svg apple-touch-icon.png nucleo-192.png nucleo.png; do curl -fsS --max-time 20 --retry 2 "https://blokun.org/$a" -o "$b/$a"; done
           if [ "${{ matrix.modo }}" = depois ]; then sed -i "s/newContext({ /newContext({ reducedMotion: 'reduce', /" sim/pwa-release.mjs; fi
           grep -c "reducedMotion: 'reduce'" sim/pwa-release.mjs || true
-          for i in 1 2 3; do s=$(date +%s); if node sim/pwa-release.mjs "$b" > saida.txt 2>&1; then r=PASSOU; else r=FALHOU; fi; echo "RESULTADO ${{ matrix.modo }} $r $(( $(date +%s) - s ))s"; [ $r = PASSOU ] || tail -30 saida.txt; done
+          for i in 1 2 3 4 5 6 7 8 9 10; do s=$(date +%s); if node sim/pwa-release.mjs "$b" > saida.txt 2>&1; then r=PASSOU; else r=FALHOU; fi; echo "RESULTADO ${{ matrix.modo }} $r $(( $(date +%s) - s ))s"; [ $r = PASSOU ] || tail -30 saida.txt; done
