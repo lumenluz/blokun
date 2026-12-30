@@ -2272,17 +2272,19 @@ export function criarVerificadorDeParte({ sql, netTag, hash, targetFromIndex = n
 const KINDS = new Set([4747, 4748]);
 const KIND_POOL = 4749;                // partes da pool: só com POOL=1 (servidor próprio e Cloudflare no plano pago)
 const KIND_LISTA = 4750;               // lista de endereços de um minerador da pool (idem)
-const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA]);
+const KIND_PROVA = 4752;               // prova de quem achou um bloco da pool (src/pool/prova.js): uma por bloco, para sempre
+const POOL_KINDS = new Set([KIND_POOL, KIND_LISTA, KIND_PROVA]);
+const PROVAS_DESDE = { 'blokun-1': 3200 }; // antes daí não nasce Blokita
 // Só consulta: gastos de raiz que saíram da cadeia (block-index.js). Ninguém publica neste tipo, e o relay responde sem
 // assinar: a carteira confere a assinatura W-OTS+ de cada um antes de acreditar.
 const KIND_ORFAS = 4751;
-const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000 };
+const MAX_CONTENT = { 4747: 360_000, 4748: 90_000, 4749: 40_000, 4750: 12_000, 4752: 14_000 };
 const MAX_POOL_KEEP = 20_000;
 const MAX_TX_KEEP = 5000;
 const MAX_CONNECTIONS = 4096;
 const MAX_CONNECTIONS_PER_IP = 128;
 const SIG = 1120, OUT = 8 + 1 + 32;
-const RATE = { 4747: 60, 4748: 60, 4749: 40, 4750: 10 };   // eventos por minuto por IP
+const RATE = { 4747: 60, 4748: 60, 4749: 40, 4750: 10, 4752: 30 };   // eventos por minuto por IP
 const ROTA_POOL = '/pool.json';
 const CABECALHOS_POOL = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' };
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -2333,7 +2335,9 @@ async function check(ev, pool = false, leitor = null) {
   const raiz = !!leitor?.redes.has(t);
   let bytes;
   try { bytes = b64(ev.content); } catch { return 'invalid: conteúdo'; }
-  if (ev.kind === KIND_LISTA) {
+  if (ev.kind === KIND_PROVA) {
+    if (bytes.length < 78) return 'invalid: prova';
+  } else if (ev.kind === KIND_LISTA) {
     // lista: versão 1 | n | n × 33 bytes; x = SHA-256 da lista (a "raiz" que as partes citam)
     if (raiz && bytes[0] === 2) { if (!leitor.lista(bytes)) return 'invalid: lista'; }
     else if (bytes.length < 35 || bytes[0] !== 1 || !bytes[1] || bytes.length !== 2 + 33 * bytes[1]) return 'invalid: lista';
@@ -2388,6 +2392,7 @@ class RelayBase {
     this.verificarParte = typeof env?.verificarParte === 'function' ? env.verificarParte : null;
     this.blockIndex = null;
     this.leitorRaiz = env?.leitorRaiz ?? null;
+    this.provasDesde = env?.provasDesde ?? PROVAS_DESDE;
     this.rate = new WindowBudget({ limit: 30 });
     this.readBudget = new WindowBudget({ limit: env?.queriesPerOrigin ?? 600 });
     this.connectionsPerOrigin = env?.connectionsPerOrigin ?? MAX_CONNECTIONS_PER_IP;
@@ -2490,6 +2495,10 @@ class RelayBase {
         const reason = await this.verificarParte(b64(ev.content), Number(tag(ev, 'r') ?? 0));
         if (reason) return { accepted: false, message: reason.startsWith('rate-limited:') ? reason : 'invalid: ' + reason };
       }
+      if (ev.kind === KIND_PROVA) {
+        const reason = await this.conferirProva(network, x, b64(ev.content));
+        if (reason) return { accepted: false, message: reason };
+      }
       // A migração terminou enquanto este bloco era conferido pela regra provisória: o aparelho reenvia e ele passa pela completa.
       if (ev.kind === 4747 && this.blockIndex && !header && !this.blockIndex.migrating(network)) {
         return { accepted: false, message: 'rate-limited: tente de novo' };
@@ -2514,6 +2523,19 @@ class RelayBase {
     } finally {
       pending.delete(key);
     }
+  }
+
+  /** A meta e a lista têm de ser as que o próprio bloco promete. Motivo da recusa, ou null. */
+  async conferirProva(network, x, b) {
+    const linha = this.sql.exec('SELECT json FROM events WHERE kind = 4747 AND t = ? AND x = ? LIMIT 1', network, x).toArray()[0];
+    if (!linha) return 'rate-limited: o bloco ainda não chegou';
+    // bloco: cabeçalho(81) | nº de transações u16 | tamanho u16 | coinbase: versão, 0, altura u32, tamanho do texto, texto
+    const cb = b64(JSON.parse(linha.json).content).subarray(85), altura = new DataView(cb.buffer, cb.byteOffset).getUint32(2), extra = cb.subarray(7, 7 + cb[6]);
+    if (!(altura >= (this.provasDesde[network] ?? 0))) return 'blocked: bloco anterior às Blokitas';
+    if (extra.length < 36 || String.fromCharCode(...extra.subarray(0, 4)) !== 'BKP1') return 'invalid: bloco sem prova da pool';
+    const n = b[0] << 8 | b[1], meta = b.subarray(2, 2 + n), lista = b.subarray(2 + n);
+    if (n < 74 || meta.length !== n || hex(await sha256(meta)) !== hex(extra.subarray(4, 36))) return 'invalid: prova de outro bloco';
+    return hex(await sha256(lista)) === hex(meta.subarray(37, 69)) ? null : 'invalid: lista de outra pessoa';
   }
 
   trimKind(kind, keep) {
