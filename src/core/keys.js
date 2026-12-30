@@ -1161,6 +1161,24 @@ export class KeyWallet {
     try { this.save(); } catch (error) { this.state.sent = antes; throw error; }
   }
 
+  /** Chave só para anunciar e conversar no mercado de Blokitas. Sai das 17 palavras e não gasta nada. */
+  async vozDoMercado() {
+    if (!this.master) throw new Error('Carteira trancada');
+    const sk = await taggedHash('blokun/mercado/voz/v1', this.master);
+    return { sk, pub: toHex(globalThis.nobleSchnorr.schnorr.getPublicKey(sk)) };
+  }
+  /**
+   * Prova de que uma moeda de raiz é minha, sem assinar nada: o endereço da chave dela e o caminho até a raiz. Só quem
+   * criou a raiz sabe esses números antes do gasto, e eles são públicos depois dele. Nenhuma chave é usada.
+   */
+  async provaDaMoeda(chain, key) {
+    if (!this.master) throw new Error('Carteira trancada');
+    const u = chain.utxo.get(key), resumo = u && this.state.raizes?.find((r) => r.tipo === u.type && r.addr === u.addrHex);
+    if (!resumo) throw new Error(PAYMENT_INPUTS_UNAVAILABLE);
+    const raiz = await abrirRaiz(this.master, resumo, [u.chave]);
+    return concatBytes(await wotsLookupAddress(raiz.mestra, u.chave), ...raiz.caminho(u.chave));
+  }
+
   /** Jogada fechada de um duelo, guardada antes de o outro jogador ver o lacre: sem ela não dá para abrir. */
   guardarJogada(lacre, segredo) {
     const antes = this.state.jogadas;

@@ -4,6 +4,8 @@
 // Âncora: uma moeda pequena da raiz do dono (0,01 BLUN + h kostab) que carrega a peça. Vender é gastar essa moeda no mesmo
 //   pagamento que entrega o preço. A cadeia só deixa gastar uma vez, então a mesma peça não é vendida para duas pessoas.
 // Marca: a primeira e a última saída com o valor exato da peça. As duas moedas ficam com o comprador e o vendedor.
+// Voz: no campo de devolução, que um pagamento só com moedas de raiz não usa, vai a chave pública com que o dono anuncia a peça.
+//   Só quem assinou a âncora escolhe a voz, então ninguém anuncia peça dos outros.
 // Âncora gasta sem marca: a peça não se perde. Continua da raiz do dono, que faz outra âncora.
 // Trocar de âncora sem gastar a antiga só vale depois de ESPERA blocos: serve para quem assinou uma venda e o comprador sumiu.
 // Duelo: um pagamento assinado pelos dois gasta as âncoras das cartas que estão na mesa. Cada um deixa a jogada fechada numa
@@ -32,6 +34,8 @@ function lerCombinado(d) {
   if (tipo > 1 || cartas < 1 || cartas > MAX_CARTAS || !Number.isSafeInteger(aposta) || (tipo === CARTA) !== (aposta === 0)) return null;
   return { tipo: tipo === CARTA ? 'carta' : 'blun', cartas, aposta };
 }
+/** Chave pública que fala pela peça, ou null. */
+export const vozDe = (tx) => (tx.devolucao?.type === 1 && !bytesEqual(tx.devolucao.addr.slice(0, 7), DUELO.slice(0, 7)) ? toHex(tx.devolucao.addr) : null);
 /** Jogada em 32 bytes: 14 de sorteio e, por carta, 3 da altura; os modos em 3 bytes no fim. */
 export function fechar(jogada, sal) {
   const s = new Uint8Array(32); s.set(sal.slice(0, 14)); let m = 0;
@@ -48,15 +52,15 @@ export class Donos {
   /** nasce(h): { type, addr } do Endereço Raiz de quem achou o bloco, ou null. forca(h): grau de mineração do bloco. */
   constructor({ inicio, nasce, forca = () => 1 }) { Object.assign(this, { inicio, nasce, forca, pecas: new Map(), ancoras: new Map(), duelos: [], altura: 0 }); }
 
-  solta(p) { if (p.ancora) this.ancoras.delete(p.ancora); if (p.nova) this.ancoras.delete(p.nova.moeda); p.ancora = p.nova = null; }
-  prende(p, moeda) { this.solta(p); p.ancora = moeda; this.ancoras.set(moeda, p); }
+  solta(p) { if (p.ancora) this.ancoras.delete(p.ancora); if (p.nova) this.ancoras.delete(p.nova.moeda); p.ancora = p.nova = p.voz = null; }
+  prende(p, moeda, voz) { this.solta(p); p.ancora = moeda; p.voz = voz; this.ancoras.set(moeda, p); }
   passa(p, dono, por) { this.solta(p); p.dono = dono; p.duelo = null; p.passos.push([this.altura, dono, por]); }
 
   /** Aplica um bloco inteiro. txs: [{ id, tx, de }], em que de[i] é a saída gasta pela entrada i. A coinbase fica de fora. */
   async bloco(h, txs) {
     if (this.altura && h !== this.altura + 1) throw new Error('bloco fora de ordem'); this.altura = h;
-    for (const [k, p] of [...this.ancoras]) if (p.nova?.moeda === k && h >= p.nova.vale) this.prende(p, k);
-    if (h >= this.inicio) { const d = await this.nasce(h); if (d && TIPOS_RAIZ.has(d.type)) this.pecas.set(h, { h, dono: pessoa(d), ancora: null, nova: null, duelo: null, passos: [[h, pessoa(d), 'nasceu']] }); }
+    for (const [k, p] of [...this.ancoras]) if (p.nova?.moeda === k && h >= p.nova.vale) this.prende(p, k, p.nova.voz);
+    if (h >= this.inicio) { const d = await this.nasce(h); if (d && TIPOS_RAIZ.has(d.type)) this.pecas.set(h, { h, dono: pessoa(d), ancora: null, nova: null, voz: null, duelo: null, passos: [[h, pessoa(d), 'nasceu']] }); }
     for (const t of txs) await this.pagamento(t);
     for (const d of this.duelos) if (!d.fim) await this.confere(d, true);
     this.duelos = this.duelos.filter((d) => !d.fim || d.fim > h - 1000);
@@ -70,10 +74,10 @@ export class Donos {
     // âncora gasta: solta a peça, que fica com o mesmo dono até a marca dizer outra coisa
     for (const [g, x] of presas) if (g === x.ancora) this.solta(x); else { this.ancoras.delete(g); x.nova = null; }
     if (p && !p.duelo) {
-      const para = pessoa(tx.outputs[0]), moeda = `${id}:0`;
-      if (veio) { if (para !== antes) this.passa(p, para, 'venda'); this.prende(p, moeda); }
-      else if (quem.includes(p.dono) && !p.ancora) { if (para !== antes) this.passa(p, para, 'mudou'); this.prende(p, moeda); } // o dono assinou: pode ir para outro endereço dele
-      else if (quem.includes(p.dono) && para === p.dono) { if (!p.nova) { p.nova = { moeda, vale: this.altura + ESPERA }; this.ancoras.set(moeda, p); } }
+      const para = pessoa(tx.outputs[0]), moeda = `${id}:0`, voz = vozDe(tx);
+      if (veio) { if (para !== antes) this.passa(p, para, 'venda'); this.prende(p, moeda, voz); }
+      else if (quem.includes(p.dono) && !p.ancora) { if (para !== antes) this.passa(p, para, 'mudou'); this.prende(p, moeda, voz); } // o dono assinou: pode ir para outro endereço dele
+      else if (quem.includes(p.dono) && para === p.dono) { if (!p.nova) { p.nova = { moeda, voz, vale: this.altura + ESPERA }; this.ancoras.set(moeda, p); } }
     }
     for (const d of this.duelos) if (!d.fim) await this.lance(d, tx, quem);
   }
@@ -127,13 +131,13 @@ export function saidasDaVenda({ h, comprador, vendedor, preco, troco, trocoPara 
 const igual = (o, d) => pessoa({ type: 1, ...o }) === pessoa(d);
 /** Motivo para o vendedor não assinar, ou ''. */
 export function conferirVendedor(tx, { h, ancora, vendedor, preco, minhas }) {
-  if (tx.version !== 2 || tx.devolucao || marcada(tx.outputs) !== h) return 'não é a venda desta peça';
+  if (tx.version !== 2 || (tx.devolucao && !vozDe(tx)) || marcada(tx.outputs) !== h) return 'não é a venda desta peça';
   const ent = tx.inputs.map((e) => `${toHex(e.prevTxid)}:${e.prevIndex}`); if (ent.filter((g) => minhas.has(g)).join() !== ancora) return 'gasta outra moeda sua';
   return igual(tx.outputs.at(-1), vendedor) && tx.outputs[1].value === preco && igual(tx.outputs[1], vendedor) && tx.outputs.length <= 4 ? '' : 'o preço combinado não chega em você';
 }
 /** Motivo para o comprador não assinar, ou ''. ancora vem da cadeia dele (aVenda), nunca do vendedor. */
-export function conferirComprador(tx, { h, ancora, comprador, preco, trocoPara, minhas, valores, taxaMaxima }) {
-  if (!ancora) return 'esta peça não pode ser vendida agora'; if (tx.version !== 2 || tx.devolucao || marcada(tx.outputs) !== h || !igual(tx.outputs[0], comprador)) return 'a peça não vem para você';
+export function conferirComprador(tx, { h, ancora, comprador, preco, trocoPara, minhas, valores, taxaMaxima, voz = null }) {
+  if (!ancora) return 'esta peça não pode ser vendida agora'; if (tx.version !== 2 || (tx.devolucao && !vozDe(tx)) || vozDe(tx) !== voz || marcada(tx.outputs) !== h || !igual(tx.outputs[0], comprador)) return 'a peça não vem para você';
   const ent = tx.inputs.map((e) => `${toHex(e.prevTxid)}:${e.prevIndex}`); if (ent.filter((g) => !minhas.has(g)).join() !== ancora) return 'não gasta a moeda que carrega a peça';
   const meu = ent.filter((g) => minhas.has(g)).reduce((s, g) => s + valores.get(g), 0), volta = tx.outputs.slice(1, -1).filter((o) => igual(o, trocoPara)).reduce((s, o) => s + o.value, 0) + valorDa(h), taxa = meu - volta - preco;
   return tx.outputs[1].value === preco && taxa >= 0 && taxa <= taxaMaxima ? '' : 'o valor não bate com o preço';

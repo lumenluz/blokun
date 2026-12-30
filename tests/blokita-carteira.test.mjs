@@ -1,6 +1,7 @@
 // A carteira de verdade ancora, vende e compra Blokita: chaves marcadas antes de assinar, contas exatas e nada preso.
 // node tests/blokita-carteira.test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { decodeTx } from '../src/core/tx.js';
@@ -10,6 +11,7 @@ import { meuLado, assinarDuelo, fecharDuelo, abrirJogada, pagarAposta, FOLGA } f
 import { ATAQUE, DEFESA, REVERTE } from '../src/bluncard/regras.js';
 import { COIN, NET, ATIVA_EM, nova, chave, minerar, vazios, soma } from './raiz-util.mjs';
 
+globalThis.nobleSchnorr ??= new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
 let ok = 0; const t = async (nome, fn) => { const t0 = performance.now(); await fn(); ok++; console.log(`  ✓ ${nome} (${((performance.now() - t0) / 1000).toFixed(1)} s)`); };
 const TAXA = 5000, guardadas = [];
 const alvo = (r, value = 50 * COIN) => ({ value, type: r.tipo, addr: fromHex(r.addr) });
@@ -51,7 +53,7 @@ await t('pedido adulterado: o vendedor não assina e nenhuma chave dele é marca
   const { c, ana, bia, h, rb } = await pronta(), d = await ler(c), preco = 5 * COIN, bom = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }), n = JSON.stringify(ana.state.chavesDeRaiz ?? {});
   await assert.rejects(venderPara(ana, c, d, { h, preco: preco + 1 }, bom), /preço/);
   await assert.rejects(venderPara(ana, c, d, { h: h + 2, preco }, bom));
-  for (const mexe of [(b) => { b[b.length - 1] ^= 1; }, (b) => { b[5] ^= 1; }]) { const b = bom.slice(); mexe(b); await assert.rejects(venderPara(ana, c, d, { h, preco }, b)); }
+  for (const mexe of [(b) => { b[b.length - 34] ^= 1; /* endereço da última saída, antes da voz */ }, (b) => { b[5] ^= 1; }]) { const b = bom.slice(); mexe(b); await assert.rejects(venderPara(ana, c, d, { h, preco }, b)); }
   assert.equal(JSON.stringify(ana.state.chavesDeRaiz ?? {}), n); void rb;
 });
 

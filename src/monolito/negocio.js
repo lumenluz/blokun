@@ -43,6 +43,7 @@ export const minhasPecas = (w, donos) => [...donos.pecas.values()].filter((p) =>
 /** Saldo que compra e duela: moedas de raiz prontas, sem as que carregam peças. */
 export const saldoDeRaiz = (w, chain, donos) => w.coins(chain).spendable.filter((u) => u.chave !== undefined && !donos.ancoras.has(u.key));
 
+function porDono(l) { const m = new Map(); for (const u of l) { const k = `${u.type}:${u.addrHex}`; m.set(k, [...(m.get(k) ?? []), u]); } return [...m.values()]; }
 /** Moedas que cobrem o valor exato ou deixam um troco que a rede aceita num Endereço Raiz. Menos moedas primeiro. */
 export function juntar(moedas, valor, primeiro = []) {
   const serve = (l) => { const t = l.reduce((s, u) => s + u.value, 0) - valor; return t === 0 || t >= MIN_RAIZ_NOS ? { lista: l, troco: t } : null; };
@@ -57,6 +58,8 @@ export const pagamento = (inputs, outputs, devolucao = null) => ({ version: 2, c
 export const lerCorpo = (b) => { const c = decodeCorpoRaiz(b); if (c.inputs.some((e) => e.chave === undefined)) throw new Error('pagamento com moeda de uso único'); return pagamento(c.inputs.map((e) => entrada(outKey(toHex(e.prevTxid), e.prevIndex), e.chave)), c.outputs, c.devolucao); };
 export const alturaDa = (chain) => (k) => chain.utxo.get(k)?.height ?? Infinity;
 
+/** A voz da carteira vai escrita no pagamento: é com ela que o dono anuncia a peça depois. */
+const falar = async (w) => ({ type: 1, addr: fromHex((await w.vozDoMercado()).pub) });
 /**
  * Prende a peça numa moeda pequena do dono, para poder vender ou duelar. Só a taxa sai do saldo. Peça ainda sem moeda
  * vai para o Endereço Raiz comum da carteira: assim as achadas na pool e as compradas ficam juntas.
@@ -68,7 +71,7 @@ export async function ancorar(w, chain, donos, h, taxa) {
   const moedas = saldoDeRaiz(w, chain, donos), dela = moedas.filter((u) => `${u.type}:${u.addrHex}` === p.dono).sort((a, b) => a.value - b.value);
   if (!dela.length) throw new Error('É preciso ter saldo no endereço que achou esta Blokita');
   const m = valorDa(h), falta = 2 * m + taxa, uma = dela.find((u) => u.value === falta || u.value >= falta + MIN_RAIZ_NOS) ?? dela.at(-1), { lista, troco } = juntar(moedas, falta, [uma]), r = p.ancora ? null : await w.garantirRaiz(chain), d = r ? { type: r.tipo, addr: fromHex(r.addr) } : destino(p.dono);
-  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [{ value: m, ...d }, ...(troco ? [{ value: troco, ...d }] : []), { value: m, ...d }]));
+  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [{ value: m, ...d }, ...(troco ? [{ value: troco, ...d }] : []), { value: m, ...d }], await falar(w)));
   return guardar(w, tx, txidHex, { amount: 0, to: toHex(d.addr), fee: taxa });
 }
 export const guardar = (w, tx, txidHex, dados) => { const bytes = encodeTx(tx); w.guardarAssinado({ txidHex, bytes, ...dados }); return { bytes, txidHex }; };
@@ -83,8 +86,10 @@ export async function pedirCompra(w, chain, donos, { h, preco, taxa }) {
   if (!Number.isSafeInteger(preco) || preco < MIN_RAIZ_NOS) throw new Error('O preço mínimo é 0,01 BLUN');
   const r = await w.garantirRaiz(chain); if (!r) throw new Error('Este tipo de endereço ainda não está ativo na rede');
   const eu = { type: r.tipo, addr: fromHex(r.addr) }, g = regras(w, chain, donos, { h, preco, taxa }, eu); if (minha(w, pessoa(g.vendedor))) throw new Error('Esta Blokita já é sua');
-  const { lista, troco } = juntar(saldoDeRaiz(w, chain, donos), preco + valorDa(h) + taxa);
-  return encodeTx(pagamento([entrada(g.ancora, chain.utxo.get(g.ancora).chave), ...lista.map((u) => entrada(u.key, u.chave))], saidasDaVenda({ ...g, troco, trocoPara: eu })), false);
+  // moedas de um endereço só: é o que permite provar ao vendedor que elas são minhas, com uma prova
+  const porEndereco = porDono(saldoDeRaiz(w, chain, donos)).sort((a, b) => b.reduce((s, u) => s + u.value, 0) - a.reduce((s, u) => s + u.value, 0));
+  const { lista, troco } = juntar(porEndereco[0] ?? [], preco + valorDa(h) + taxa);
+  return encodeTx(pagamento([entrada(g.ancora, chain.utxo.get(g.ancora).chave), ...lista.map((u) => entrada(u.key, u.chave))], saidasDaVenda({ ...g, troco, trocoPara: eu }), await falar(w)), false);
 }
 /** 2. Vendedor: confere que recebe o preço combinado e assina só a moeda da peça. Devolve caminho e assinatura. */
 export async function venderPara(w, chain, donos, { h, preco }, pedido) {
@@ -93,7 +98,7 @@ export async function venderPara(w, chain, donos, { h, preco }, pedido) {
 }
 /** 3. Comprador: confere o próprio pagamento e a assinatura do vendedor, assina e guarda. Falta só enviar. */
 export async function fecharCompra(w, chain, donos, { h, preco, taxa }, pedido, resposta) {
-  const corpo = lerCorpo(pedido), g = regras(w, chain, donos, { h, preco, taxa }, null); g.comprador = g.trocoPara = { type: corpo.outputs[0].type, addr: corpo.outputs[0].addr };
+  const corpo = lerCorpo(pedido), g = regras(w, chain, donos, { h, preco, taxa }, null); g.voz = (await w.vozDoMercado()).pub; g.comprador = g.trocoPara = { type: corpo.outputs[0].type, addr: corpo.outputs[0].addr };
   const erro = !minha(w, pessoa(g.comprador)) ? 'a peça não vem para você' : conferirComprador(corpo, g); if (erro) throw new Error(erro);
   const i = corpo.inputs.findIndex((e) => outKey(toHex(e.prevTxid), e.prevIndex) === g.ancora), e = corpo.inputs[i], dele = await conferirAssinatura(await txidOf(corpo), i, e, g.vendedor, resposta);
   const { tx, txidHex } = await w.assinarJunto(chain, corpo); Object.assign(tx.inputs[i], dele);
