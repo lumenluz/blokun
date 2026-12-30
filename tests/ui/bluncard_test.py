@@ -25,7 +25,7 @@ exe = os.environ.get('CHROME', '/usr/bin/google-chrome')
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path=exe if os.path.exists(exe) else None, args=['--no-sandbox', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-features=CalculateNativeWinOcclusion', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
     def pagina(lingua, caminho='index.html', largura=1280, altura=844):
-        ctx = nav.new_context(viewport={'width': largura, 'height': altura}, reduced_motion='reduce'); ctx.add_init_script('globalThis.BLUNCARD_TETO=60000'); caminho == 'index.html' and ctx.add_init_script(FAKE)
+        ctx = nav.new_context(viewport={'width': largura, 'height': altura}, reduced_motion='reduce'); ctx.add_init_script("globalThis.BLUNCARD_TETO=60000;Object.defineProperty(navigator,'audioSession',{value:{type:'auto'}})"); caminho == 'index.html' and ctx.add_init_script(FAKE)
         ctx.add_init_script(f"try{{localStorage.setItem('blokun.language','{lingua}')}}catch{{}}")
         p = ctx.new_page(); # o relay de mentira dos testes tenta usar localStorage até dentro do quadro isolado; a recusa é esperada
         p.on('pageerror', lambda e: 'sandboxed and lacks' in str(e) or erros.append(str(e))); p.goto(BASE + caminho); return p
@@ -68,9 +68,9 @@ with sync_playwright() as pw:
         for largura, altura in telas:
             @caso(f'página do jogo: 1 a 5 cartas, saldo confere e nada sai da tela · {lingua} {largura}x{altura}')
             def _():
-                p = pagina(lingua, caminho, largura, altura); fora = []; p.on('request', lambda r: r.url.startswith((BASE, 'data:')) or fora.append(r.url)); f = p.frame_locator('#jogo'); pronto(f); isolado(p, 'jogo.html'); assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'); quadro = p.locator('#jogo').bounding_box()
+                p = pagina(lingua, caminho, largura, altura); fora = []; p.on('request', lambda r: r.url.startswith((BASE, 'data:')) or fora.append(r.url)); f = p.frame_locator('#jogo'); pronto(f); isolado(p, 'jogo.html'); assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'); quadro = p.locator('#jogo').bounding_box(); som = lambda: p.evaluate('navigator.audioSession.type'); assert som() == 'playback', 'a página de fora pede som, para o iPhone no silencioso'
                 for n in ((1, 2, 3, 4, 5) if largura == 1536 else (1, 5)):
-                    f.locator(f'#tam button >> nth={n - 1}').click(); f.locator('#jogar').click(); f.locator('body.pede').wait_for(); f.locator('#tBlun').click(); f.locator('#mais').click(); antes = saldo(p)
+                    f.locator(f'#tam button >> nth={n - 1}').click(); f.locator('#jogar').click(); f.locator('body.pede').wait_for(); f.locator('#bSom').click(); expect(f.locator('#bSom')).to_have_attribute('aria-pressed', 'false'); p.wait_for_timeout(60); assert som() == 'auto'; f.locator('#bSom').click(); f.locator('#tBlun').click(); f.locator('#mais').click(); antes = saldo(p)
                     for s in ('#toque', '#saldo', '.quanto', '#tipo', '#bInicio', '#bAjuda', '#linha'):
                         c = f.locator(s).bounding_box(); assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1, f'{s} fora com {n}: {c}'
                     carta = n in (3, 5); f.locator('#tCarta' if carta else '#tBlun').click(); tinha = dado(p, 'cartas'); escolhe(f, n); joga(f, 0, 1); joga(f, n - 1, 2)

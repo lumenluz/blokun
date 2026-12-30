@@ -35,7 +35,7 @@ const T = {
 function jogo(cod) {
   const programa = fecha(ler('bluncard/pronto.js').toString()), assinatura = fecha(ler('vendor/noble-schnorr.js').toString()); let h = ler('bluncard/modelo.html').toString(); for (const k in T[cod]) h = h.replaceAll(`__${k}__`, T[cod][k]);
   h = h.replace('__CABECA__', () => `<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" /><meta name="robots" content="noindex" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${selo(assinatura)} ${selo(programa)}; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org; connect-src ${RELAYS_JOGO.join(' ')}; base-uri 'none'; form-action 'none'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${selo(assinatura)} ${selo(programa)}; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org; connect-src 'self' https://blokun.org ${RELAYS_JOGO.join(' ')}; base-uri 'none'; form-action 'none'" />
 <title>Bluncard</title>`).replace('__FONTES__', () => fontes).replace('__SCHNORR__', () => assinatura).replace('__JOGO__', () => programa); if (/__[A-Z]+__/.test(h.slice(0, h.indexOf('<script')))) throw new Error('Bluncard: sobrou texto sem tradução'); return h;
 }
 const moldura = fecha(`${ler('ui/bluncard-moldura.js').toString().replace(/^export /gm, '')}\nconst q = document.getElementById('jogo'); ligaBluncard(q); q.src = 'jogo.html';`);
@@ -70,6 +70,6 @@ ${etiquetas({ url: 'https://blokun.org/' + t.caminho, lingua: cod, titulo: t.tit
 /** Arquivos da prévia: caminho → conteúdo. */
 export function bluncard(etiquetas) {
   const s = new Map(); for (const c of ['en', 'pt']) { s.set(BLUNCARD[c].caminho + 'index.html', pagina(c, etiquetas)); s.set(BLUNCARD[c].caminho + 'jogo.html', jogo(c)); }
-  for (const p of ['holo', 'retrato', 'moeda']) for (const f of readdirSync(new URL(`../src/bluncard/${p}/`, import.meta.url))) s.set(`bluncard/${p}/${f}`, ler(`bluncard/${p}/${f}`));
+  for (const p of ['holo', 'holop', 'retrato', 'moeda']) for (const f of readdirSync(new URL(`../src/bluncard/${p}/`, import.meta.url))) s.set(`bluncard/${p}/${f}`, ler(`bluncard/${p}/${f}`));
   for (const [, , a] of FONTES) s.set(`fontes/${a}.woff2`, ler(`site/fontes/${a}.woff2`)); s.set('og-bluncard.jpg', ler('site/og-bluncard.jpg')); return s;
 }

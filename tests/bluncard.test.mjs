@@ -14,7 +14,7 @@ const { abreCanal, assina, confere, KIND_JOGO } = await import('../src/bluncard/
 
 assert.ok(readFileSync('src/bluncard/pronto.js', 'utf8').startsWith('// fontes ' + marca()), 'pronto.js está velho: rode node scripts/bluncard-montar.mjs');
 const LISTA = JSON.parse(readFileSync('src/bluncard/cartas.json', 'utf8')); assert.deepEqual(LISTA, JSON.parse(JSON.stringify(cartas()))); assert.equal(LISTA.length, 72);
-assert.deepEqual(readdirSync('src/bluncard/moeda'), ['0.webp']); for (const p of ['holo', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
+assert.deepEqual(readdirSync('src/bluncard/moeda'), ['0.webp']); for (const p of ['holo', 'holop', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
 const C = LISTA.map(([h, f, m, g]) => ({ h, f, m, g })), existe = (h) => C.some((c) => c.h === h), joga = (n) => robo(C, [], n), poe = (l) => l.map(([h, p]) => ({ ...C.find((c) => c.h === h), p })); console.log('  ✓ 72 cartas iguais às que os blocos geram, e o programa pronto é o destas fontes');
 
 for (let i = 0; i < 200; i++) assert.ok([0, 1, 2].includes(acaso(3)));
@@ -175,7 +175,7 @@ console.log("valores ok");
   execFileSync(process.execPath, ['scripts/build-standalone.mjs'], { stdio: 'pipe' });
   for (const p of ['pt', 'en']) {
     const fora = readFileSync(`dist/${p}/bluncard/index.html`, 'utf8'), jogo = readFileSync(`dist/${p}/bluncard/jogo.html`, 'utf8'); assert.match(fora, /<iframe id="jogo"[^>]* sandbox="allow-scripts"/); assert.ok(!/allow-same-origin/.test(fora)); assert.match(fora, /default-src 'none'/);
-    const csp = jogo.match(/Content-Security-Policy" content="([^"]+)"/)[1]; assert.match(csp, /default-src 'none'/); assert.ok(!/script-src[^;]*unsafe/.test(csp)); assert.ok(!csp.includes('relay.blokun.org'), 'o jogo não usa o relay da moeda'); assert.equal((jogo.match(/<script/g) || []).length, 2);
+    const csp = jogo.match(/Content-Security-Policy" content="([^"]+)"/)[1]; assert.match(csp, /default-src 'none'/); assert.ok(!/script-src[^;]*unsafe/.test(csp)); assert.ok(!csp.includes('relay.blokun.org'), 'o jogo não usa o relay da moeda'); assert.deepEqual(csp.match(/connect-src ([^;]*)/)[1].split(' ').filter((x) => !x.startsWith('wss:')), ["'self'", 'https://blokun.org'], 'fora os relays, só as imagens do próprio site'); assert.equal((jogo.match(/<script/g) || []).length, 2);
     assert.ok(!/localStorage|indexedDB/.test(readFileSync('src/bluncard/pronto.js', 'utf8')), 'o jogo não mexe em armazenamento'); for (const t of ['De verdade', 'Aposta de verdade', 'Real stakes']) assert.ok(!jogo.includes(t) && !fora.includes(t));
   }
   assert.ok(!readFileSync('dist/sw.js', 'utf8').includes('bluncard'), 'a carteira instalada não guarda o jogo'); console.log('  ✓ jogo numa moldura isolada, sem acesso à carteira nem ao relay da moeda');

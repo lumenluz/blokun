@@ -5,7 +5,7 @@ import { Mesa2, codigoNovo } from './mesa2.js';
 import { Salao } from './salao.js';
 import { abreCanal } from './canal.js';
 import { INICIAL, degrau, numero, texto, le } from './valor.js';
-import { Arena } from './arena.js';
+import { Arena, LEVE } from './arena.js';
 import { Golpes } from './golpe.js';
 import { fx, mute } from './sound.js';
 import { L, EN, ICO, FORMA, METAL, poder, pintar } from './carta.js';
@@ -14,18 +14,21 @@ let TODAS = [], tam = Math.max(1, Math.min(5, guarda.le('tam', 3) | 0)), estado 
 if (!Number.isSafeInteger(saldo) || saldo < 0) saldo = INICIAL; if (!Number.isSafeInteger(aposta) || aposta < 0) aposta = 1e8;
 const LOC = EN ? 'en-US' : 'pt-BR', tx = (v) => texto(v, LOC), valorAtual = () => mesa ? mesa.valor : Math.min(aposta, saldo);
 const imagem = async (pasta, h) => { try { const i = new Image(); i.crossOrigin = 'anonymous'; i.src = `/bluncard/${pasta}/${h}.webp`; await i.decode(); return i; } catch { return null; } };
+/** O holograma, decodificado e virado em segundo plano: pôr na mesa não trava a tela. No celular, com 3 cartas ou mais, vem o menor. */
+const gira = async (pasta, h) => { try { const r = await fetch(`/bluncard/${pasta}/${h}.webp`); if (r.ok) return await createImageBitmap(await r.blob(), { imageOrientation: 'flipY' }); } catch { /* sem fetch: pelo caminho comum */ } return imagem(pasta, h); };
 /** `pega` traz o retrato quando a carta vai aparecer; `giro`, os 36 ângulos do holograma. */
-async function carrega() { TODAS = LISTA.map(([h, f, m, g_, cor, metal]) => { let r, g; const c = { h, f, m, g: g_, art: { cor, metal }, pega: () => r ??= Promise.race([imagem('retrato', h), new Promise((ok) => setTimeout(ok, 4000, null))]).then((i) => { if (i) c.arte = i; else r = null; }), giro: () => g ??= imagem('holo', h) }; return c; }); const m = guarda.le('cartas', []); minhas = completa(Array.isArray(m) ? m.filter(acha) : [], TODAS); guarda.poe('cartas', minhas); }
+async function carrega() { TODAS = LISTA.map(([h, f, m, g_, cor, metal]) => { let r, g; const c = { h, f, m, g: g_, art: { cor, metal }, pega: () => r ??= Promise.race([imagem('retrato', h), new Promise((ok) => setTimeout(ok, 4000, null))]).then((i) => { if (i) c.arte = i; else r = null; }), giro: () => { const k = LEVE && arena.n > 2 ? 'holop' : 'holo'; if (g?.k !== k) g = { k, v: gira(k, h) }; return g.v; } }; return c; }); const m = guarda.le('cartas', []); minhas = completa(Array.isArray(m) ? m.filter(acha) : [], TODAS); guarda.poe('cartas', minhas); }
 const acha = (h) => TODAS.find((c) => c.h === h), tipoAtual = () => mesa ? mesa.tipo : tipo;
 const arena = new Arena($('palco')), golpes = new Golpes(arena), ease = (t) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2, apressado = () => pressa;
 const anima = (dur, f) => { arena.agito = true; return golpes.roda(calmo ? Math.min(dur, 120) : dur, apressado, f).then(() => { arena.agito = false; }); };
 // ---------- a mão: escolher as cartas
-let mao = []; const olho = new IntersectionObserver((es) => es.forEach((e) => { const v = e.target, c = acha(+v.dataset.h); v.perto = e.isIntersecting; if (v.perto) c.pega().then(() => { if (v.perto && v.width < 9) pintar(c, v); }); else if (v.width > 9) { v.width = 6; v.height = 8; } }), { root: $('leque'), rootMargin: '0px 400px' });
+let doRobo = null, mao = []; // o computador escolhe quando as suas cartas chegam à mesa, antes de você marcar as jogadas
+ const olho = new IntersectionObserver((es) => es.forEach((e) => { const v = e.target, c = acha(+v.dataset.h); v.perto = e.isIntersecting; if (v.perto) c.pega().then(() => { if (v.perto && v.width < 9) pintar(c, v); }); else if (v.width > 9) { v.width = 6; v.height = 8; } }), { root: $('leque'), rootMargin: '0px 400px' });
 function abreMao() {
   if (estado !== 'pronto' && estado !== 'jogada') return; if (mesa && (!mesa.par || mesa.aberto || (mesa.c && mesa.outroPronto))) return; mesa?.desiste(); fx('open'); mao = []; const n = arena.n, l = $('leque'); olho.disconnect();
   l.innerHTML = minhas.map((h, k) => [acha(h), k]).sort((a, b) => b[0].g - a[0].g).map(([c, k]) => `<button data-k="${k}" aria-pressed="false" aria-label="${FORMA[c.f]} ${c.h}, ${METAL[c.m]}, ${L('força', 'strength')} ${poder(c.g)}"><canvas width="6" height="8" data-h="${c.h}"></canvas><i></i></button>`).join(''); l.querySelectorAll('canvas').forEach((v) => olho.observe(v)); l.scrollLeft = 0;
   const marca = () => { $('quantas').textContent = n === 1 ? L('Escolha 1 carta', 'Pick 1 card') : L(`Escolha ${n} cartas`, `Pick ${n} cards`) + ` · ${mao.length}/${n}`; l.querySelectorAll('button').forEach((b) => { const i = mao.indexOf(+b.dataset.k); b.setAttribute('aria-pressed', i >= 0); b.lastChild.textContent = i < 0 ? '' : i + 1; }); };
-  l.querySelectorAll('button').forEach((b) => b.onclick = () => { const k = +b.dataset.k, i = mao.indexOf(k); if (arrastou || (i < 0 && mao.length >= n)) return; if (i >= 0) mao.splice(i, 1); else mao.push(k); fx('pick'); marca(); if (mao.length === n) { const m = mao; setTimeout(() => { if (mao === m && mao.length === n && B.classList.contains('mao')) poeNaMesa(mao.map((k) => acha(minhas[k]))); }, calmo ? 60 : 420); } });
+  l.querySelectorAll('button').forEach((b) => b.onclick = () => { const k = +b.dataset.k, i = mao.indexOf(k); if (arrastou || (i < 0 && mao.length >= n)) return; if (i >= 0) mao.splice(i, 1); else { mao.push(k); acha(minhas[k]).giro(); } fx('pick'); marca(); if (mao.length === n) { const m = mao; setTimeout(() => { if (mao === m && mao.length === n && B.classList.contains('mao')) poeNaMesa(mao.map((k) => acha(minhas[k]))); }, calmo ? 60 : 240); } });
   marca(); B.classList.add('mao'); l.querySelector('button')?.focus({ preventScroll: true });
 }
 const fechaMao = () => { B.classList.remove('mao'); mao = []; };
@@ -36,7 +39,7 @@ const voam = (l, passo, voo) => { const total = passo * (l.length - 1) + voo, fo
 async function poeNaMesa(cs) {
   fechaMao(); if (estado !== 'pronto' && estado !== 'jogada') return; estado = 'monta'; B.classList.remove('fim', 'pede', 'arma'); arena.chama = false; pressa = false; jogada = cs.map((c) => ({ c, p: ATAQUE })); await Promise.all(cs.map((c) => c.pega()));
   const velhas = arena.casas.flat(); if (velhas.length) await anima(240, (t) => velhas.forEach((c) => { c.abre = Math.min(c.abre, 1 - t); c.g.position.y = -t * .4; c.frente.material.uniforms.luz.value = 1 - t; })); arena.limpa(); if (arena.n !== cs.length) { await arena.mesa(cs.length); arena.ligar([]); } arena.semMonte = false; pontos([0, 0]); arruma();
-  const meu = cs.map((c, i) => arena.carta(0, i, c)), dele = cs.map((_, i) => arena.oculta(i)); for (const k of [...meu, ...dele]) k.voo = k.vira = k.abre = 0; meu.forEach((k) => { k.frente.material.uniforms.pl.value = 1; }); await voam([...meu, ...dele], 110, 520);
+  const meu = cs.map((c, i) => arena.carta(0, i, c)), dele = cs.map((_, i) => arena.oculta(i)); for (const k of [...meu, ...dele]) k.voo = k.vira = k.abre = 0; meu.forEach((k) => { k.frente.material.uniforms.pl.value = 1; }); if (!mesa) { doRobo = robo(TODAS, minhas, cs.length); for (const [h] of doRobo) { acha(h).pega(); acha(h).giro(); } } await voam([...meu, ...dele], cs.length > 3 ? 55 : 80, 460);
   if (mesa && !mesa.par) return; estado = 'jogada'; arena.semMonte = true; B.classList.add('arma'); arruma(); modos(); barra(); linha(); if (espera) { const e = espera; espera = null; duelo(e); }
 }
 /** Os três botões de cada carta. O Reverte só pode estar em uma: escolher em outra muda de lugar. */
@@ -47,7 +50,7 @@ function modos() {
 }
 async function vai() {
   if (estado !== 'jogada') return; const j = jogada.map(({ c, p }) => [c.h, p]); if (mesa) { if (!mesa.par || mesa.c) return; if (mesa.valor > mesa.teto) { mesa.propoe(mesa.teto); return; } fx('charge'); await mesa.aceita(j); if (estado === 'jogada') { modos(); linha(); } return; }
-  return duelo({ n: j.length, tipo, valor: valorAtual(), jogadas: [j, robo(TODAS, minhas, j.length)] });
+  return duelo({ n: j.length, tipo, valor: valorAtual(), jogadas: [j, doRobo] });
 }
 /** Os dois já escolheram: o rival abre carta por carta, e cada coluna se resolve na hora. */
 async function duelo(d) {
@@ -55,13 +58,13 @@ async function duelo(d) {
   const n = d.n, lados = d.jogadas.map((l) => l.map(([h, p]) => ({ ...acha(h), p }))), r = julga(lados), a = acerta(r, d.tipo, d.valor, lados), g = Math.max(-saldo, a.moedas); await Promise.all(lados[1].map((c) => c.pega())); ultimo = { ...r, tipo: d.tipo, valor: d.valor, ganho: g, ganhas: a.ganhas, perdidas: a.perdidas, jogadas: d.jogadas }; pontos([0, 0]);
   // Moedas e cartas mudam de mão já aqui: fechar a página no meio não apaga uma derrota.
   saldo += g; guarda.poe('saldo', saldo); for (const h of a.perdidas) { const i = minhas.indexOf(h); if (i >= 0) minhas.splice(i, 1); } minhas.push(...a.ganhas); const tinha = minhas.length; minhas = completa(minhas, TODAS); ultimo.completou = minhas.length > tinha; guarda.poe('cartas', minhas); mostraSaldo(saldo - g); let parcial = saldo - g; B.classList.toggle('paga', d.tipo === 'blun' && d.valor > 0); bolsa(parcial);
-  const partes = parcelas(d.valor, n), placar = [0, 0], vel = n > 3 ? .85 : 1; for (let i = 0; i < n; i++) {
-    const c = r.colunas[i], cs = [lados[0][i], lados[1][i]], b = arena.casas[1][i]; fx('open', arena.x(i) / 9); await anima(260 * vel, (t) => { b.quebra = t; b.abre = 1 - t * .5; });
-    const k = arena.carta(1, i, cs[1]); k.vira = k.abre = 0; k.frente.material.uniforms.qual.value = cs[1].p; k.frente.material.uniforms.pl.value = 1; await anima(520 * vel, (t) => { k.vira = ease(Math.min(1, t * 1.3)); k.abre = 1 - (1 - Math.max(0, t * 1.6 - .6)) ** 3; }); k.vira = k.abre = 1; await anima(260 * vel, (t) => { k.ganho = arena.casas[0][i].ganho = Math.sin(Math.PI * t) * .5; });
-    await golpes.coluna({ i, cartas: cs, calmo, pressa: apressado, dur: 1200 * vel, f: { loser: c.perde, broken: c.perde >= 0, tipo: c.perde >= 0 ? 'forca' : c.tipo === 'segura' ? 'escudo-aguenta' : 'nada' }, bate: () => { if (c.perde >= 0) placar[1 - c.perde]++; pontos(placar); conta = narra(c, cs); linha(); } }); const p = d.tipo === 'blun' && c.perde >= 0 ? partes[i] : 0; if (p && c.perde) { const b = $('bolsa').firstChild.getBoundingClientRect(), base = parcial; parcial += p; ganhou(i, 1, p); await golpes.recompensa({ i, x: b.left + b.width / 2, y: b.top + b.height / 2, q: n > 3 ? 4 : 6, dur: n > 3 ? 1050 : 1350, pressa: apressado, calmo, chega: (k, q) => { fx('moeda', -.4, .62, 1 + k * .055); bolsa(k === q - 1 ? base + p : base + Math.floor(p * (k + 1) / q), 'soma'); } }); }
-    else if (p) await golpes.paga({ i, perde: 0, dur: n > 3 ? 800 : 1000, pressa: apressado, calmo, chega: () => { fx('moeda', arena.x(i) / 9, .3, .75); ganhou(i, 0, p); parcial -= p; bolsa(parcial, 'tira'); } }); else await anima(n > 3 ? 260 : 420, () => {});
+  const partes = parcelas(d.valor, n), placar = [0, 0], vel = n > 3 ? .85 : 1; let voando = null; for (let i = 0; i < n; i++) {
+    const c = r.colunas[i], cs = [lados[0][i], lados[1][i]], b = arena.casas[1][i]; fx('open', arena.x(i) / 9); await anima(170 * vel, (t) => { b.quebra = t; b.abre = 1 - t * .5; });
+    const k = arena.carta(1, i, cs[1]); k.vira = k.abre = 0; k.frente.material.uniforms.qual.value = cs[1].p; k.frente.material.uniforms.pl.value = 1; await anima(380 * vel, (t) => { k.vira = ease(Math.min(1, t * 1.3)); k.abre = 1 - (1 - Math.max(0, t * 1.6 - .6)) ** 3; }); k.vira = k.abre = 1; await anima(150 * vel, (t) => { k.ganho = arena.casas[0][i].ganho = Math.sin(Math.PI * t) * .5; });
+    await golpes.coluna({ i, cartas: cs, calmo, pressa: apressado, dur: 920 * vel, f: { loser: c.perde, broken: c.perde >= 0, tipo: c.perde >= 0 ? 'forca' : c.tipo === 'segura' ? 'escudo-aguenta' : 'nada' }, bate: () => { if (c.perde >= 0) placar[1 - c.perde]++; pontos(placar); conta = narra(c, cs); linha(); } }); const p = d.tipo === 'blun' && c.perde >= 0 ? partes[i] : 0; await voando; if (p && c.perde) { const b = $('bolsa').firstChild.getBoundingClientRect(), base = parcial; parcial += p; ganhou(i, 1, p); voando = golpes.recompensa({ i, x: b.left + b.width / 2, y: b.top + b.height / 2, q: n > 3 ? 4 : 6, dur: 900, pressa: apressado, calmo, chega: (k, q) => { fx('moeda', -.4, .62, 1 + k * .055); bolsa(k === q - 1 ? base + p : base + Math.floor(p * (k + 1) / q), 'soma'); } }); }
+    else if (p) voando = golpes.paga({ i, perde: 0, dur: 700, pressa: apressado, calmo, chega: () => { fx('moeda', arena.x(i) / 9, .3, .75); ganhou(i, 0, p); parcial -= p; bolsa(parcial, 'tira'); } }); await anima(p ? 320 : 240, () => {});
   }
-  if (d.tipo === 'blun' && r.colunas.at(-1).perde >= 0 && d.valor) await anima(380, () => {}); conta = ''; fim(r, g, d);
+  await voando; if (d.tipo === 'blun' && r.colunas.at(-1).perde >= 0 && d.valor) await anima(260, () => {}); conta = ''; fim(r, g, d);
 }
 /** O saldo durante o duelo, onde as moedinhas chegam. */
 function bolsa(v, efeito) { const e = $('bolsa'); e.lastChild.textContent = texto(Math.max(0, v), LOC).replace(/([.,]\d\d)\d+/, '$1'); e.className = ''; if (efeito && !calmo) { void e.offsetWidth; e.className = efeito; } }
@@ -157,15 +160,17 @@ function colecao() {
 }
 // ---------- entrada
 $('monte').onclick = $('troca').onclick = abreMao; $('vai').onclick = vai; $('maoX').onclick = fechaMao; $('tBlun').onclick = () => poeTipo('blun'); $('tCarta').onclick = () => poeTipo('carta'); addEventListener('keydown', (e) => { if (e.key === 'Escape' && B.classList.contains('mao')) fechaMao(); }); $('desafia').onclick = () => salas(); $('menos').onclick = () => poe(degrau(valorAtual(), false, un, mesa ? mesa.teto : saldo)); $('mais').onclick = () => poe(degrau(valorAtual(), true, un, mesa ? mesa.teto : saldo)); $('un').onclick = () => { un = un === 'blun' ? 'kostab' : 'blun'; guarda.poe('un', un); fx('pick'); $('valor').blur(); barra(); };
-$('valor').onfocus = () => $('valor').select(); $('valor').onchange = () => { const v = le($('valor').value, un); $('valor').blur(); if (v === null) barra(); else poe(v); }; $('valor').onkeydown = (e) => { if (e.key === 'Enter') $('valor').blur(); }; $('recarga').onclick = () => { saldo = INICIAL; guarda.poe('saldo', saldo); fx('win'); barra(); linha(); }; $('jogar').onclick = comeca; $('bInicio').onclick = inicio; $('bAjuda').onclick = $('comoJogar').onclick = regras; $('verCartas').onclick = colecao; $('bSom').onclick = () => { const m = $('bSom').getAttribute('aria-pressed') === 'true'; mute(m); $('bSom').setAttribute('aria-pressed', !m); };
+$('valor').onfocus = () => $('valor').select(); $('valor').onchange = () => { const v = le($('valor').value, un); $('valor').blur(); if (v === null) barra(); else poe(v); }; $('valor').onkeydown = (e) => { if (e.key === 'Enter') $('valor').blur(); }; $('recarga').onclick = () => { saldo = INICIAL; guarda.poe('saldo', saldo); fx('win'); barra(); linha(); }; $('jogar').onclick = comeca; $('bInicio').onclick = inicio; $('bAjuda').onclick = $('comoJogar').onclick = regras; $('verCartas').onclick = colecao; $('bSom').onclick = () => { const m = $('bSom').getAttribute('aria-pressed') === 'true'; mute(m); som(!m); $('bSom').setAttribute('aria-pressed', !m); };
 $('tela').addEventListener('click', (e) => { if (e.target === $('tela')) fecha(); }); $('palco').addEventListener('pointerdown', () => { if (estado === 'duelo') pressa = true; });
 addEventListener('resize', async () => { if (!arena.n) return; const era = arena.passo; await arena.mesa(arena.n); if (era !== arena.passo && estado === 'jogada' && jogada) { jogada.forEach((j, i) => { const k = arena.carta(0, i, j.c); k.frente.material.uniforms.pl.value = 1; arena.oculta(i); }); modos(); } if (era !== arena.passo && estado === 'inicio') vitrine(); arruma(); });
-let ant = 0; function laco(t) { requestAnimationFrame(laco); if (document.hidden) return; const dt = (t - ant) / 1000; if (dt < (arena.fraca ? .1 : arena.agito ? 0 : .03)) return; if (arena.agito) arena.ritmo(dt * 1000); ant = t; arena.quadro(Math.min(.05, dt), { sel: -1, calmo }); }
+let ant = 0; function laco(t) { requestAnimationFrame(laco); if (document.hidden) return; const dt = (t - ant) / 1000; if (dt < (arena.fraca ? .1 : arena.agito || arena.rodando ? 0 : LEVE ? .045 : .03)) return; if (arena.agito || arena.rodando) arena.ritmo(dt * 1000); ant = t; arena.quadro(Math.min(.2, dt), { sel: -1, calmo }); }
 (async () => {
   // Abre em partes, com respiro entre elas: o título aparece logo, e a arena acende atrás dele.
   const respira = () => new Promise((r) => document.hidden ? setTimeout(r) : requestAnimationFrame(() => setTimeout(r))); await Promise.all(["700 40px 'Chakra Petch'", "600 20px 'Chakra Petch'", '500 20px Inter'].map((f) => document.fonts.load(f))).catch(() => {}); tamanhos(); $('jogar').disabled = $('verCartas').disabled = true; B.classList.remove('carrega'); await respira();
-  await carrega(); await respira(); await arena.mesa(3, respira); await vitrine(respira); enquadra(); await respira(); { const m = await imagem('moeda', 0); golpes.cunha(m); if (m) { const c = m.cloneNode(); c.alt = ''; $('bolsa').firstChild.replaceWith(c); } } await arena.r.compileAsync(arena.cena, arena.cam); await golpes.aquece(); $('jogar').disabled = $('verCartas').disabled = false; B.classList.add('pronto'); requestAnimationFrame(laco);
+  await carrega(); await respira(); await arena.mesa(tam, respira); await vitrine(respira); enquadra(); await respira(); { const m = await imagem('moeda', 0); golpes.cunha(m); if (m) { const c = m.cloneNode(); c.alt = ''; $('bolsa').firstChild.replaceWith(c); } } await arena.r.compileAsync(arena.cena, arena.cam); await golpes.aquece(); $('jogar').disabled = $('verCartas').disabled = false; B.classList.add('pronto'); requestAnimationFrame(laco);
 })().catch((e) => { B.classList.remove('carrega'); $('erro').hidden = false; console.error(e); });
 // Dentro do app, o canto direito é do botão de fechar.
 if (location.hash === '#app') B.classList.add('app');
+// No iPhone, só a página de fora pode pedir som com a chave no silencioso.
+function som(ligado) { if (parent !== window) parent.postMessage({ bluncard: 'som', ligado }, '*'); } som(true);
 globalThis.bluncard = { le: () => ({ estado, ultimo, saldo, aposta: valorAtual(), tipo: tipoAtual(), minhas: minhas.slice(), jogada: jogada?.map((j) => [j.c.h, j.p]), salas: salao?.lista().length ?? null, par: !!mesa?.par, pronto: !!mesa?.c }) };
