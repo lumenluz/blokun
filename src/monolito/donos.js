@@ -72,7 +72,8 @@ export class Donos {
     if (p && !p.duelo) {
       const para = pessoa(tx.outputs[0]), moeda = `${id}:0`;
       if (veio) { if (para !== antes) this.passa(p, para, 'venda'); this.prende(p, moeda); }
-      else if (quem.includes(p.dono) && para === p.dono) { if (!p.ancora) this.prende(p, moeda); else if (!p.nova) { p.nova = { moeda, vale: this.altura + ESPERA }; this.ancoras.set(moeda, p); } }
+      else if (quem.includes(p.dono) && !p.ancora) { if (para !== antes) this.passa(p, para, 'mudou'); this.prende(p, moeda); } // o dono assinou: pode ir para outro endereço dele
+      else if (quem.includes(p.dono) && para === p.dono) { if (!p.nova) { p.nova = { moeda, vale: this.altura + ESPERA }; this.ancoras.set(moeda, p); } }
     }
     for (const d of this.duelos) if (!d.fim) await this.lance(d, tx, quem);
   }
