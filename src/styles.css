@@ -1154,6 +1154,14 @@ body.single-return .top .net{font-size:10px}
 
 
 /* ================================================================= UX ETAPA 2: HISTÓRICO SEPARADO E SEM LIMITE */
+.wallet-main-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 14px; }
+.wallet-main-tabs[hidden], .wallet-blokitas[hidden] { display: none; }
+.wallet-main-tabs .wallet-tab { min-height: 44px; font-size: 14px; }
+.wallet-blokitas { display: grid; gap: 10px; text-align: center; padding-bottom: 6px; }
+.wallet-blokitas-quadro { width: 100%; aspect-ratio: 3 / 2.02; border: 0; background: transparent; color-scheme: dark; pointer-events: none; }
+.wallet-blokitas b { font: 500 17px var(--sans); margin-top: 4px; }
+.wallet-blokitas p { margin: 0 auto 4px; max-width: 30ch; color: var(--dim); font-size: 14px; line-height: 1.45; }
+.wallet-blokitas .wallet-menu-action { justify-content: center; }
 .wallet-history-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
 .wallet-tab { padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(16, 19, 24, .6); color: var(--dim); font: 500 11.5px var(--sans); text-align: center; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
 .wallet-tab.on { background: rgba(215, 199, 168, .14); border-color: rgba(215, 199, 168, .35); color: var(--amber2); }
