@@ -17,6 +17,22 @@ export class Golpes {
     this.clarao = halo(g, 0xffffff, 1, 0, 0); this.clarao.renderOrder = 6; const n = this.n = 90; this.cacos = poe(new T.OctahedronGeometry(1), 0); g.remove(this.cacos); this.cacos = new T.InstancedMesh(new T.OctahedronGeometry(1), new T.MeshBasicMaterial({ ...add }), n); this.cacos.frustumCulled = false; this.cacos.renderOrder = 5; g.add(this.cacos);
     this.vel = Array.from({ length: n }, (_, i) => { const t = i * 2.4, r = .7 + 2.6 * Math.random(); return [Math.cos(t) * r, 1 + Math.random() * 4.2, Math.sin(t) * r, .035 + .1 * Math.random(), Math.random() * .7]; }); this.o = new T.Object3D(); this.esconde();
   }
+  /** A moeda BLUN: as duas faces com a arte oficial e a borda dourada serrilhada. */
+  cunha(arte) {
+    if (!arte) return; const t = new T.Texture(arte); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; const c = document.createElement('canvas'); c.width = 8; c.height = 1; const x = c.getContext('2d'); ['#5a3d14', '#a87a30', '#f4d489', '#ffe9b0', '#e2b455', '#9a6d28', '#63451a', '#3d290c'].forEach((k, i) => { x.fillStyle = k; x.fillRect(i, 0, 1, 1); }); const s = new T.CanvasTexture(c); s.colorSpace = T.SRGBColorSpace; s.wrapS = T.RepeatWrapping; s.repeat.x = 90;
+    // Entra na fila do que é transparente, depois do holograma: a luz dele não pinta a moeda.
+    const face = this.faceM = new T.MeshBasicMaterial({ map: t, transparent: true, alphaTest: .4, depthWrite: true, toneMapped: false }), lado = new T.MeshBasicMaterial({ map: s, transparent: true, depthWrite: true, toneMapped: false }), m = this.moedaG = new T.Group(), g = new T.CircleGeometry(1, 72);
+    for (const k of [1, -1]) { const f = new T.Mesh(g, face); f.position.z = .075 * k; if (k < 0) f.rotation.y = Math.PI; m.add(f); } const b = new T.Mesh(new T.CylinderGeometry(.975, .975, .15, 72, 1, true).rotateX(Math.PI / 2), lado); m.add(b); m.traverse((o) => { o.frustumCulled = false; o.renderOrder = 7; }); this.g.add(m); this.brilhoM = halo(this.g, 0xffc65a, 1, 0, 0); this.brilhoM.visible = m.visible = false;
+  }
+  /** O pagamento: a moeda salta da carta que perdeu, gira no ar e cai em quem venceu. `chega` é chamada quando ela tine. */
+  async paga({ i, perde, dur, pressa, calmo, chega }) {
+    const m = this.moedaG, A = this.a; if (!m) return chega(); const de = A.centro(perde, i), para = A.centro(1 - perde, i); let tiniu = false; const frente = A.cam.position.clone().sub(para).normalize(), pe = innerWidth < innerHeight ? .92 : .84; de.y = .5; para.y = 1.2; para.addScaledVector(frente, 1.1); de.addScaledVector(frente, 1.1); m.visible = this.brilhoM.visible = true; A.agito = true;
+    await this.roda(calmo ? 260 : dur, pressa, (t) => {
+      const v = Math.min(1, t / .46), e = 1 - (1 - v) ** 1.6, d = Math.max(0, (t - .46) / .54), some = ease((d - .72) / .28); m.position.lerpVectors(de, para, e); m.position.y += Math.sin(Math.PI * v) * 1.7 + Math.sin(Math.PI * Math.min(1, d * 1.5)) * .34;
+      m.quaternion.copy(A.cam.quaternion); if (!calmo) { m.rotateX(.16 * Math.sin(t * 9)); m.rotateY(Math.PI * 2 * (3 * e + 1.0 * (1 - (1 - d) ** 2.2))); } m.scale.setScalar(Math.max(.001, pe * (.4 + .6 * ease(v * 1.6)) * (1 + .16 * Math.sin(Math.PI * Math.min(1, d * 3))) * (1 - some)));
+      if (v >= 1 && !tiniu) { tiniu = true; chega(); } this.brilhoM.position.copy(m.position); this.brilhoM.position.addScaledVector(frente, -.35); this.brilhoM.scale.setScalar(3 + d * 2.6); const vira = Math.abs(m.getWorldDirection(this.dirM ??= new T.Vector3()).dot(frente)); this.faceM.color.setScalar(.92 + .5 * vira ** 6); this.brilhoM.material.opacity = v < 1 ? .18 : Math.max(0, .85 * (1 - d * 1.5));
+    }); if (!tiniu) chega(); m.visible = this.brilhoM.visible = false; A.agito = false;
+  }
   esconde() { this.g.children.forEach((c) => c.visible = false); this.a.tremor = 0; this.a.camera?.(); }
   /** Desenha tudo uma vez com a mesa escondida, para o primeiro golpe não engasgar. */
   async aquece() { this.g.children.forEach((c) => c.visible = true); this.mira(0, V(0, 1, 2), V(0, 1, -2), '#fff', 0); this.raios[0].anda(0, 1, 0); this.raios[1].anda(0, 1, 0); await this.a.r.compileAsync(this.a.cena, this.a.cam); this.a.r.render(this.a.cena, this.a.cam); this.esconde(); }

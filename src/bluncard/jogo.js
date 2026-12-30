@@ -1,6 +1,6 @@
 import LISTA from './cartas.json';
 import { guarda } from './guarda.js';
-import { julga, acerta, completa, robo, ATAQUE, REVERTE } from './regras.js';
+import { julga, acerta, parcelas, completa, robo, ATAQUE, REVERTE } from './regras.js';
 import { Mesa2, codigoNovo } from './mesa2.js';
 import { Salao } from './salao.js';
 import { abreCanal } from './canal.js';
@@ -55,12 +55,16 @@ async function duelo(d) {
   const n = d.n, lados = d.jogadas.map((l) => l.map(([h, p]) => ({ ...acha(h), p }))), r = julga(lados), a = acerta(r, d.tipo, d.valor, lados), g = Math.max(-saldo, a.moedas); await Promise.all(lados[1].map((c) => c.pega())); ultimo = { ...r, tipo: d.tipo, valor: d.valor, ganho: g, ganhas: a.ganhas, perdidas: a.perdidas, jogadas: d.jogadas }; pontos([0, 0]);
   // Moedas e cartas mudam de mão já aqui: fechar a página no meio não apaga uma derrota.
   saldo += g; guarda.poe('saldo', saldo); for (const h of a.perdidas) { const i = minhas.indexOf(h); if (i >= 0) minhas.splice(i, 1); } minhas.push(...a.ganhas); const tinha = minhas.length; minhas = completa(minhas, TODAS); ultimo.completou = minhas.length > tinha; guarda.poe('cartas', minhas); mostraSaldo(saldo - g);
-  const placar = [0, 0], vel = n > 3 ? .85 : 1; for (let i = 0; i < n; i++) {
+  const partes = parcelas(d.valor, n), placar = [0, 0], vel = n > 3 ? .85 : 1; for (let i = 0; i < n; i++) {
     const c = r.colunas[i], cs = [lados[0][i], lados[1][i]], b = arena.casas[1][i]; fx('open', arena.x(i) / 9); await anima(260 * vel, (t) => { b.quebra = t; b.abre = 1 - t * .5; });
     const k = arena.carta(1, i, cs[1]); k.vira = k.abre = 0; k.frente.material.uniforms.qual.value = cs[1].p; k.frente.material.uniforms.pl.value = 1; await anima(520 * vel, (t) => { k.vira = ease(Math.min(1, t * 1.3)); k.abre = 1 - (1 - Math.max(0, t * 1.6 - .6)) ** 3; }); k.vira = k.abre = 1; await anima(260 * vel, (t) => { k.ganho = arena.casas[0][i].ganho = Math.sin(Math.PI * t) * .5; });
-    await golpes.coluna({ i, cartas: cs, calmo, pressa: apressado, dur: 1200 * vel, f: { loser: c.perde, broken: c.perde >= 0, tipo: c.perde >= 0 ? 'forca' : c.tipo === 'segura' ? 'escudo-aguenta' : 'nada' }, bate: () => { if (c.perde >= 0) placar[1 - c.perde]++; pontos(placar); conta = narra(c, cs); linha(); } }); await anima(n > 3 ? 260 : 420, () => {});
+    await golpes.coluna({ i, cartas: cs, calmo, pressa: apressado, dur: 1200 * vel, f: { loser: c.perde, broken: c.perde >= 0, tipo: c.perde >= 0 ? 'forca' : c.tipo === 'segura' ? 'escudo-aguenta' : 'nada' }, bate: () => { if (c.perde >= 0) placar[1 - c.perde]++; pontos(placar); conta = narra(c, cs); linha(); } }); const p = d.tipo === 'blun' && c.perde >= 0 ? partes[i] : 0; if (p) await golpes.paga({ i, perde: c.perde, dur: n > 3 ? 1050 : 1300, pressa: apressado, calmo, chega: () => { fx('moeda', arena.x(i) / 9, c.perde ? 1 : .4); ganhou(i, c.perde, p); } }); else await anima(n > 3 ? 260 : 420, () => {});
   }
   conta = ''; fim(r, g, d);
+}
+/** O valor que aquela carta pagou, subindo junto da moeda. */
+function ganhou(i, eu, v) {
+  const e = document.createElement('div'), [x, y] = arena.ponto(eu ? 0 : 1, i, 0, 3.35); e.className = 'ganhou ' + (eu ? 'bom' : 'mau'); e.textContent = (eu ? '+' : '−') + (v >= 1e6 ? `${(v / 1e8).toLocaleString(LOC, { maximumFractionDigits: 2 })} BLUN` : tx(v)); B.append(e); const l = e.offsetWidth / 2 + 6; e.style.left = Math.max(l, Math.min(innerWidth - l, x)) + 'px'; e.style.top = Math.max(96, y) + 'px'; setTimeout(() => e.remove(), 1500);
 }
 /** Uma frase curta por coluna, para ninguém ficar sem entender. */
 function narra(c, cs) {
@@ -157,7 +161,7 @@ let ant = 0; function laco(t) { requestAnimationFrame(laco); if (document.hidden
 (async () => {
   // Abre em partes, com respiro entre elas: o título aparece logo, e a arena acende atrás dele.
   const respira = () => new Promise((r) => document.hidden ? setTimeout(r) : requestAnimationFrame(() => setTimeout(r))); await Promise.all(["700 40px 'Chakra Petch'", "600 20px 'Chakra Petch'", '500 20px Inter'].map((f) => document.fonts.load(f))).catch(() => {}); tamanhos(); $('jogar').disabled = $('verCartas').disabled = true; B.classList.remove('carrega'); await respira();
-  await carrega(); await respira(); await arena.mesa(3, respira); await vitrine(respira); enquadra(); await respira(); await arena.r.compileAsync(arena.cena, arena.cam); await golpes.aquece(); $('jogar').disabled = $('verCartas').disabled = false; B.classList.add('pronto'); requestAnimationFrame(laco);
+  await carrega(); await respira(); await arena.mesa(3, respira); await vitrine(respira); enquadra(); await respira(); golpes.cunha(await imagem('moeda', 0)); await arena.r.compileAsync(arena.cena, arena.cam); await golpes.aquece(); $('jogar').disabled = $('verCartas').disabled = false; B.classList.add('pronto'); requestAnimationFrame(laco);
 })().catch((e) => { B.classList.remove('carrega'); $('erro').hidden = false; console.error(e); });
 // Dentro do app, o canto direito é do botão de fechar.
 if (location.hash === '#app') B.classList.add('app');

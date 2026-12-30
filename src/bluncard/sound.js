@@ -87,6 +87,9 @@ export function fx(kind,pan=0,weight=1){
   }
   break
  case 'open':layer(180,2900,.31,.46,0,1.6,.24);layer(100,38,.29,.48,.23);break
+ case 'moeda': // metal que tine: parciais de sino, a segunda batida logo depois
+  for(const [f,v,d,q] of [[2093,.2,.34,0],[3322,.1,.22,0],[2794,.24,.72,.075],[4435,.12,.5,.075],[6630,.05,.3,.075]])layer(f,f*.996,v*weight,d,q)
+  layer(7400,5200,.16*weight,.05,0,1.2);break
  case 'win':layer(800,5300,.32,.92,0,2,.42);layer(138,41,.5,.5,.38);break
  }
 }
