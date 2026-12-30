@@ -1,0 +1,14 @@
+// Salas do Bluncard: quem cria anuncia; quem chega vê a lista na hora; sala cheia, fechada ou muda some; lixo não entra.
+import assert from 'node:assert/strict';
+import { Salao, salaValida, MAX_SALAS } from '../src/bluncard/salao.js';
+let t = 1e6; const nos = [], rede = [], cria = (id) => { const s = new Salao({ de: id.padEnd(16, '0'), agora: () => t, manda: (e) => rede.push([s, JSON.parse(JSON.stringify(e))]) }); nos.push(s); return s; }, entrega = () => { while (rede.length) { const [de, e] = rede.shift(); for (const n of nos) if (n !== de) n.recebe(e); } }, passa = (ms) => { for (let k = 0; k < ms; k += 1000) { t += 1000; nos.forEach((n) => n.pulsa()); entrega(); } };
+const a = cria('a1'), b = cria('b2'), sala = { cod: 'ABC234', n: 3, tipo: 'blun', valor: 5e8 };
+a.abre(sala); entrega(); assert.deepEqual(b.lista().map((x) => [x.de.slice(0, 2), x.cod, x.n, x.tipo, x.valor]), [['a1', 'ABC234', 3, 'blun', 5e8]]); assert.equal(a.lista().length, 0, 'a própria sala não aparece para entrar');
+const c = cria('c3'); c.pergunta(); entrega(); passa(2000); assert.equal(c.lista().length, 1, 'quem chega depois pergunta e vê logo');
+passa(60000); assert.equal(b.lista().length, 1, 'sala viva continua'); a.fecha(); entrega(); assert.equal(b.lista().length, 0, 'fechou, some'); passa(30000); assert.equal(c.lista().length, 0);
+a.abre({ ...sala, tipo: 'carta', valor: 0 }); entrega(); assert.equal(b.lista()[0].tipo, 'carta'); nos.splice(nos.indexOf(a), 1); passa(40000); assert.equal(b.lista().length, 0, 'quem criou sumiu: a sala some');
+{ const x = { v: 2, k: 'sala', de: 'd'.repeat(16), cod: 'ABC234', n: 3, tipo: 'blun', valor: 1, aberta: true }; assert.ok(salaValida(x)); for (const m of [{ cod: '<img>' }, { cod: 'ABC2345' }, { n: 6 }, { n: 0 }, { n: '3' }, { tipo: 'real' }, { valor: -1 }, { valor: 1.5 }, { valor: 2e14 }, { de: '<b>' }, { v: 1 }, { aberta: 'sim' }]) { assert.ok(!salaValida({ ...x, ...m }), JSON.stringify(m)); b.recebe({ ...x, ...m }); } for (const m of [null, 1, 'x', [], {}]) { assert.ok(!salaValida(m)); b.recebe(m); } assert.equal(b.lista().length, 0); }
+for (let i = 0; i < 5000; i++) b.recebe({ v: 2, k: 'sala', de: i.toString(16).padStart(16, '0'), cod: 'ABC234', n: 1, tipo: 'blun', valor: 0, aberta: true }); assert.equal(b.lista().length, MAX_SALAS, 'enxurrada não trava a lista');
+for (let i = 0; i < 50; i++) b.recebe({ v: 2, k: 'sala', de: 'f'.repeat(16), cod: 'ABC23' + (2 + i % 8), n: 1, tipo: 'blun', valor: 0, aberta: true }); assert.ok(b.lista().filter((x) => x.de === 'f'.repeat(16)).length <= 1, 'uma sala por chave');
+{ const h = cria('e5'); h.abre(sala); entrega(); let n = 0; const m = h.manda; h.manda = (e) => { n++; m(e); }; for (let i = 0; i < 300; i++) h.recebe({ v: 2, k: 'quem', de: 'b2'.padEnd(16, '0') }); h.pulsa(); assert.ok(n <= 1, 'muitas perguntas juntas, uma resposta'); }
+console.log('  ✓ salas: lista viva, uma por chave, sem lixo e sem enxurrada');

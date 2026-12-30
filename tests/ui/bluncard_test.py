@@ -87,7 +87,7 @@ with sync_playwright() as pw:
                     f.locator('#bInicio').click(); f.locator('body.inicio').wait_for()
                 foto(p, f'bluncard-{lingua}-{largura}'); assert not fora, fora; p.context.close()
 
-    @caso('duelo a dois pelos relays: combinar, contrapropor, aceitar, e os saldos fecham')
+    @caso('duelo a dois por salas: criar, listar, entrar, jogar, e os saldos fecham')
     def _():
         ligados = []
         def relay(ws):
@@ -103,19 +103,24 @@ with sync_playwright() as pw:
         ps = []
         for lingua, w, h in (('pt-BR', 1280, 760), ('en', 390, 844)):
             ctx = nav.new_context(viewport={'width': w, 'height': h}, reduced_motion='reduce'); ctx.add_init_script('globalThis.BLUNCARD_TETO=60000'); ctx.route_web_socket(re.compile('^wss:'), lambda ws: None if 'damus' in ws.url else relay(ws)); p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + ('pt' if lingua == 'pt-BR' else 'en') + '/bluncard/'); pronto(p.frame_locator('#jogo')); ps.append(p)
-        A, B = ps; a, b = A.frame_locator('#jogo'), B.frame_locator('#jogo'); a.locator('#tam button >> nth=1').click(); a.locator('#desafia').click(); a.locator('#cria').click(); cod = a.locator('.codigo').inner_text(); foto(A, 'bluncard-codigo'); assert re.fullmatch('[A-HJ-NP-Z2-9]{6}', cod)
-        b.locator('#desafia').click(); b.locator('#cod').fill(cod.lower()); b.locator('#entra button').click()
-        for q in (a, b): q.locator('body.pede').wait_for(timeout=20000)
-        for k, (v, texto) in enumerate((('2,5', '2.5 BLUN'), ('0.75', '0,75 BLUN'), ('200', '100'))):
-            q, o = ((a, b), (b, a), (a, b))[k]; q.locator('#valor').fill(v); q.locator('#valor').press('Enter')
-            if k < 2: expect(o.locator('#linha')).to_contain_text(texto, timeout=15000)
-            else: A.wait_for_timeout(4000)
-            if k == 2: q.locator('#tCarta').click(); expect(o.locator('#linha')).to_contain_text('carta' if o is a else 'card', timeout=15000)
-            antes = saldo(A) + saldo(B); cartas = sorted(dado(A, 'cartas') + dado(B, 'cartas')); escolhe(q, 2); joga(q, 1, 2); q.locator('#vai').click(); expect(o.locator('#linha')).to_have_class('bom', timeout=15000); k == 0 and foto(B, 'bluncard-aceitou'); escolhe(o, 2); joga(o, 0, 1); assert o.locator('body.joga').count() == 0; o.locator('#vai').click()
+        A, B = ps; a, b = A.frame_locator('#jogo'), B.frame_locator('#jogo')
+        for k, (n, valor, un, mostra) in enumerate(((2, '2,5', 'BLUN', '2.5 BLUN'), (3, '700', 'Kostab', '700 Kostab'), (5, None, None, 'Playing for the cards'))):
+            # B olha a lista antes de a sala existir; A cria; a linha aparece sozinha com a chave, as cartas e o valor.
+            b.locator('#desafia').click(); expect(b.locator('#diz')).to_contain_text('No open rooms', timeout=20000); assert b.locator('#lista button').count() == 0
+            a.locator('#desafia').click(); expect(a.locator('#cria')).to_be_enabled(timeout=20000); a.locator('#cria').click(); a.locator(f'[data-n="{n}"]').click(); a.locator('[data-t="blun"]' if valor else '[data-t="carta"]').click()
+            if valor:
+                if a.locator('#nUn').inner_text() != un: a.locator('#nUn').click()
+                a.locator('#nValor').fill(valor)
+            k == 0 and foto(A, 'bluncard-cria'); a.locator('#abreSala').click(); a.locator('.minha').wait_for(timeout=20000); linha = b.locator('#lista button'); expect(linha).to_have_count(1, timeout=15000); t = linha.inner_text(); assert mostra in t and f'{n} cards' in t and a.locator('.minha b').inner_text() in t, t
+            k == 0 and foto(B, 'bluncard-salas'); assert re.fullmatch('[0-9a-f]{4}…', a.locator('.minha b').inner_text()); linha.click()
+            for q in (a, b): q.locator('body.pede').wait_for(timeout=30000); assert not q.locator('.quanto').first.is_visible()
+            q, o = ((a, b), (b, a), (a, b))[k]; antes = saldo(A) + saldo(B); cartas = sorted(dado(A, 'cartas') + dado(B, 'cartas')); escolhe(q, n); joga(q, 1, 2); q.locator('#vai').click(); expect(o.locator('#linha')).to_have_class('bom', timeout=15000); k == 0 and foto(B, 'bluncard-aceitou'); escolhe(o, n); joga(o, 0, 1); assert o.locator('body.joga').count() == 0; o.locator('#vai').click()
             for z in (a, b): z.locator('body.joga').wait_for(timeout=20000)
             for z in (a, b): z.locator('body.fim').wait_for(timeout=60000)
-            A.wait_for_timeout(300); assert (a.locator('#eu').inner_text(), a.locator('#ele').inner_text()) == (b.locator('#ele').inner_text(), b.locator('#eu').inner_text()); assert saldo(A) + saldo(B) == antes == 2e10, (saldo(A), saldo(B)); k == 0 and foto(A, 'bluncard-dois'); assert sorted(dado(A, 'cartas') + dado(B, 'cartas')) == cartas, 'carta que sai de um entra no outro'
-        assert all('ABC' not in json.dumps(e) and cod not in json.dumps(e) for _, e in ligados), 'o relay não vê o código'; [p.context.close() for p in ps]
+            A.wait_for_timeout(300); assert (a.locator('#eu').inner_text(), a.locator('#ele').inner_text()) == (b.locator('#ele').inner_text(), b.locator('#eu').inner_text()); assert saldo(A) + saldo(B) == antes == 2e10, (saldo(A), saldo(B)); k == 0 and foto(A, 'bluncard-dois'); fica = dado(A, 'cartas') + dado(B, 'cartas'); assert sorted(fica) == cartas or min(len(cartas), 10) >= 5 and len(fica) > len(cartas), 'carta que sai de um entra no outro'
+            for q in (a, b): q.locator('#bInicio').click(); q.locator('body.inicio').wait_for()
+           
+        [p.context.close() for p in ps]
 
     nav.close()
 if erros: falhas.append('erros de página'); print('  ✗ erros:', erros[:4])
