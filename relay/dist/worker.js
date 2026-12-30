@@ -2574,7 +2574,10 @@ class RelayBase {
       && lists.every(k => f[k] === undefined || Array.isArray(f[k]))).slice(0, 4);
     const subs = this.subs(ws);
     if (Object.keys(subs).length >= 20 && !Object.hasOwn(subs, id)) return this.send(ws, ['CLOSED', id, 'error: assinaturas demais']);
-    subs[id] = filters;
+    // A Cloudflare guarda até 16 KB por conexão. Pedido que não cabe (centenas de hashes) é respondido uma vez, com o que já
+    // está no arquivo, e não vira inscrição ao vivo. Antes, ele ficava sem resposta nenhuma.
+    delete subs[id];
+    if (JSON.stringify([subs, filters]).length < 12_000) subs[id] = filters;
     this.saveSubs(ws, subs);
     const seen = new Set();
     for (const f of filters) {
