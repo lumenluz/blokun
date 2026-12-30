@@ -2,7 +2,7 @@
 // A rede oficial só ativa pela contagem, a partir do bloco 3.200. Aqui a regra liga numa rede de teste.
 // Rode com: node tests/raiz-cadeia.test.mjs (sorteio grande: RAIZ_SEMENTES=40)
 import assert from 'node:assert/strict';
-import { criarRaiz, multiprova, estadoAtivacao, MATURIDADE_RAIZ } from '../src/core/raiz.js';
+import { criarRaiz, multiprova, estadoAtivacao, MATURIDADE_RAIZ, SINAL_RAIZ } from '../src/core/raiz.js';
 import { NETWORKS, blockReward } from '../src/core/params.js';
 import { decodeTx, encodeTx, txidOf } from '../src/core/tx.js';
 import { decodeBlock, encodeBlock } from '../src/core/block.js';
@@ -20,7 +20,7 @@ const simples = async (i, value) => ({ value, addr: (await chave(i)).addr });
 async function ativa() { const c = await nova(); await vazios(c, ATIVA_EM - 1); return c; }
 
 await test('rede oficial com a contagem no bloco 3.200; sem a proposta, tipos e versões novas recusados na leitura', async () => {
-  assert.deepEqual({ ...NETWORKS.principal.raiz }, { inicio: 3200, janela: 1008, limiar: 907 }); assert.equal(NETWORKS.teste.raiz, null);
+  assert.deepEqual({ ...NETWORKS.principal.raiz }, { inicio: 3200, janela: 144, limiar: 130 }); assert.equal(NETWORKS.teste.raiz, null);
   const c = await nova({ ...NET, raiz: null });
   await vazios(c, 12);
   recusado(await minerar(c, { cb: [saidaRaiz(R, 50 * COIN)] }), /Tipo de endereço desconhecido/);
@@ -41,7 +41,7 @@ await test('ativação: recusa até o bloco anterior, aceita na altura certa, e 
   for (let s = 0; s < 6; s++) {
     const d = await nova({ ...NET, raiz: { inicio: 3, janela: 5, limiar: 4 } }), textos = [];
     for (let h = 1; h <= 32; h++) {
-      const texto = (h * 7919 + s * 104729) % 10 < 5 + (s % 4) ? '/raiz1/' : 'BlunMiner';
+      const texto = (h * 7919 + s * 104729) % 10 < 5 + (s % 4) ? SINAL_RAIZ : 'BlunMiner';
       textos[h] = texto; aceito(await minerar(d, { texto }));
       const ref = estadoAtivacao((x) => textos[x], h + 1, d.net.raiz);
       assert.equal(d.estadoRaiz().estado, ref.estado, `semente ${s}, altura ${h}`);

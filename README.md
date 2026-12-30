@@ -53,8 +53,9 @@ Today each Blokun address receives once, because a one-time post-quantum key may
 
 - A regular address has 1,024 keys: 512 for payments and 512 for mining.
 - Existing addresses, the 17-word phrases, the history, the 21 million cap and the proof of work do not change.
-- Signals are counted from block 3,200, in windows of 1,008 blocks. When 907 blocks (90%) of a window signal, the upgrade turns on one window later. Without that, nothing changes.
-- **Miners in the pool:** download the miner again, or copy the new cloud command, before block 3,200. Older versions stop sharing in the pool from that block on.
+- Signals are counted from block 3,200, in windows of 144 blocks, about one day. When 130 blocks (90%) of a window signal, the upgrade turns on one window later. Without that, nothing changes.
+- **Miners in the pool:** download the miner again, or copy the new cloud command, before block 3,200. Older versions stop sharing in the pool from that block on. This includes anything downloaded up to 30 Dec: the schedule changed, and so did the signal.
+- **If you run your own node:** update before activation. An old node rejects blocks that use fixed addresses and splits from the network.
 
 **[How it works, what it costs and how it was tested](docs/ROOT-ADDRESS.md)** · Full specification, in Portuguese: [docs/ENDERECO-RAIZ.md](docs/ENDERECO-RAIZ.md)
 

@@ -12,8 +12,11 @@ export const nivelDoTipo = (tipo) => NIVEIS[tipo] ?? null;
 /** Primeira chave da fila da coinbase: a metade de cima da raiz. */
 export const inicioFilaCoinbase = (tipo) => 2 ** (nivelDoTipo(tipo) - 1);
 
-/** Texto que um bloco põe na coinbase para sinalizar que roda as regras do Endereço Raiz. */
-export const SINAL_RAIZ = '/raiz1/';
+/**
+ * Texto que um bloco põe na coinbase para sinalizar que roda as regras do Endereço Raiz com o prazo desta versão.
+ * A versão de 26/12/2026 usava /raiz1/ e contava janelas de 1.008 blocos: ligaria em outra altura, então não conta aqui.
+ */
+export const SINAL_RAIZ = '/raiz2/';
 /** Maturidade das moedas de raiz, em blocos. */
 export const MATURIDADE_RAIZ = 12;
 

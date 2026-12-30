@@ -49,10 +49,10 @@ We would rather say it here than have you find out later.
 
 ## Activation
 
-1. From block **3,200**, blocks are grouped in windows of 1,008 (about one week).
-2. A block signals by carrying `/raiz1/` in its coinbase text. The official miner does it.
-3. If 907 blocks (90%) of a window signal, the upgrade locks in.
-4. It becomes active one full window later, so everyone else has time to update.
+1. From block **3,200**, blocks are grouped in windows of 144 (about one day).
+2. A block signals by carrying `/raiz2/` in its coinbase text. The official miner does it. The earlier `/raiz1/` does not count: that version used one-week windows and would turn the upgrade on at a different block.
+3. If 130 blocks (90%) of a window signal, the upgrade locks in.
+4. It becomes active one full window later, so everyone else has time to update. The earliest possible block is **3,488**.
 
 There is no deadline and no forced date. If the signal never reaches 90%, the upgrade does not turn on and nobody loses anything.
 

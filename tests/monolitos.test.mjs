@@ -35,7 +35,7 @@ for (const h of comProva) {
 console.log(`  ✓ ${comProva.length} donos provados pelo bloco; ${recusas} trocas de dono recusadas`);
 
 // 3. contagens e chances
-assert.equal(ESTREIA, 5216); for (const l of [RESUMO.formas, RESUMO.metais]) assert.equal(l.reduce((s, n) => s + n), RESUMO.total);
+assert.equal(ESTREIA, 3488); for (const l of [RESUMO.formas, RESUMO.metais]) assert.equal(l.reduce((s, n) => s + n), RESUMO.total);
 assert.equal(Escultura.FORMAS.reduce((s, f) => s + f[1], 0), 10000);
 assert.ok(Math.abs(Escultura.CUNHOS.reduce((s, [, , de]) => s + 1 / Escultura.cunho(de).umEm, 0) - 1) < 1e-9, 'as chances dos metais somam 1');
 { const n = 200000, c = Array(12).fill(0); for (let i = 0; i < n; i++) c[Escultura.ler(createHash('sha256').update('t' + i).digest()).familia]++;
