@@ -26,6 +26,7 @@ export class Mercado {
     return novas > 0;
   }
   hash(h) { return this.chain.best[h]; }
+  bloco(h) { const a = this.chain.entryAt(h).header.time, b = this.chain.entryAt(h - 1).header.time; return { hora: a, demorou: Math.max(0, a - b) }; }
   /** Grau de mineração: quantas vezes a prova venceu o alvo. Refeito aqui, uma vez por bloco. */
   grau(h) { const hex = this.hash(h); if (!this.graus.has(hex)) { const e = this.chain.entries.get(hex); this.graus.set(hex, powHash(e.bytes.subarray(0, 81), this.chain.net).then((x) => Number(alvoDe(e.header.bits) * 100000n / BigInt('0x' + toHex(x))) / 100000)); } return this.graus.get(hex); }
   #naFila(h, quem) { return [...this.chain.mempool.values()].some((m) => { const d = m.tx.devolucao?.addr; return quem(m) && d && String.fromCharCode(...d.slice(0, 14)) === 'BLOKUN/VENDA/1' && Number(new DataView(d.buffer, d.byteOffset).getBigUint64(14)) === h; }); }
