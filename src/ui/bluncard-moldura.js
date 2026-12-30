@@ -1,10 +1,13 @@
 // A página de fora do Bluncard: guarda o saldo de treino para o jogo, que roda numa moldura sem acesso à carteira.
-// Tudo que vem da moldura é tratado como desconhecido: só passam quatro campos, com tipo e faixa conferidos.
+// Tudo que vem da moldura é tratado como desconhecido: só passam sete campos, com tipo e faixa conferidos.
 const CHAVE_BLUNCARD = 'bluncard.treino';
 export function limpaBluncard(d) {
   const o = {}; if (!d || typeof d !== 'object') return o;
   for (const [k, a, b] of [['saldo', 0, 1e14], ['aposta', 0, 1e14], ['tam', 1, 5]]) if (Number.isSafeInteger(d[k]) && d[k] >= a && d[k] <= b) o[k] = d[k];
   if (d.un === 'blun' || d.un === 'kostab') o.un = d.un;
+  if (d.tipo === 'blun' || d.tipo === 'carta') o.tipo = d.tipo;
+  if (typeof d.chave === 'string' && /^[0-9a-f]{64}$/.test(d.chave)) o.chave = d.chave;
+  if (Array.isArray(d.cartas) && d.cartas.length <= 500 && d.cartas.every((h) => Number.isSafeInteger(h) && h > 0 && h < 1e9)) o.cartas = d.cartas.slice();
   return o;
 }
 export function ligaBluncard(quadro) {
