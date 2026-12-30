@@ -5,7 +5,7 @@ import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { decodeTx } from '../src/core/tx.js';
 import { ESPERA, valorDa } from '../src/monolito/donos.js';
-import { Posse, lerDonos, ancorar, pedirCompra, venderPara, fecharCompra } from '../src/monolito/negocio.js';
+import { Posse, lerDonos, ancorar, anunciar, reservar, concluir, compraDe } from '../src/monolito/negocio.js';
 import { meuLado, assinarDuelo, fecharDuelo, abrirJogada, pagarAposta, FOLGA } from '../src/monolito/duelo.js';
 import { ATAQUE, DEFESA, REVERTE } from '../src/bluncard/regras.js';
 import { COIN, NET, ATIVA_EM, nova, chave, minerar, vazios, soma } from './raiz-util.mjs';
@@ -32,14 +32,6 @@ await t('âncora: a peça continua de quem achou, e só a taxa sai do saldo', as
   await assert.rejects(ancorar(x.bia, x.c, d, x.h, TAXA), /não é sua/);
 });
 
-await t('compra e venda inteiras: peça para um, preço exato para o outro, histórico certo', async () => {
-  const x = await pronta(), { c, ana, bia, h } = x, d = await ler(c), preco = 18 * COIN, [a0, b0, s0] = [total(ana, c), total(bia, c), soma(c)];
-  const pedido = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }), resposta = await venderPara(ana, c, d, { h, preco }, pedido), fim = await fecharCompra(bia, c, d, { h, preco, taxa: TAXA }, pedido, resposta);
-  assert.equal(c.mempool.size, 0, 'nada é enviado antes da segunda assinatura'); await entra(c, fim.bytes);
-  assert.equal((await ler(c)).pecas.get(h).dono, `3:${x.rb.addr}`); assert.equal(total(ana, c), a0 + preco); assert.equal(total(bia, c), b0 - preco - TAXA); assert.ok(soma(c) > s0);
-  const ha = ana.history(c)[0], hb = bia.history(c)[0]; assert.deepEqual([ha.kind, ha.value], ['recebido', preco]); assert.deepEqual([hb.kind, hb.value, hb.fee], ['enviado', preco, TAXA]);
-});
-
 await t('pagamento comum não gasta a moeda que carrega a peça enquanto houver outra', async () => {
   const { c, ana, h } = await pronta(), d = await ler(c), anc = d.pecas.get(h).ancora; ana.ancoras = new Set([anc]);
   const p = await ana.pay(c, (await chave(910)).addr, 1000, TAXA); assert.ok(!decodeTx(p.bytes, 0, { raiz: true }).tx.inputs.some((e) => `${toHex(e.prevTxid)}:${e.prevIndex}` === anc)); await entra(c, p.bytes);
@@ -47,36 +39,37 @@ await t('pagamento comum não gasta a moeda que carrega a peça enquanto houver 
   await vazios(c, 14); const tudo = ana.balance(c).spendable; await entra(c, (await ana.pay(c, (await chave(911)).addr, tudo - TAXA, TAXA)).bytes); assert.equal(ana.balance(c).spendable, 0);
 });
 
-await t('pedido adulterado: o vendedor não assina e nenhuma chave dele é marcada', async () => {
-  const { c, ana, bia, h, rb } = await pronta(), d = await ler(c), preco = 5 * COIN, bom = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }), n = JSON.stringify(ana.state.chavesDeRaiz ?? {});
-  await assert.rejects(venderPara(ana, c, d, { h, preco: preco + 1 }, bom), /preço/);
-  await assert.rejects(venderPara(ana, c, d, { h: h + 2, preco }, bom));
-  for (const mexe of [(b) => { b[b.length - 1] ^= 1; }, (b) => { b[5] ^= 1; }]) { const b = bom.slice(); mexe(b); await assert.rejects(venderPara(ana, c, d, { h, preco }, b)); }
-  assert.equal(JSON.stringify(ana.state.chavesDeRaiz ?? {}), n); void rb;
-});
-
-await t('resposta falsa do vendedor: o comprador não assina e a moeda dele segue livre', async () => {
-  const { c, ana, bia, h } = await pronta(), d = await ler(c), preco = 5 * COIN, livre = bia.balance(c).spendable, pedido = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }), r = await venderPara(ana, c, d, { h, preco }, pedido);
-  const ruim = r.slice(); ruim[40] ^= 1; await assert.rejects(fecharCompra(bia, c, d, { h, preco, taxa: TAXA }, pedido, ruim), /assinatura/); assert.equal(bia.balance(c).spendable, livre);
-});
-
-await t('a mesma chave nunca assina duas vendas, nem com o app reaberto', async () => {
-  const { c, ana, bia, h } = await pronta(), d = await ler(c), p1 = await pedirCompra(bia, c, d, { h, preco: 5 * COIN, taxa: TAXA }), p2 = await pedirCompra(bia, c, d, { h, preco: 6 * COIN, taxa: TAXA }), r1 = await venderPara(ana, c, d, { h, preco: 5 * COIN }, p1);
-  const outra = new KeyWallet(ana.store); for (const w of [ana, outra]) { await assert.rejects(venderPara(w, c, d, { h, preco: 6 * COIN }, p2), /já assinou/); assert.deepEqual(await venderPara(w, c, d, { h, preco: 5 * COIN }, p1), r1, 'repetir a mesma venda dá a mesma assinatura'); }
-});
-
-await t('comprador some: a peça volta a ser vendável, e a moeda presa volta quando a dele for gasta', async () => {
-  const { c, ana, bia, h, ra } = await pronta(); let d = await ler(c); const preco = 5 * COIN, a0 = total(ana, c), pedido = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }); await venderPara(ana, c, d, { h, preco }, pedido);
-  assert.equal(ana.balance(c).aguardando, valorDa(h)); await entra(c, (await ancorar(ana, c, d, h, TAXA)).bytes); await vazios(c, ESPERA); d = await ler(c); assert.equal(d.pecas.get(h).dono, `3:${ra.addr}`);
-  const de = await pedirCompra(bia, c, d, { h, preco, taxa: TAXA }), r = await venderPara(ana, c, d, { h, preco }, de); await entra(c, (await fecharCompra(bia, c, d, { h, preco, taxa: TAXA }, de, r)).bytes); assert.notEqual((await ler(c)).pecas.get(h).dono, `3:${ra.addr}`);
-  // a moeda do comprador foi gasta: a venda antiga morreu e a âncora presa se solta
-  const solta = await ana.destravarPresas(c); assert.equal(solta.length, 1); await entra(c, solta[0]); assert.ok(total(ana, c) >= a0 + preco - TAXA - 10_000);
-});
-
 await t('saldo de uso único vira saldo que compra: só para endereço raiz da própria carteira', async () => {
   const { c, bia, rb } = await pronta(), unico = await bia.newAddress(); assert.equal((await minerar(c, { cb: [{ value: 50 * COIN, addr: unico }] })).status, 'aceito'); await vazios(c, 4);
   await assert.rejects(bia.pay(c, fromHex(rb.addr), COIN, TAXA, { toType: 3 }), /própria carteira/); await assert.rejects(bia.pay(c, await bia.newAddress(), COIN, TAXA, { propria: true }), /própria carteira/);
   const antes = total(bia, c); await entra(c, (await bia.pay(c, fromHex(rb.addr), 7 * COIN, TAXA, { toType: 3, propria: true })).bytes); assert.equal(total(bia, c), antes - TAXA);
+});
+
+// ---------- venda com sinal
+const posta = async (preco = 18 * COIN) => { const x = await base(); await entra(x.c, (await anunciar(x.ana, x.c, await ler(x.c), x.h, preco, TAXA)).bytes); return x; };
+await t('venda com sinal pela carteira: 18 BLUN chegam ao vendedor, sem ele voltar ao app, e o comprador leva a peça', async () => {
+  const x = await base(), { c, ana, bia, h } = x, preco = 18 * COIN, [a0, b0] = [total(ana, c), total(bia, c)]; await entra(c, (await anunciar(ana, c, await ler(c), h, preco, TAXA)).bytes); assert.equal(total(ana, c), a0 - TAXA);
+  let d = await ler(c); assert.deepEqual(compraDe(bia, c, d, h), { fase: 'livre', valor: 9e7 }); assert.equal(compraDe(ana, c, d, h), null); await assert.rejects(reservar(bia, c, d, h, preco + 1, TAXA), /preço mudou/); await assert.rejects(concluir(bia, c, d, h, TAXA), /confirmada/);
+  const s = await reservar(bia, c, d, h, preco, TAXA); assert.equal((await c.addTx(s.bytes)).status, 'aceita'); assert.equal(compraDe(bia, c, d, h).fase, 'enviada'); await assert.rejects(reservar(bia, c, d, h, preco, TAXA), /livre/); await entra(c); d = await ler(c); assert.equal(compraDe(bia, c, d, h).fase, 'confirmando');
+  await vazios(c, 2); d = await ler(c); assert.deepEqual(compraDe(bia, c, d, h), { fase: 'pagar', valor: 171e7, faltam: 46 }); await entra(c, (await concluir(bia, c, d, h, TAXA)).bytes); d = await ler(c); assert.equal(d.pecas.get(h).dono, `3:${x.rb.addr}`);
+  assert.equal(total(ana, c), a0 - TAXA + preco); assert.equal(total(bia, c), b0 - preco - 2 * TAXA); const [u, v] = bia.history(c); assert.deepEqual([u.kind, u.value, u.fee, v.value], ['enviado', 171e7, TAXA, 9e7]);
+  // e a peça comprada já pode ser anunciada pelo novo dono
+  await vazios(c, 12); await entra(c, (await anunciar(bia, c, await ler(c), h, 20 * COIN, TAXA)).bytes); assert.equal((await ler(c)).pecas.get(h).venda.preco, 20 * COIN);
+});
+await t('o app não deixa pagar o que se perderia: peça reservada, sinal de outro na fila, saldo curto, prazo no fim e anúncio saindo', async () => {
+  const { c, ana, bia, h, rb } = await posta(), caio = await abrir(c, 2); await caio.garantirRaiz(c); assert.equal((await minerar(c, { cb: [{ value: 50 * COIN, addr: await caio.newAddress() }] })).status, 'aceito'); await vazios(c, 4); let d = await ler(c);
+  const s = await reservar(caio, c, d, h, 18 * COIN, TAXA); assert.equal((await c.addTx(s.bytes)).status, 'aceita'); await assert.rejects(reservar(bia, c, d, h, 18 * COIN, TAXA), /livre/); await entra(c); d = await ler(c); await assert.rejects(reservar(bia, c, d, h, 18 * COIN, TAXA), /livre/); await assert.rejects(anunciar(ana, c, d, h, 0, TAXA), /já pagou o sinal/);
+  await vazios(c, 50); d = await ler(c); assert.equal(compraDe(caio, c, d, h).fase, 'tarde'); await assert.rejects(concluir(caio, c, d, h, TAXA), /prazo/); await vazios(c, 22); d = await ler(c); assert.equal(compraDe(bia, c, d, h).fase, 'livre');
+  const pobre = await abrir(c, 3); await pobre.garantirRaiz(c); await assert.rejects(reservar(pobre, c, d, h, 18 * COIN, TAXA), /preço inteiro/); await entra(c, (await anunciar(ana, c, d, h, 0, TAXA)).bytes); await assert.rejects(reservar(bia, c, await ler(c), h, 18 * COIN, TAXA), /livre/); void rb;
+  await assert.rejects(anunciar(bia, c, d, h, COIN, TAXA), /não é sua/); await assert.rejects(anunciar(ana, c, d, h, 1_999_999, TAXA), /mínimo/);
+});
+await t('comprador que só tem saldo de uso único também compra, e as 17 palavras acham o troco do sinal', async () => {
+  const { c, h } = await posta(), caio = await abrir(c, 2); assert.equal((await minerar(c, { cb: [{ value: 50 * COIN, addr: await caio.newAddress() }] })).status, 'aceito'); await vazios(c, 4); await entra(c, (await reservar(caio, c, await ler(c), h, 18 * COIN, TAXA)).bytes);
+  const troco = Object.entries(caio.state.keys).find(([, k]) => k.troco)[0], outro = new KeyWallet(memoryKeyStore()); await outro.restore(caio.phrase, c); outro.state.raizes = structuredClone(caio.state.raizes); await outro.sincronizarRaizes(c, { agora: true }); assert.ok(outro.state.keys[troco]); assert.equal(total(outro, c), total(caio, c));
+});
+await t('queda no meio: o sinal guardado antes de assinar sai igual depois', async () => {
+  const { c, bia, h } = await posta(), p = await reservar(bia, c, await ler(c), h, 18 * COIN, TAXA), reaberta = new KeyWallet(bia.store); assert.deepEqual(reaberta.sentTx(p.txidHex), p.bytes);
+  const salvo = bia.store.save; let n = 0; const y = await posta(); y.bia.store.save = (o) => { n++; salvo.call(y.bia.store, o); if (o.paymentIntents?.length) throw new Error('caiu'); }; await assert.rejects(reservar(y.bia, y.c, await ler(y.c), y.h, 18 * COIN, TAXA), /caiu/); assert.ok(n);
 });
 
 // ---------- duelo

@@ -8,7 +8,7 @@ import { txidOf } from '../core/tx.js';
 import { MIN_RAIZ_NOS } from '../core/raiz.js';
 import { jogadaValida } from '../bluncard/regras.js';
 import { MAX_CARTAS, combinado, fechar, lacre, pessoa } from './donos.js';
-import { alturaDa, conferirAssinatura, destino, entrada, guardar, juntar, minha, pagamento, saldoDeRaiz } from './negocio.js';
+import { doMeuEndereco, alturaDa, conferirAssinatura, destino, entrada, guardar, juntar, minha, pagamento, saldoDeRaiz } from './negocio.js';
 
 /** Sobra em cada lado para abrir a jogada depois, com a taxa: sem isso alguém perderia por falta de troco. */
 export const FOLGA = 2 * MIN_RAIZ_NOS;
@@ -20,7 +20,7 @@ export async function meuLado(w, chain, donos, regra, jogada) {
   const cartas = jogada.map(([h]) => h); if (!valida(regra, cartas.length)) erro('Duelo inválido');
   const pecas = cartas.map((h) => donos.pecas.get(h)), dono = pecas[0]?.dono;
   if (pecas.some((p) => !p || !minha(w, p.dono) || p.dono !== dono) || !jogadaValida(jogada, cartas.length, (h) => cartas.includes(h)) || new Set(cartas).size !== cartas.length) erro('Escolha só Blokitas suas, uma vez cada');
-  const moedas = cartas.map((h) => { const k = donos.aVenda(h, dono, alturaDa(chain)), u = k && chain.utxo.get(k); return u ? { key: k, ...u } : erro(`A Blokita #${h} ainda não está pronta`); });
+  const moedas = cartas.map((h) => { const k = donos.pronta(h, dono, alturaDa(chain)), u = k && chain.utxo.get(k); return u ? { key: k, ...u } : erro(`A Blokita #${h} ainda não está pronta`); });
   const { lista, troco } = juntar(saldoDeRaiz(w, chain, donos).filter((u) => `${u.type}:${u.addrHex}` === dono), regra.taxa / 2 + 1 + FOLGA + (regra.aposta ?? 0), moedas), volta = troco + FOLGA + (regra.aposta ?? 0);
   // o sorteio sai da carteira e da moeda da primeira carta: com as 17 palavras dá para achar a jogada de novo
   const sal = (await taggedHash('blokun/duelo/sal', w.master, textEncoder.encode(moedas[0].key), u32be(cartas.length))).slice(0, 14), s = fechar(jogada, sal), l = toHex(await lacre(s));
@@ -38,7 +38,7 @@ export function conferirDuelo(w, chain, donos, regra, lados, eu, meu) {
   let soma = 0, cartas = 0;
   for (const [k, c] of dele.entradas) {
     const u = chain.utxo.get(k), p = donos.ancoras.get(k); if (!u || u.chave !== c || pessoa(u) !== dele.dono) erro('O outro lado usa uma moeda que não é dele'); soma += u.value;
-    if (p) { if (donos.aVenda(p.h, dele.dono, alturaDa(chain)) !== k) erro('Uma Blokita do outro lado não está pronta'); cartas++; }
+    if (p) { if (donos.pronta(p.h, dele.dono, alturaDa(chain)) !== k) erro('Uma Blokita do outro lado não está pronta'); cartas++; }
   }
   // mesa com carta a mais mudaria qual carta garante a aposta: cada lado põe exatamente o combinado
   if (cartas !== meu.cartas) erro('O outro lado não pôs as cartas combinadas');
@@ -58,13 +58,6 @@ export async function fecharDuelo(w, chain, donos, regra, lados, eu, meu, dele) 
   return guardar(w, tx, txidHex, { amount: 0, to: lados[1 - eu].dono.split(':')[1], fee: regra.taxa });
 }
 
-/** Paga do endereço que duelou, e só dele: é assim que a cadeia sabe quem abriu a jogada ou pagou a aposta. */
-async function doMeuEndereco(w, chain, donos, dono, saidas, taxa, devolucao, dados) {
-  const total = saidas.reduce((s, o) => s + o.value, 0) + taxa, moedas = saldoDeRaiz(w, chain, donos).filter((u) => `${u.type}:${u.addrHex}` === dono);
-  let { lista, troco } = juntar(moedas, total + (saidas.length ? 0 : MIN_RAIZ_NOS)); if (!saidas.length) troco += MIN_RAIZ_NOS;
-  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [...saidas, ...(troco ? [{ value: troco, ...destino(dono) }] : [])], devolucao));
-  return guardar(w, tx, txidHex, { ...dados, fee: taxa });
-}
 export const meuLugar = (w, d) => d.lados.findIndex((x) => minha(w, x));
 /** Abre a minha jogada na cadeia. Só a taxa sai do saldo. */
 export async function abrirJogada(w, chain, donos, d, taxa) {

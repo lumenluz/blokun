@@ -1,11 +1,11 @@
-// Ancorar, vender e comprar Blokita com a carteira. As regras de posse estão em donos.js; as chaves, em core/keys.js.
-// Ordem da venda: o comprador monta o pagamento sem assinar, o vendedor assina a moeda da peça, o comprador confere,
-// assina por último e envia. Até a última assinatura nada saiu de ninguém. A Blokun não cobra nada: só a taxa da rede.
+// Preparar, anunciar e comprar Blokita com a carteira. As regras de posse estão em donos.js; as chaves, em core/keys.js.
+// A venda é com sinal: o comprador paga 5% e reserva, depois paga o resto e a peça passa. Os dois não precisam estar no app ao
+// mesmo tempo. A Blokun não cobra nada: só a taxa da rede.
 import { concatBytes, fromHex, toHex } from '../core/bytes.js';
-import { decodeCorpoRaiz, encodeTx, outKey, txidOf } from '../core/tx.js';
+import { encodeTx } from '../core/tx.js';
 import { MIN_RAIZ_NOS, TIPOS_RAIZ, folhaRaiz, nivelDoTipo, raizDoCaminho, sighashRaiz } from '../core/raiz.js';
 import { SIG_BYTES, wotsAddressFromSig } from '../core/wots.js';
-import { Donos, conferirComprador, conferirVendedor, pessoa, saidasDaVenda, valorDa } from './donos.js';
+import { Donos, ESPERA, anuncio, precoValido, sinalDe, valorDa } from './donos.js';
 
 const MAX_ENTRADAS = 40;
 export const destino = (nome) => { const [t, a] = nome.split(':'); return { type: +t, addr: fromHex(a) }; };
@@ -54,16 +54,15 @@ export function juntar(moedas, valor, primeiro = []) {
 }
 export const entrada = (key, chave) => { const [t, i] = key.split(':'); return { prevTxid: fromHex(t), prevIndex: +i, chave, nos: null, sigs: [new Uint8Array(SIG_BYTES)] }; };
 export const pagamento = (inputs, outputs, devolucao = null) => ({ version: 2, coinbase: null, inputs, outputs, devolucao, grupos: [] });
-export const lerCorpo = (b) => { const c = decodeCorpoRaiz(b); if (c.inputs.some((e) => e.chave === undefined)) throw new Error('pagamento com moeda de uso único'); return pagamento(c.inputs.map((e) => entrada(outKey(toHex(e.prevTxid), e.prevIndex), e.chave)), c.outputs, c.devolucao); };
 export const alturaDa = (chain) => (k) => chain.utxo.get(k)?.height ?? Infinity;
 
 /**
- * Prende a peça numa moeda pequena do dono, para poder vender ou duelar. Só a taxa sai do saldo. Peça ainda sem moeda
+ * Prende a peça numa moeda pequena do dono, para poder duelar. Só a taxa sai do saldo. Peça ainda sem moeda
  * vai para o Endereço Raiz comum da carteira: assim as achadas na pool e as compradas ficam juntas.
  */
 export async function ancorar(w, chain, donos, h, taxa) {
   const p = donos.pecas.get(h); if (!p || !minha(w, p.dono)) throw new Error('Esta Blokita não é sua');
-  if (p.duelo) throw new Error('Esta Blokita está num duelo'); if (p.nova) throw new Error('Esta Blokita já está sendo preparada');
+  if (p.duelo) throw new Error('Esta Blokita está num duelo'); if (p.venda) throw new Error('Esta Blokita está à venda'); if (p.nova) throw new Error('Esta Blokita já está sendo preparada');
   const livres = w.coins(chain).spendable; if (p.ancora && livres.some((u) => u.key === p.ancora)) throw new Error('Esta Blokita já está pronta');
   const moedas = saldoDeRaiz(w, chain, donos), dela = moedas.filter((u) => `${u.type}:${u.addrHex}` === p.dono).sort((a, b) => a.value - b.value);
   if (!dela.length) throw new Error('É preciso ter saldo no endereço que achou esta Blokita');
@@ -73,32 +72,53 @@ export async function ancorar(w, chain, donos, h, taxa) {
 }
 export const guardar = (w, tx, txidHex, dados) => { const bytes = encodeTx(tx); w.guardarAssinado({ txidHex, bytes, ...dados }); return { bytes, txidHex }; };
 
-function regras(w, chain, donos, { h, preco, taxa }, comprador) {
-  const p = donos.pecas.get(h), ancora = p && donos.aVenda(h, p.dono, alturaDa(chain)); if (!ancora) throw new Error('Esta Blokita não pode ser vendida agora');
-  const minhas = new Set(), valores = new Map(); for (const [k, u] of chain.utxo) if (w.isMine(u.addrHex)) { minhas.add(k); valores.set(k, u.value); }
-  return { h, ancora, preco, vendedor: destino(p.dono), comprador, trocoPara: comprador, minhas, valores, taxaMaxima: taxa };
+/** Paga só com moedas de um endereço meu: é assim que a cadeia sabe quem anunciou, abriu a jogada ou pagou a aposta. */
+export async function doMeuEndereco(w, chain, donos, dono, saidas, taxa, devolucao, dados) {
+  const total = saidas.reduce((s, o) => s + o.value, 0) + taxa, moedas = saldoDeRaiz(w, chain, donos).filter((u) => `${u.type}:${u.addrHex}` === dono);
+  let { lista, troco } = juntar(moedas, total + (saidas.length ? 0 : MIN_RAIZ_NOS)); if (!saidas.length) troco += MIN_RAIZ_NOS;
+  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [...saidas, ...(troco ? [{ value: troco, ...destino(dono) }] : [])], devolucao));
+  return guardar(w, tx, txidHex, { ...dados, fee: taxa });
 }
-/** 1. Comprador: o pagamento montado, sem assinatura nenhuma. Pode ser mandado ao vendedor sem risco. */
-export async function pedirCompra(w, chain, donos, { h, preco, taxa }) {
-  if (!Number.isSafeInteger(preco) || preco < MIN_RAIZ_NOS) throw new Error('O preço mínimo é 0,01 BLUN');
-  const r = await w.garantirRaiz(chain); if (!r) throw new Error('Este tipo de endereço ainda não está ativo na rede');
-  const eu = { type: r.tipo, addr: fromHex(r.addr) }, g = regras(w, chain, donos, { h, preco, taxa }, eu); if (minha(w, pessoa(g.vendedor))) throw new Error('Esta Blokita já é sua');
-  const { lista, troco } = juntar(saldoDeRaiz(w, chain, donos), preco + valorDa(h) + taxa);
-  return encodeTx(pagamento([entrada(g.ancora, chain.utxo.get(g.ancora).chave), ...lista.map((u) => entrada(u.key, u.chave))], saidasDaVenda({ ...g, troco, trocoPara: eu })), false);
+
+// ---------- venda com sinal
+/** O app só reserva com folga para o resto, e só paga o resto com a reserva confirmada e longe do fim do prazo. */
+export const CONFIRMA_RESERVA = 3, ULTIMO_BLOCO = ESPERA - 24;
+const dela = (donos, h) => donos.pecas.get(h) ?? erro('Esta Blokita não existe');
+const erro = (m) => { throw new Error(m); };
+/** Põe à venda, muda o preço ou retira (preco 0). Só a taxa sai do saldo. */
+export async function anunciar(w, chain, donos, h, preco, taxa) {
+  const p = dela(donos, h); if (!minha(w, p.dono)) erro('Esta Blokita não é sua'); if (p.duelo) erro('Esta Blokita está num duelo');
+  if (preco !== 0 && !precoValido(preco)) erro('O preço mínimo é 0,02 BLUN'); if (!p.venda && !preco) erro('Esta Blokita não está à venda'); if (donos.reservada(p)) erro('Alguém já pagou o sinal desta Blokita');
+  if (!saldoDeRaiz(w, chain, donos).some((u) => `${u.type}:${u.addrHex}` === p.dono)) erro('É preciso ter saldo no endereço que guarda esta Blokita');
+  return doMeuEndereco(w, chain, donos, p.dono, [], taxa, anuncio(h, preco), { amount: 0, to: p.dono.split(':')[1] });
 }
-/** 2. Vendedor: confere que recebe o preço combinado e assina só a moeda da peça. Devolve caminho e assinatura. */
-export async function venderPara(w, chain, donos, { h, preco }, pedido) {
-  const corpo = lerCorpo(pedido), g = regras(w, chain, donos, { h, preco }), erro = !minha(w, pessoa(g.vendedor)) ? 'esta Blokita não é sua' : conferirVendedor(corpo, g); if (erro) throw new Error(erro);
-  const { tx, minhas: [i] } = await w.assinarJunto(chain, corpo), e = tx.inputs[i]; return concatBytes(Uint8Array.of(e.nos.length), ...e.nos, e.sigs[0]);
+/** Alguém já mandou um sinal para esta peça que ainda não entrou num bloco? O segundo perderia o dele. */
+const sinalNaFila = (w, chain, h) => [...chain.mempool.values()].some((m) => { const z = m.tx.outputs.at(-1); return z.value === valorDa(h) && TIPOS_RAIZ.has(z.type) && !w.isMine(toHex(z.addr)); });
+const meuNaFila = (w, chain, h) => [...chain.mempool.values()].some((m) => { const z = m.tx.outputs.at(-1); return z.value === valorDa(h) && TIPOS_RAIZ.has(z.type) && w.isMine(toHex(z.addr)); });
+/** O que o comprador vê: { fase, valor }. fase: 'livre' | 'reservada' | 'enviada' | 'confirmando' | 'pagar' | 'tarde' | null. */
+export function compraDe(w, chain, donos, h) {
+  const p = donos.pecas.get(h), v = p?.venda; if (!v || minha(w, p.dono)) return null; const r = v.reserva, minhaReserva = r && minha(w, r.quem);
+  if (meuNaFila(w, chain, h)) return { fase: 'enviada' };
+  if (minhaReserva) { const n = donos.altura - r.altura; return { fase: n + 1 < CONFIRMA_RESERVA ? 'confirmando' : n > ULTIMO_BLOCO ? 'tarde' : 'pagar', valor: v.preco - r.pago, faltam: ULTIMO_BLOCO - n }; }
+  if (donos.reservada(p) || v.muda || sinalNaFila(w, chain, h)) return { fase: 'reservada' };
+  return { fase: 'livre', valor: sinalDe(v.preco) };
 }
-/** 3. Comprador: confere o próprio pagamento e a assinatura do vendedor, assina e guarda. Falta só enviar. */
-export async function fecharCompra(w, chain, donos, { h, preco, taxa }, pedido, resposta) {
-  const corpo = lerCorpo(pedido), g = regras(w, chain, donos, { h, preco, taxa }, null); g.comprador = g.trocoPara = { type: corpo.outputs[0].type, addr: corpo.outputs[0].addr };
-  const erro = !minha(w, pessoa(g.comprador)) ? 'a peça não vem para você' : conferirComprador(corpo, g); if (erro) throw new Error(erro);
-  const i = corpo.inputs.findIndex((e) => outKey(toHex(e.prevTxid), e.prevIndex) === g.ancora), e = corpo.inputs[i], dele = await conferirAssinatura(await txidOf(corpo), i, e, g.vendedor, resposta);
-  const { tx, txidHex } = await w.assinarJunto(chain, corpo); Object.assign(tx.inputs[i], dele);
-  return guardar(w, tx, txidHex, { amount: preco, to: toHex(g.vendedor.addr), fee: taxa });
+async function pagarAoDono(w, chain, donos, h, valor, quem, taxa) {
+  const [tipo, addr] = donos.pecas.get(h).dono.split(':');
+  return w.pay(chain, fromHex(addr), valor, taxa, { toType: +tipo, channel: 'internet', marca: { value: valorDa(h), tipo: quem.tipo, addr: quem.addr } });
 }
+/** Paga o sinal. preco: o que a pessoa viu e aceitou; se a cadeia mostra outro, nada é assinado. */
+export async function reservar(w, chain, donos, h, preco, taxa) {
+  const c = compraDe(w, chain, donos, h); if (c?.fase !== 'livre') erro('Esta Blokita não está livre agora'); if (donos.pecas.get(h).venda.preco !== preco) erro('O preço mudou. Veja o anúncio de novo.');
+  if (w.balance(chain).spendable < preco + 2 * valorDa(h) + 2 * taxa) erro('O seu saldo não cobre o preço inteiro');
+  return pagarAoDono(w, chain, donos, h, sinalDe(preco), await w.garantirRaiz(chain), taxa);
+}
+/** Paga o resto e leva a peça. */
+export async function concluir(w, chain, donos, h, taxa) {
+  const c = compraDe(w, chain, donos, h); if (c?.fase !== 'pagar') erro(c?.fase === 'tarde' ? 'O prazo está no fim: pagar agora poderia não valer' : 'A reserva ainda não está confirmada');
+  const [tipo, addr] = donos.pecas.get(h).venda.reserva.quem.split(':'); return pagarAoDono(w, chain, donos, h, c.valor, { tipo: +tipo, addr }, taxa);
+}
+
 /** Caminho e assinatura vindos da outra pessoa, ou erro. Sem isso, a minha chave seria gasta num pagamento que a rede recusa. */
 export async function conferirAssinatura(txid, i, e, { type, addr }, b) {
   const n = TIPOS_RAIZ.has(type) ? nivelDoTipo(type) : -1; if (b.length !== 1 + n * 32 + SIG_BYTES || b[0] !== n) throw new Error('assinatura do outro lado inválida');
