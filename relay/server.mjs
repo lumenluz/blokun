@@ -155,7 +155,7 @@ function mirror(url) {
     const firstHeight = kind => Math.max(kind === 4747 ? 1 : 0, historyHeight(kind) - 32);
     ws.on('open', () => {
       peer.state = 'ligado';
-      const live = poolPeer ? [4747, 4748, 4749, 4750] : [4747, 4748];
+      const live = poolPeer ? [4747, 4748, 4749, 4750, 4752] : [4747, 4748];
       send(['REQ', 'live', { kinds: live, '#t': [NET_TAG], since: Math.floor(Date.now() / 1000) - 600, limit: 500 }]);
       history(4747, firstHeight(4747));
       if (poolPeer) {
@@ -169,7 +169,7 @@ function mirror(url) {
       const [type, id, event] = Array.isArray(frame) ? frame : [];
       const request = requests.get(id);
       if (type === 'EVENT' && event?.id) {
-        if (!poolPeer && (event.kind === 4749 || event.kind === 4750)) return;
+        if (!poolPeer && (event.kind === 4749 || event.kind === 4750 || event.kind === 4752)) return;
         if (!request) {
           if (id === 'live' || (poolPeer && id === 'lists')) await relay.ingest(event).catch(() => false);
           return;
