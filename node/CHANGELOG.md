@@ -1,6 +1,6 @@
 # blokund changelog
 
-## 0.10.1 — unreleased
+## 0.10.1 — 30 Dec 2026
 
 Root Address schedule shortened before counting starts: windows of 144 blocks (about one day), 130 signals, still from block
 3,200, so the earliest activation is block 3,488. The signal is now `/raiz2/`; `/raiz1/` does not count. **Update before

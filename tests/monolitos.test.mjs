@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { ESTREIA, MONOLITOS, RESUMO } from '../scripts/monolitos.mjs';
+import { ESTREIA, MONOLITOS, RESUMO, pagina } from '../scripts/monolitos.mjs';
 import { paginas } from '../scripts/paginas.mjs';
 import { compactToTarget, decodeHeader, powHash } from '../src/core/block.js';
 import { NETWORKS } from '../src/core/params.js';
@@ -46,11 +46,17 @@ console.log('  ✓ 200.000 sorteios seguem a chance escrita de cada forma');
 // 4. a página roda um programa só, não toca na carteira e não traz peça pronta
 const arquivos = paginas();
 for (const cod of ['pt', 'en']) {
-  const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+  const html = pagina(cod, () => ''), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
   assert.equal(prog.length, 2); assert.ok(csp.includes(`script-src ${prog.map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ')}; worker-src blob:;`));
   assert.ok(csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1]), 'nada da carteira');
   assert.ok(!/<img|\.webp|\.png\)/.test(html.slice(html.indexOf('<body'))), 'nenhuma peça é imagem pronta'); for (const [, f] of html.matchAll(/url\(\/([^)]+)\)/g)) assert.ok(arquivos.has(f), f);
   assert.ok(Buffer.byteLength(html) < 600_000, 'página leve');
+}
+// até a primeira nascer, o site leva só a espera: um programa, sem bloco, dono ou preço de ninguém
+for (const cod of ['pt', 'en']) {
+  const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]; assert.equal(prog.length, 1);
+  assert.ok(csp.includes(`script-src 'sha256-${createHash('sha256').update(prog[0][1]).digest('base64')}';`) && csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(prog[0][1].includes('MARCOS=[3200,3488]'));
+  assert.ok(!/CADEIA=|blk1|localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1])); assert.ok(!/<img|\.webp|\.png\)/.test(html.slice(html.indexOf('<body')))); assert.ok(Buffer.byteLength(html) < 90_000);
 }
 const app = readFileSync(new URL('../src/ui/universe.js', import.meta.url), 'utf8');
 assert.ok(app.includes("sandbox:'allow-scripts'") && !app.includes('allow-same-origin'), 'dentro do app, a exposição fica isolada da carteira');

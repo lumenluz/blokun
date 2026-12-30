@@ -370,13 +370,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     function showOverview() {
       vault.hidePhrase?.();
       tools.hidden = true;
-      overview.hidden = false;
+      abasCarteira.hidden = !expoLigada;
+      trocaAba(false);
       menu.setAttribute('aria-expanded', 'false');
       menu.focus({ preventScroll: true });
       walletContent.scrollTop = 0;
     }
     function showMenu(focusItem = null) {
-      overview.hidden = true;
+      overview.hidden = blokitas.hidden = abasCarteira.hidden = true;
       tools.hidden = false;
       vault.hidePhrase?.();
       currentItem = null;
@@ -428,7 +429,26 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('p', { class: 'wallet-miner-note' }, t('Faça uma busca adicional se faltar um pagamento depois da sincronização.')), vault.rescan)));
     if (vault.security) grid.append(entry(t('Segurança e backup'), 'shield', vault.security));
 
-    walletContent.replaceChildren(overview, tools);
+    // Aba Blokitas: enquanto nenhuma nasceu, mostra só lugares vagos. O desenho vem da página da exposição, num quadro isolado
+    // (sandbox): ele não enxerga a carteira.
+    const blokitas = h('div', { class: 'wallet-blokitas', hidden: true, role: 'tabpanel', 'aria-label': 'Blokitas' });
+    const abaMoedas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab on', 'aria-selected': 'true', onclick: () => trocaAba(false) }, 'BLUN');
+    const abaBlokitas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab', 'aria-selected': 'false', onclick: () => trocaAba(true) }, language().startsWith('pt') ? 'Blokitas' : 'Blokites');
+    const abasCarteira = h('div', { class: 'wallet-main-tabs', role: 'tablist', hidden: !expoLigada }, abaMoedas, abaBlokitas);
+    function trocaAba(pecas) {
+      vault.hidePhrase?.();
+      overview.hidden = pecas;
+      blokitas.hidden = !pecas;
+      for (const [aba, ligada] of [[abaMoedas, !pecas], [abaBlokitas, pecas]]) { aba.classList.toggle('on', ligada); aba.setAttribute('aria-selected', String(ligada)); }
+      walletContent.scrollTop = 0;
+      if (pecas && !blokitas.children.length) blokitas.append(
+        h('iframe', { class: 'wallet-blokitas-quadro', title: 'Blokitas', tabindex: '-1', 'aria-hidden': 'true', src: (language().startsWith('pt') ? 'pt/exposicao/' : 'en/exhibition/') + '#carteira', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer' }),
+        h('b', {}, t('A primeira Blokita ainda não nasceu')),
+        h('p', {}, t('Quando você achar um bloco depois da estreia, a sua Blokita aparece aqui.')),
+        h('button', { type: 'button', class: 'wallet-menu-action', onclick: () => expoBtn.click() }, materialIcon('gem', 22), t('Ver a contagem')));
+    }
+
+    walletContent.replaceChildren(abasCarteira, overview, blokitas, tools);
     walletFooter.replaceChildren(menu);
     walletPanel.addEventListener('keydown', handleEscape);
     function handleEscape(event) {
