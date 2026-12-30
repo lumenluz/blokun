@@ -962,7 +962,8 @@ export class NostrSync {
   }
 
   _blocosEmPausa(connection, q) {
-    return q.kind === KIND_BLOCK && (this.blockPausedUntil.get(connection.url) ?? 0) > Date.now();
+    // Bloco recém-achado aqui não espera: cada segundo fora do relay é risco de outro bloco tomar o lugar dele.
+    return q.kind === KIND_BLOCK && !q.novo && (this.blockPausedUntil.get(connection.url) ?? 0) > Date.now();
   }
 
   /** Bloco sem pai: pede o pai pelo hash (tag "x"). A cadeia se completa de trás para frente. */

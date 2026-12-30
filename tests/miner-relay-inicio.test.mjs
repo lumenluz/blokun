@@ -41,6 +41,15 @@ test('a cota de blocos de um relay não interrompe a publicação nos demais', a
   assert.ok(envios.some(([url, kind]) => url === primario && kind === KIND_TX));
 });
 
+test('bloco recém-achado sai na hora, mesmo com o relay em pausa para os antigos', async t => {
+  const entradas = new Map(), corrente = { net: { id: 'blokun-teste' }, height: 2, best: [], entries: entradas, mempool: new Map(), onChange() {} };
+  const sync = new NostrSync(corrente, { relays: ['ws://principal'], gapMs: 30, blockCooldownMs: 60_000, retryMs: 300 }); sync._status = () => {}; sync.running = true; t.after(() => sync.destroy());
+  let livre = false; const con = { url: 'ws://principal', state: 'conectado', ws: { readyState: 1, send(raw) { const [tipo, ev] = JSON.parse(raw); if (tipo === 'EVENT') queueMicrotask(() => sync._onOk(con, ev.id, livre, livre ? '' : 'rate-limited: devagar')); } } }; sync.conns.set(con.url, con);
+  const nasce = (n, novo) => { const id = String(n).repeat(64); entradas.set(id, { height: n }); corrente.best[n] = id; sync._proprio(id, KIND_BLOCK, [['x', id]], new Uint8Array([n]), novo); return id; };
+  const antigo = nasce(1, false); await esperar(400); livre = true; const novo = nasce(2, true); await esperar(700);
+  assert.ok(sync.published.has(novo), 'o bloco novo já está no relay'); assert.ok(!sync.published.has(antigo), 'o antigo continua esperando a cota');
+});
+
 test('o cache só pula a publicação de blocos que o relay devolveu com os bytes corretos', async () => {
   const hashes = ['a', 'b', 'c', 'd'].map(c => c.repeat(64));
   const entries = new Map(hashes.map((hash, i) => [hash, { status: 'valid', bytes: Uint8Array.of(i) }]));
