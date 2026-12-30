@@ -106,6 +106,15 @@ await t('assinaturas antigas: 100 chaves e 3 marcas numa página cabem no limite
   const f = { kinds: [4751], '#t': [NET.id], '#m': [topo, toHex(h32('b')), toHex(h32('c'))], '#k': Array.from({ length: 100 }, (_, i) => String(i)) }; assert.equal(relay.blockIndex.orfas(f).length, 1); assert.equal(relay.blockIndex.orfas({ ...f, '#k': ['98'] }).length, 0); assert.ok(maior.length);
 });
 
+await t('pedido maior que o espaço da conexão (16 KB): responde uma vez, sem derrubar as inscrições que já estavam', async () => {
+  const { relay, enviarBloco, enviar } = relayLocal(), c = await nova(); await vazios(c, 4); for (let h = 1; h <= 3; h++) await enviarBloco(c.entryAt(h).bytes, h);
+  let att = { ip: 'x', subs: {} }; const m = [], ws = { send: (x) => m.push(JSON.parse(x)), serializeAttachment(a) { if (JSON.stringify(a).length > 16_384) throw new Error('attachment too large'); att = structuredClone(a); }, deserializeAttachment: () => structuredClone(att) }; relay.ctx.getWebSockets = () => [ws];
+  const xs = [...Array.from({ length: 497 }, (_, i) => toHex(h32('n' + i))), ...[1, 2, 3].map((h) => c.entryAt(h).hex)], f = (n) => ({ kinds: [4747], '#t': [NET.id], '#x': xs.slice(-n) });
+  relay.onReq(ws, 'vivo', [{ kinds: [4747], '#t': [NET.id] }]); m.length = 0;
+  for (const n of [500, 400, 200, 200]) { relay.onReq(ws, 'g' + n, [f(n)]); assert.equal(m.filter((e) => e[0] === 'EVENT' && e[1] === 'g' + n).length, 3, `${n} pedidos`); assert.deepEqual(m.at(-1), ['EOSE', 'g' + n]); m.length = 0; }
+  assert.ok(att.subs.vivo); await enviarBloco(c.entryAt(4).bytes, 4); assert.equal(m.filter((e) => e[0] === 'EVENT' && e[1] === 'vivo').length, 1, 'quem já ouvia ao vivo continua ouvindo'); void enviar;
+});
+
 await t('consulta com muitos valores: o banco da Cloudflare aceita no máximo 100 por consulta, e o relay responde igual com 500', async () => {
   const { relay, sql, enviarBloco } = relayLocal(), c = await nova(); await vazios(c, 150); for (let h = 1; h <= 150; h++) assert.equal((await enviarBloco(c.entryAt(h).bytes, h)).accepted, true);
   const exec = sql.exec; sql.exec = (q, ...a) => { if (a.length > 100) throw new Error('too many SQL variables'); return exec(q, ...a); };
