@@ -74,6 +74,15 @@ with sync_playwright() as pw:
             ctx.add_init_script(f"localStorage.setItem('__relay',{json.dumps(json.dumps([ev(h) for h in alturas]))})"); ctx.add_init_script(FAKE); p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/')
             expect(p.locator('#numero')).to_have_text(quer, timeout=6000); ctx.close()
 
+    @caso('contagem: aba que abre escondida conecta ao aparecer, e a altura do relay vale mais que a estimativa')
+    def _():
+        import base64, json, struct
+        ev = lambda h: dict(id=f'{h:064x}', pubkey='0' * 64, sig='', kind=4747, created_at=2000000000 + h, tags=[['t', 'blokun-1'], ['d', str(h)]], content=base64.b64encode(bytes(85) + bytes([1, 0]) + struct.pack('>I', h) + bytes(80)).decode())
+        for some in (1500, 9000):  # volta antes e depois de a estimativa aparecer
+            ctx = nav.new_context(viewport={'width': 1280, 'height': 800}, reduced_motion='reduce'); ctx.add_init_script("const D=Date.now.bind(Date);Date.now=()=>D()+20*864e5;globalThis.some=true;Object.defineProperty(document,'hidden',{get:()=>globalThis.some})")
+            ctx.add_init_script(f"localStorage.setItem('__relay',{json.dumps(json.dumps([ev(2700)]))})"); ctx.add_init_script(FAKE); p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + 'pt/exposicao/'); p.wait_for_timeout(some)
+            p.evaluate("()=>{globalThis.some=false;document.dispatchEvent(new Event('visibilitychange'))}"); expect(p.locator('#numero')).to_have_text('500', timeout=4000); expect(p.locator('#agora')).to_have_text('Bloco 2.700'); ctx.close()
+
     for lingua, largura in (('pt-BR', 1280), ('en', 390)):
         @caso(f'aba Blokitas na carteira: lugares vagos, sem ver a carteira, e o saldo volta igual · {lingua} {largura}px')
         def _():

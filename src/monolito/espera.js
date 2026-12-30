@@ -3,7 +3,7 @@
 const $ = (i) => document.getElementById(i), calmo = matchMedia('(prefers-reduced-motion:reduce)').matches, espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const pt = (v) => Math.round(v).toLocaleString(X.local), por = (t, o) => t.replace(/\{(\w+)\}/g, (_, k) => o[k]);
 const METAIS = Escultura.CUNHOS.map(([, , , m]) => m.map((v) => Math.round(v * 255)));
-let sorteio = Math.floor(Math.random() * 1e6), aba = 'nasceram', altura = ALTURA, falhou = false;
+let sorteio = Math.floor(Math.random() * 1e6), aba = 'nasceram', altura = ALTURA, estimada = false, falhou = false;
 /** Uma silhueta: a forma é de verdade, os números são sorteados aqui e não pertencem a bloco nenhum. */
 const previa = async (f) => { const e = Escultura.ler(await Monolito.sha(new TextEncoder().encode('previa ' + sorteio++)), f); e.metal = [.5, .54, .6]; return e; };
 
@@ -47,7 +47,7 @@ $('abas').onkeydown = (v) => { const l = [...$('abas').children], d = { ArrowLef
 
 // ---------- a contagem, com a altura que o relay informa
 function conta() {
-  const k = altura < MARCOS[0] ? 0 : 1, fim = MARCOS[k], de = k ? MARCOS[0] : DE, n = fim - altura, x = k ? '2' : ''; $('barra').style.setProperty('--p', Math.max(.02, Math.min(1, (altura - de) / (fim - de)))); $('agora').textContent = por(X.agora, { n: pt(altura) }); $('marco').textContent = por(X.bloco, { n: pt(fim) });
+  const k = altura < MARCOS[0] ? 0 : 1, fim = MARCOS[k], de = k ? MARCOS[0] : DE, n = fim - altura, x = k ? '2' : ''; $('barra').style.setProperty('--p', Math.max(.02, Math.min(1, (altura - de) / (fim - de)))); $('agora').textContent = por(estimada ? X.cerca : X.agora, { n: pt(altura) }); $('marco').textContent = por(X.bloco, { n: pt(fim) });
   if (n > 0) { const h = n / 6; $('numero').textContent = pt(n); $('ate').textContent = por(n === 1 ? X.falta1 : X.faltam, { n: pt(fim) }); $('dias').textContent = h < 36 ? por(X['horas' + x], { n: pt(Math.max(1, h)) }) : por(X['dias' + x], { n: pt(h / 24) }); }
   else { $('numero').textContent = ''; $('ate').textContent = X.chegou; $('dias').textContent = ''; }
 }
@@ -56,10 +56,10 @@ const mostraConta = () => { conta(); $('relogio').classList.remove('mudo'); };
 function vivo() {
   let volta = 4000; const u32 = (u, i) => new DataView(u.buffer, u.byteOffset).getUint32(i);
   const ligar = () => {
-    if (document.hidden) return void setTimeout(ligar, 15000);
+    if (document.hidden) return document.addEventListener('visibilitychange', ligar, { once: true });
     const ws = new WebSocket('wss://relay.blokun.org');
     ws.onopen = () => { volta = 4000; ws.send(JSON.stringify(['REQ', 'espera', { kinds: [4747], '#t': ['blokun-1'], limit: 3 }])); };
-    ws.onmessage = (m) => { try { const d = JSON.parse(m.data); if (d[0] !== 'EVENT') return; const u = Uint8Array.from(atob(d[2].content), (c) => c.charCodeAt(0)); if (u[86] !== 0) return; const h = u32(u, 87), max = ALTURA + 10 + (Date.now() / 1000 - DESDE) / 60; if (h > altura && h <= max) { altura = h; mostraConta(); } } catch { /* evento malformado */ } };
+    ws.onmessage = (m) => { try { const d = JSON.parse(m.data); if (d[0] !== 'EVENT') return; const u = Uint8Array.from(atob(d[2].content), (c) => c.charCodeAt(0)); if (u[86] !== 0) return; const h = u32(u, 87), max = ALTURA + 10 + (Date.now() / 1000 - DESDE) / 60; if (h <= max && (h > altura || estimada && h >= ALTURA)) { altura = h; estimada = false; mostraConta(); } } catch { /* evento malformado */ } };
     ws.onclose = () => setTimeout(ligar, volta = Math.min(120000, volta * 2));
   };
   ligar();
@@ -70,7 +70,7 @@ function vivo() {
   if (location.hash === '#carteira') document.documentElement.classList.add('carteira');
   vista.observe($('cena')); mostra(({ '#venda': 'venda', '#minhas': 'minhas' })[location.hash] ?? 'nasceram');
   // A contagem aparece com a altura da rede. Sem resposta, usa uma estimativa: um bloco a cada 10 minutos desde a publicação.
-  setTimeout(() => { if (altura === ALTURA) { altura += Math.max(0, Math.floor((Date.now() / 1000 - DESDE) / 600)); X.agora = X.cerca; mostraConta(); } }, 7000);
+  setTimeout(() => { if (altura === ALTURA) { altura += Math.max(0, Math.floor((Date.now() / 1000 - DESDE) / 600)); estimada = true; mostraConta(); } }, 7000);
   try { vivo(); } catch { /* sem rede, vale a altura da publicação */ }
   try {
     let i = 0, troca = 0; const roda = ORDEM.filter((f) => ![0, 11].includes(f)); i = Math.floor(Math.random() * roda.length);
