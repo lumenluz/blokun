@@ -1,0 +1,20 @@
+// A página de fora do Bluncard: guarda o saldo de treino para o jogo, que roda numa moldura sem acesso à carteira.
+// Tudo que vem da moldura é tratado como desconhecido: só passam quatro campos, com tipo e faixa conferidos.
+const CHAVE_BLUNCARD = 'bluncard.treino';
+export function limpaBluncard(d) {
+  const o = {}; if (!d || typeof d !== 'object') return o;
+  for (const [k, a, b] of [['saldo', 0, 1e14], ['aposta', 0, 1e14], ['tam', 1, 5]]) if (Number.isSafeInteger(d[k]) && d[k] >= a && d[k] <= b) o[k] = d[k];
+  if (d.un === 'blun' || d.un === 'kostab') o.un = d.un;
+  return o;
+}
+export function ligaBluncard(quadro) {
+  const ouve = (e) => {
+    if (e.source !== quadro.contentWindow || !e.data) return;
+    try {
+      if (e.data.bluncard === 'guarda') localStorage.setItem(CHAVE_BLUNCARD, JSON.stringify(limpaBluncard(e.data.dados)));
+      else if (e.data.bluncard === 'le') { let d = null; try { d = JSON.parse(localStorage.getItem(CHAVE_BLUNCARD)); } catch { /* começa do zero */ } e.source.postMessage({ bluncard: 'dados', dados: limpaBluncard(d) }, '*'); }
+    } catch { /* sem armazenamento: vale só nesta visita */ }
+  };
+  addEventListener('message', ouve);
+  return () => removeEventListener('message', ouve);
+}

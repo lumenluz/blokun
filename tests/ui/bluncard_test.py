@@ -1,0 +1,103 @@
+"""Bluncard: abre pelo menu do app e pela página própria, isolado da carteira; joga sozinho e a dois (build real, Chrome headless).
+Uso: python3 tests/ui/bluncard_test.py   (na raiz; precisa de dist/ gerado por npm run build; CASO=trecho do nome roda só ele)"""
+import http.server, json, os, re, socketserver, sys, threading
+from playwright.sync_api import sync_playwright, expect
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FAKE = open(os.path.join(RAIZ, 'tests/ui/fake-relay.js')).read()
+FOTOS = os.environ.get('FOTOS')
+falhas, oks, erros = [], [], []
+def caso(nome):
+    def deco(f):
+        if os.environ.get('CASO', '') not in nome: return
+        try: f(); oks.append(nome); print('  ✓', nome)
+        except Exception as e: falhas.append(nome); print('  ✗', nome, '\n   ', (str(e) or repr(e)).splitlines()[0][:400])
+    return deco
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s, *a, **k): super().__init__(*a, directory=os.path.join(RAIZ, 'dist'), **k)
+    def end_headers(s): s.send_header('Access-Control-Allow-Origin', '*'); super().end_headers()  # como o GitHub Pages
+    def log_message(s, *a): pass
+srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), H); srv.daemon_threads = True
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f'http://127.0.0.1:{srv.server_address[1]}/'
+exe = os.environ.get('CHROME', '/usr/bin/google-chrome')
+
+with sync_playwright() as pw:
+    nav = pw.chromium.launch(executable_path=exe if os.path.exists(exe) else None, args=['--no-sandbox', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-features=CalculateNativeWinOcclusion', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+    def pagina(lingua, caminho='index.html', largura=1280, altura=844):
+        ctx = nav.new_context(viewport={'width': largura, 'height': altura}, reduced_motion='reduce'); ctx.add_init_script('globalThis.BLUNCARD_TETO=60000'); caminho == 'index.html' and ctx.add_init_script(FAKE)
+        ctx.add_init_script(f"try{{localStorage.setItem('blokun.language','{lingua}')}}catch{{}}")
+        p = ctx.new_page(); # o relay de mentira dos testes tenta usar localStorage até dentro do quadro isolado; a recusa é esperada
+        p.on('pageerror', lambda e: 'sandboxed and lacks' in str(e) or erros.append(str(e))); p.goto(BASE + caminho); return p
+    def foto(p, nome):
+        if FOTOS: p.screenshot(path=os.path.join(FOTOS, nome + '.png'))
+
+    def pronto(q): q.locator('body.pronto').wait_for(timeout=60000)
+    def isolado(p, fim):
+        q = next(x for x in p.frames if fim in x.url)
+        assert q.evaluate("()=>{try{localStorage.length;return 'leu'}catch(e){return e.name}}") == 'SecurityError', 'o jogo não lê a carteira'
+        assert q.evaluate("()=>{try{return 'leu '+parent.document.title}catch(e){return e.name}}") == 'SecurityError', 'o jogo não alcança a página'
+    def saldo(p): return p.evaluate("JSON.parse(localStorage.getItem('bluncard.treino')||'{}').saldo ?? 1e10")
+
+    for lingua, largura, altura in (('pt-BR', 1280, 844), ('en', 390, 844), ('pt-BR', 320, 640)):
+        @caso(f'menu Bluncard abaixo da exposição, joga por cima do app sem tocar na carteira · {lingua} {largura}px')
+        def _():
+            p = pagina(lingua, largura=largura, altura=altura); p.wait_for_timeout(1200); p.locator('button', has_text=re.compile('Criar carteira nova|Create (a )?new wallet', re.I)).first.click(timeout=15000); p.wait_for_timeout(1200)
+            for _k in range(2):
+                for d in '123456': p.keyboard.press(d)
+                p.wait_for_timeout(1500)
+            p.locator('button', has_text=re.compile('Anotei no papel|wrote|paper', re.I)).last.click(timeout=15000)
+            p.get_by_role('button', name='Fechar carteira' if lingua == 'pt-BR' else 'Close wallet').click(timeout=15000)
+            b = p.locator('.main-jogo'); expect(b).to_be_visible(timeout=20000); c = b.bounding_box(); assert c['y'] > p.locator('.main-expo').bounding_box()['y'] and c['y'] + c['height'] <= altura, 'fora do lugar'; foto(p, f'bluncard-menu-{largura}')
+            antes = p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())")
+            b.click(); f = p.frame_locator('.expo-quadro'); pronto(f); isolado(p, 'jogo.html'); f.locator('#jogar').click(); f.locator('body.pede').wait_for()
+            x, a = p.locator('.expo-fechar').bounding_box(), f.locator('#bAjuda').bounding_box(); assert a['x'] + a['width'] <= x['x'], 'o botão de fechar cobre a ajuda'
+            f.locator('#monte').click(); f.locator('body.fim').wait_for(timeout=60000); p.wait_for_timeout(900); foto(p, f'bluncard-app-{largura}'); s = saldo(p); assert s in (99e8, 1e10, 101e8), s
+            p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); assert p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())") == antes, 'mexeu no que é da carteira'
+            b.click(); pronto(p.frame_locator('.expo-quadro')); p.frame_locator('.expo-quadro').locator('#jogar').click(); expect(p.frame_locator('.expo-quadro').locator('#saldo b')).to_have_text(re.compile(str(int(s / 1e8)))); p.context.close()
+
+    for lingua, caminho, telas in (('pt-BR', 'pt/bluncard/', ((1536, 640), (844, 390), (320, 640))), ('en', 'en/bluncard/', ((390, 844), (320, 640)))):
+        for largura, altura in telas:
+            @caso(f'página do jogo: 1 a 5 cartas, saldo confere e nada sai da tela · {lingua} {largura}x{altura}')
+            def _():
+                p = pagina(lingua, caminho, largura, altura); fora = []; p.on('request', lambda r: r.url.startswith((BASE, 'data:')) or fora.append(r.url)); f = p.frame_locator('#jogo'); pronto(f); isolado(p, 'jogo.html'); assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'); quadro = p.locator('#jogo').bounding_box()
+                for n in ((1, 2, 3, 4, 5) if largura == 1536 else (1, 5)):
+                    f.locator(f'#tam button >> nth={n - 1}').click(); f.locator('#jogar').click(); f.locator('body.pede').wait_for(); f.locator('#mais').click(); antes = saldo(p)
+                    for s in ('#toque', '#saldo', '.quanto', '#bInicio', '#bAjuda', '#linha'):
+                        c = f.locator(s).bounding_box(); assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['y'] >= quadro['y'] and c['y'] + c['height'] <= quadro['y'] + quadro['height'] + 1, f'{s} fora com {n}: {c}'
+                    f.locator('#monte').click(); f.locator('body.fim').wait_for(timeout=60000); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
+                    assert (d > 0) == (r in ('Vitória', 'Victory')) and (d < 0) == (r in ('Derrota', 'Defeat')), (r, d); assert a == b or (a > b) == (d > 0), (a, b, d); f.locator('#bInicio').click(); f.locator('body.inicio').wait_for()
+                foto(p, f'bluncard-{lingua}-{largura}'); assert not fora, fora; p.context.close()
+
+    @caso('duelo a dois pelos relays: combinar, contrapropor, aceitar, e os saldos fecham')
+    def _():
+        ligados = []
+        def relay(ws):
+            est = {'f': None}; ligados.append((ws, est))
+            def ouve(m):
+                d = json.loads(m)
+                if d[0] == 'REQ': est['f'] = d[2]
+                elif d[0] == 'EVENT':
+                    ws.send(json.dumps(['OK', d[1]['id'], True, '']))
+                    for o, e in ligados:
+                        if e['f'] and d[1]['kind'] in e['f']['kinds'] and d[1]['tags'][0][1] in e['f']['#t']: o.send(json.dumps(['EVENT', 'mesa', d[1]]))
+            ws.on_message(ouve)
+        ps = []
+        for lingua, w, h in (('pt-BR', 1280, 760), ('en', 390, 844)):
+            ctx = nav.new_context(viewport={'width': w, 'height': h}, reduced_motion='reduce'); ctx.add_init_script('globalThis.BLUNCARD_TETO=60000'); ctx.route_web_socket(re.compile('^wss:'), lambda ws: None if 'damus' in ws.url else relay(ws)); p = ctx.new_page(); p.on('pageerror', lambda e: erros.append(str(e))); p.goto(BASE + ('pt' if lingua == 'pt-BR' else 'en') + '/bluncard/'); pronto(p.frame_locator('#jogo')); ps.append(p)
+        A, B = ps; a, b = A.frame_locator('#jogo'), B.frame_locator('#jogo'); a.locator('#tam button >> nth=1').click(); a.locator('#desafia').click(); a.locator('#cria').click(); cod = a.locator('.codigo').inner_text(); foto(A, 'bluncard-codigo'); assert re.fullmatch('[A-HJ-NP-Z2-9]{6}', cod)
+        b.locator('#desafia').click(); b.locator('#cod').fill(cod.lower()); b.locator('#entra button').click()
+        for q in (a, b): q.locator('body.pede').wait_for(timeout=20000)
+        for k, (v, texto) in enumerate((('2,5', '2.5 BLUN'), ('0.75', '0,75 BLUN'), ('200', '100'))):
+            q, o = ((a, b), (b, a), (a, b))[k]; q.locator('#valor').fill(v); q.locator('#valor').press('Enter')
+            if k < 2: expect(o.locator('#linha')).to_contain_text(texto, timeout=15000)
+            else: A.wait_for_timeout(4000)
+            antes = saldo(A) + saldo(B); q.locator('#monte').click(); expect(o.locator('#linha')).to_have_class('bom', timeout=15000); k == 0 and foto(B, 'bluncard-aceitou'); o.locator('#monte').click()
+            for z in (a, b): z.locator('body.joga').wait_for(timeout=20000)
+            for z in (a, b): z.locator('body.fim').wait_for(timeout=60000)
+            A.wait_for_timeout(300); assert (a.locator('#eu').inner_text(), a.locator('#ele').inner_text()) == (b.locator('#ele').inner_text(), b.locator('#eu').inner_text()); assert saldo(A) + saldo(B) == antes == 2e10, (saldo(A), saldo(B)); k == 0 and foto(A, 'bluncard-dois')
+        assert all('ABC' not in json.dumps(e) and cod not in json.dumps(e) for _, e in ligados), 'o relay não vê o código'; [p.context.close() for p in ps]
+
+    nav.close()
+if erros: falhas.append('erros de página'); print('  ✗ erros:', erros[:4])
+print(f'{len(oks)} ok, {len(falhas)} falhas'); sys.exit(bool(falhas))
