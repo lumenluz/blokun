@@ -48,7 +48,7 @@ with sync_playwright() as pw:
     def joga(f, i, m): f.locator(f'#modos [data-i="{i}"][data-p="{m}"]').click(); expect(f.locator(f'#modos [data-i="{i}"][data-p="{m}"]')).to_have_attribute('aria-pressed', 'true')
 
     for lingua, largura, altura in (('pt-BR', 1280, 844), ('en', 390, 844), ('pt-BR', 320, 640)):
-        @caso(f'menu Bluncard abaixo da exposição, joga por cima do app sem tocar na carteira · {lingua} {largura}px')
+        @caso(f'DUELOS dentro do Blokun Art abre a arena por cima do app, sem tocar na carteira, e fechar volta ao Blokun Art · {lingua} {largura}px')
         def _():
             p = pagina(lingua, largura=largura, altura=altura); p.wait_for_timeout(1200); p.locator('button', has_text=re.compile('Criar carteira nova|Create (a )?new wallet', re.I)).first.click(timeout=15000); p.wait_for_timeout(1200)
             for _k in range(2):
@@ -56,13 +56,15 @@ with sync_playwright() as pw:
                 p.wait_for_timeout(1500)
             p.locator('button', has_text=re.compile('Anotei no papel|wrote|paper', re.I)).last.click(timeout=15000)
             p.get_by_role('button', name='Fechar carteira' if lingua == 'pt-BR' else 'Close wallet').click(timeout=15000)
-            b = p.locator('.main-jogo'); expect(b).to_be_visible(timeout=20000); c = b.bounding_box(); assert c['y'] > p.locator('.main-expo').bounding_box()['y'] and c['y'] + c['height'] <= altura, 'fora do lugar'; foto(p, f'bluncard-menu-{largura}')
+            assert p.locator('.main-jogo').count() == 0, 'o Bluncard mora no Blokun Art'; b = p.locator('.main-expo'); expect(b).to_be_visible(timeout=20000)
+            def duelos():
+                d = p.frame_locator('.expo-quadro').locator('#duelos'); expect(d).to_be_visible(timeout=20000); c = d.bounding_box(); assert c['x'] >= 0 and c['x'] + c['width'] <= largura and c['height'] >= 56, c; assert ('DUELOS' if lingua == 'pt-BR' else 'DUELS') in d.inner_text(); foto(p, f'duelos-{largura}'); d.click()
             antes = p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())")
-            b.click(); f = p.frame_locator('.expo-quadro'); pronto(f); isolado(p, 'jogo.html'); f.locator('#jogar').click(); f.locator('body.pede').wait_for()
+            b.click(); duelos(); f = p.frame_locator('.expo-quadro'); pronto(f); isolado(p, 'jogo.html'); f.locator('#jogar').click(); f.locator('body.pede').wait_for()
             x, a = p.locator('.expo-fechar').bounding_box(), f.locator('#bAjuda').bounding_box(); assert a['x'] + a['width'] <= x['x'], 'o botão de fechar cobre a ajuda'
-            escolhe(f, 3); f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=60000); p.wait_for_timeout(900); foto(p, f'bluncard-app-{largura}'); s = saldo(p); assert 99e8 <= s <= 101e8, s
-            p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); assert p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())") == antes, 'mexeu no que é da carteira'
-            b.click(); pronto(p.frame_locator('.expo-quadro')); p.frame_locator('.expo-quadro').locator('#jogar').click(); expect(p.frame_locator('.expo-quadro').locator('#saldo b')).to_have_text(re.compile(str(int(s / 1e8)))); p.context.close()
+            escolhe(f, 3); f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=150000); p.wait_for_timeout(900); foto(p, f'bluncard-app-{largura}'); s = saldo(p); assert 99e8 <= s <= 101e8, s
+            p.locator('.expo-fechar').click(); expect(p.frame_locator('.expo-quadro').locator('#duelos')).to_be_visible(timeout=20000); p.locator('.expo-fechar').click(); assert p.locator('.universe-expo').count() == 0; expect(b).to_be_focused(); assert p.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>!k.startsWith('bluncard')).sort())") == antes, 'mexeu no que é da carteira'
+            b.click(); duelos(); pronto(p.frame_locator('.expo-quadro')); p.frame_locator('.expo-quadro').locator('#jogar').click(); expect(p.frame_locator('.expo-quadro').locator('#saldo b')).to_have_text(re.compile(str(int(s / 1e8)))); p.context.close()
 
     for lingua, caminho, telas in (('pt-BR', 'pt/bluncard/', ((1536, 640), (844, 390), (320, 640))), ('en', 'en/bluncard/', ((390, 844), (320, 640)))):
         for largura, altura in telas:
@@ -81,7 +83,9 @@ with sync_playwright() as pw:
                         for e in caixas[k + 1:]: assert c['x'] + c['width'] <= e['x'] + 1 or e['x'] + e['width'] <= c['x'] + 1 or c['y'] + c['height'] <= e['y'] + 1 or e['y'] + e['height'] <= c['y'] + 1, f'botões um sobre o outro com {n}: {c} {e}'
                     assert all(abs(caixas[3 * k + a]['y'] - caixas[3 * k]['y']) < 6 for k in range(n) for a in (1, 2)), 'os três símbolos ficam lado a lado'; assert f.locator('#modos button').evaluate_all("l=>l.every(e=>e.getAttribute('aria-label'))"); n == 5 and foto(p, f'bluncard-jogada-{lingua}-{largura}')
                     f.locator('body').evaluate("b=>{globalThis.olhoP?.disconnect();globalThis.pagos=[];olhoP=new MutationObserver(l=>l.forEach(m=>m.addedNodes.forEach(e=>e.className?.startsWith?.('ganhou')&&pagos.push(e.textContent))));olhoP.observe(b,{childList:true})}")
-                    f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=60000); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
+                    f.locator('body').evaluate("""b=>{globalThis.focos=[];globalThis.torto=[];const r=b.querySelector('.foco');new MutationObserver(()=>{if(+r.style.opacity<.95)return;const d=[...r.querySelectorAll('.dito')].map(e=>e.dataset.id).join(),k=document.querySelector('#linha').textContent+r.innerText.split('\\n')[0];
+                        if(focos.at(-1)?.k!==k)focos.push({k,v:[]});if(focos.at(-1).v.at(-1)!==d)focos.at(-1).v.push(d);const q=r.getBoundingClientRect();if(q.left<0||q.right>innerWidth||q.top<0||q.bottom>innerHeight||[...r.querySelectorAll('.item>span')].some(e=>e.scrollWidth>e.clientWidth+1))torto.push([q.left,q.top,q.right,q.bottom,r.innerText])}).observe(r,{attributes:true,subtree:true})}""")
+                    f.locator('#vai').click(); f.locator('body.fim').wait_for(timeout=150000); vi = f.locator('body').evaluate('()=>focos'); assert len(vi) == n and all(x['v'][-1] == 'raridade,metal,forca,jogada' for x in vi), ('cada combate compara os quatro itens do verso', vi); assert not f.locator('body').evaluate('()=>torto'), ('a comparação cabe na tela', f.locator('body').evaluate('()=>torto[0]')); a, b = int(f.locator('#eu').inner_text()), int(f.locator('#ele').inner_text()); r = f.locator('#fala b').inner_text(); p.wait_for_timeout(150); d = saldo(p) - antes
                     assert (a > b) == (r in ('Vitória', 'Victory')) and (a < b) == (r in ('Derrota', 'Defeat')), (r, a, b); assert a + b <= n; pg = f.locator('body').evaluate('()=>pagos'); assert [sum(x[0] == s for x in pg) for s in '+−'] == ([0, 0] if carta else [a, b]), (pg, a, b); assert carta or f.locator('#bolsa b').text_content().split()[0][:4] == f.locator('#saldo b').inner_text().split()[0][:4], 'o saldo do duelo termina igual ao saldo'
                     if carta: assert d == 0; fica = dado(p, 'cartas'); assert len(fica) == len(tinha) + a - b or len(fica) == 10, (len(tinha), a, b, len(fica))
                     else: assert dado(p, 'cartas') == tinha; assert (d > 0) == (a > b) and (d < 0) == (a < b), (a, b, d)

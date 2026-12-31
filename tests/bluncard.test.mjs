@@ -8,15 +8,28 @@ import { cartas } from '../scripts/bluncard-cartas.mjs';
 import { acaso, acerta, julga, robo } from '../src/bluncard/regras.js';
 import { codigoNovo, Mesa2, valida } from '../src/bluncard/mesa2.js';
 import { BLUN, degrau, le, texto } from '../src/bluncard/valor.js';
+import { compara } from '../src/bluncard/compara.js';
 import { limpaBluncard } from '../src/ui/bluncard-moldura.js';
 vm.runInThisContext(readFileSync('src/vendor/noble-schnorr.js', 'utf8'));
 const { abreCanal, assina, confere, KIND_JOGO } = await import('../src/bluncard/canal.js');
 
 assert.ok(readFileSync('src/bluncard/pronto.js', 'utf8').startsWith('// fontes ' + marca()), 'pronto.js está velho: rode node scripts/bluncard-montar.mjs');
-const LISTA = JSON.parse(readFileSync('src/bluncard/cartas.json', 'utf8')); assert.deepEqual(LISTA, JSON.parse(JSON.stringify(cartas()))); assert.equal(LISTA.length, 72);
+const LISTA = JSON.parse(readFileSync('src/bluncard/cartas.json', 'utf8')); assert.deepEqual(LISTA, JSON.parse(JSON.stringify(await cartas()))); assert.equal(LISTA.length, 72);
 assert.deepEqual(readdirSync('src/bluncard/moeda'), ['0.webp']); for (const p of ['holo', 'holop', 'retrato']) assert.deepEqual(readdirSync('src/bluncard/' + p).map((f) => parseInt(f)).sort((a, b) => a - b), LISTA.map((c) => c[0]));
 const C = LISTA.map(([h, f, m, g]) => ({ h, f, m, g })), existe = (h) => C.some((c) => c.h === h), joga = (n) => robo(C, [], n), poe = (l) => l.map(([h, p]) => ({ ...C.find((c) => c.h === h), p })); console.log('  ✓ 72 cartas iguais às que os blocos geram, e o programa pronto é o destas fontes');
 
+{ // A comparação do verso: cada item aponta para o lado certo, e o que ela promete é o que o combate faz.
+  const T = LISTA.map(([h, f, m, g, , , , familia, nivel, chance]) => ({ h, f, m, g, familia, nivel, chance })); let vistos = new Set();
+  for (const en of [false, true]) for (const a of T) for (const b of T) for (let p = 0; p < 9; p++) {
+    if (a.h === b.h) continue; const cs = [{ ...a, p: p % 3 }, { ...b, p: Math.floor(p / 3) }], c = julga([[cs[0]], [cs[1]]]).colunas[0], l = compara(cs, c, en), [rar, met, pro, jog] = l;
+    assert.deepEqual(l.map((x) => x.id), ['raridade', 'metal', 'forca', 'jogada']); vistos.add(c.tipo);
+    assert.equal(rar.vence, a.chance === b.chance ? -1 : a.chance < b.chance ? 0 : 1); assert.equal(met.vence, a.m === b.m ? -1 : a.m > b.m ? 0 : 1); assert.equal(pro.vence, a.g === b.g ? -1 : a.g > b.g ? 0 : 1);
+    if (met.vence >= 0) assert.equal(met.vence, pro.vence, 'metal melhor é sempre força maior');
+    assert.equal(jog.vence, c.perde < 0 ? -1 : 1 - c.perde, 'a última linha é o resultado do combate'); assert.equal(rar.conta, false); assert.ok(l.slice(1).every((x) => x.conta));
+    for (const x of l) { assert.ok(x.frase.length > 5 && x.frase.length <= 64, x.frase); assert.ok(!/undefined|NaN|Infinity/.test(x.frase + x.valores), x.frase); }
+  }
+  assert.deepEqual([...vistos].sort(), ['anula', 'ataque', 'defesas', 'falha', 'fura', 'iguais', 'reverte', 'segura', 'vazio'].filter((x) => vistos.has(x))); assert.ok(vistos.size >= 8); console.log('  ✓ comparação item por item: ' + T.length * (T.length - 1) * 9 * 2 + ' combates, todos com o resultado certo');
+}
 for (let i = 0; i < 200; i++) assert.ok([0, 1, 2].includes(acaso(3)));
 let q = 7;
 const R = () => (q = q * 48271 % 2147483647) / 2147483647;

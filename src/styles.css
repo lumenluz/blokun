@@ -1439,7 +1439,7 @@ body.single-return .top .net{font-size:10px}
   width:18px;height:18px;border-radius:6px;color:#ede1c5;background:#272723;border:1px solid #c2ad7d52;
 }
 /* ---------- Exposição ---------- */
-.universe-live .universe-tools :is(.main-expo,.main-jogo)[hidden]{display:none}
+.universe-live .universe-tools .main-expo[hidden]{display:none}
 .universe-live .universe-expo{position:fixed;inset:0;z-index:60;background:#07080b;pointer-events:auto;animation:enter .25s ease}
 .universe-expo .expo-quadro{position:absolute;inset:0;width:100%;height:100%;border:0;background:#07080b;color-scheme:dark}
 .universe-live .universe-expo .expo-fechar{position:absolute;z-index:1;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:48px;height:48px;min-height:48px;border-radius:15px}
