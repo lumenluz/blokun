@@ -2,8 +2,6 @@
 //   npm run build && npm ci --prefix sim && node --test tests/ui/galeria.test.mjs     NAVEGADORES=chromium,webkit  FOTOS=pasta
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
@@ -11,13 +9,13 @@ import { compactToTarget, powHash } from '../../src/core/block.js';
 import { bytesToBig, concatBytes, u32be, u64be } from '../../src/core/bytes.js';
 
 const pw = createRequire(new URL('../../sim/package.json', import.meta.url))('playwright'), dist = new URL('../../dist/', import.meta.url), FOTOS = process.env.FOTOS;
-const servidor = createServer((q, r) => {
-  let f = new URL('.' + new URL(q.url, 'http://x').pathname, dist); if (existsSync(f) && statSync(f).isDirectory()) f = new URL('index.html', f.href.replace(/\/?$/, '/'));
-  if (q.url === '/vazio') { r.setHeader('Content-Type', 'text/html'); return r.end('<!doctype html><title>x</title>'); }
-  if (!existsSync(f)) { r.statusCode = 404; return r.end(); }
-  r.setHeader('Content-Type', { html: 'text/html; charset=utf-8', js: 'text/javascript', woff2: 'font/woff2', svg: 'image/svg+xml', webp: 'image/webp' }[f.pathname.split('.').pop()] ?? 'application/octet-stream'); r.end(readFileSync(f));
-}).listen(0, '127.0.0.1');
-await once(servidor, 'listening'); servidor.unref(); const base = `http://127.0.0.1:${servidor.address().port}/`;
+const base = 'https://blokun.org/', TIPOS = { html: 'text/html; charset=utf-8', js: 'text/javascript', woff2: 'font/woff2', svg: 'image/svg+xml', webp: 'image/webp' };
+/** O site montado, servido no endereço de verdade: assim valem as mesmas travas de segurança da página publicada. */
+const site = (rota) => {
+  const { pathname } = new URL(rota.request().url()); if (pathname === '/vazio') return rota.fulfill({ contentType: TIPOS.html, body: '<!doctype html><title>x</title>' });
+  let f = new URL('.' + pathname, dist); if (existsSync(f) && statSync(f).isDirectory()) f = new URL('index.html', f.href.replace(/\/?$/, '/'));
+  return existsSync(f) ? rota.fulfill({ body: readFileSync(f), headers: { 'content-type': TIPOS[f.pathname.split('.').pop()] ?? 'application/octet-stream', 'access-control-allow-origin': '*' } }) : rota.fulfill({ status: 404, body: '' });
+};
 
 // ---------- blocos com a mesma forma dos da rede e alvo fácil, para o teste minerar em segundos
 const REDE = { pow: { algo: 'argon2id', memoryKiB: 4096, time: 1, parallelism: 1 } }, BITS = 0x207fffff, enc = new TextEncoder(), sha = (u) => createHash('sha256').update(u).digest(), AGORA = Math.floor(Date.now() / 1000);
@@ -48,7 +46,7 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
   const celular = pw.devices[nome === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const abrir = async (t, relay, { caminho = 'pt/exposicao/', aparelho = celular, antes } = {}) => {
     const b = await pw[nome].launch(nome === 'chromium' ? { ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {}); t.after(() => b.close());
-    const ctx = await b.newContext({ ...aparelho, locale: 'pt-BR' }); await ctx.routeWebSocket(/^wss?:/, (ws) => relay.liga(ws)); if (antes) await ctx.addInitScript(antes);
+    const ctx = await b.newContext({ ...aparelho, locale: 'pt-BR' }); await ctx.route('https://blokun.org/**', site); await ctx.routeWebSocket(/^wss?:/, (ws) => relay.liga(ws)); if (antes) await ctx.addInitScript(antes);
     const p = await ctx.newPage(), erros = []; p.on('pageerror', (e) => erros.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') erros.push(m.text()); }); const baixados = []; p.on('request', (q) => baixados.push(new URL(q.url()).pathname)); await p.goto(base + caminho); return { p, erros, baixados };
   };
   const aberta = (p, ms = 25000) => p.waitForFunction(() => document.documentElement.classList.contains('galeria') && document.querySelector('.gv-card .cb'), null, { timeout: ms });
@@ -68,7 +66,7 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
   });
   test(`galeria cheia: doze cards, mais antigas, escolha, verso e largura · ${nome}`, async (t) => {
     const r = new Relay([...janela, ...nascidas]), { p, erros } = await abrir(t, r); await aberta(p); assert.match(await p.locator('.gv-nome').textContent(), /#3\.503$/); assert.equal(await p.locator('.gl').count(), 12);
-    const casa = await p.locator('.gv-card').boundingBox(); assert.ok(Math.abs(casa.width / casa.height - 5 / 7) < .01 && casa.width > 200, JSON.stringify(casa)); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'nada passa da largura');
+    const casa = await p.locator('.gv-card').evaluate((e) => ({ width: e.offsetWidth, height: e.offsetHeight, dentro: e.firstChild.offsetHeight })); assert.ok(Math.abs(casa.dentro - casa.height) < 2, JSON.stringify(casa)); assert.ok(Math.abs(casa.width / casa.height - 5 / 7) < .01 && casa.width > 200, JSON.stringify(casa)); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'nada passa da largura');
     if (FOTOS) { await p.waitForSelector('.cb.em3d', { timeout: 60000 }).catch(() => {}); await p.waitForTimeout(2500); await p.screenshot({ path: `${FOTOS}/galeria-${nome}-topo.png` }); }
     await p.locator('.gl-mais').scrollIntoViewIfNeeded(); await p.locator('.gl-mais').click(); await p.waitForFunction(() => document.querySelectorAll('.gl').length === 16); assert.equal(await p.locator('.gl-mais').isHidden(), true);
     const ordem = await p.locator('.gl').evaluateAll((l) => l.map((c) => c.b.h)); assert.deepEqual(ordem, Array.from({ length: 16 }, (_, i) => 3503 - i)); const g = p.locator('.gl').nth(15); await g.scrollIntoViewIfNeeded(); await p.waitForFunction(() => document.querySelectorAll('.gl')[15].classList.contains('chegou'), null, { timeout: 30000 });
@@ -91,7 +89,7 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
     const r = new Relay([...janela, ...nascidas.slice(0, 2)]); let quedas = 0; const liga = r.liga.bind(r); r.liga = (ws) => { if (quedas++ < 2) return ws.close(); liga(ws); }; const { p } = await abrir(t, r); await aberta(p, 60000);
   });
   test(`dentro do app, num quadro isolado, a galeria também abre · ${nome}`, async (t) => {
-    const { p } = await abrir(t, new Relay([...janela, ...nascidas.slice(0, 4)]), { caminho: 'vazio' }); await p.setContent(`<iframe sandbox="allow-scripts" style="width:100%;height:760px;border:0" src="${base}pt/exposicao/"></iframe>`); const f = p.frameLocator('iframe'); await f.locator('.gv-card .cb.acesa').waitFor({ timeout: 30000 }); assert.equal(await f.locator('.gv .sair').isVisible(), false);
+    const { p, erros } = await abrir(t, new Relay([...janela, ...nascidas.slice(0, 4)]), { caminho: 'vazio' }); await p.setContent(`<iframe sandbox="allow-scripts" style="width:100%;height:760px;border:0" src="${base}pt/exposicao/"></iframe>`); const f = p.frameLocator('iframe'); await f.locator('.gv-card .cb.acesa').waitFor({ timeout: 30000 }); assert.equal(await f.locator('.gv .sair').isVisible(), false); assert.match(await f.locator('.gv-nome').textContent(), /#3\.491$/); assert.deepEqual(erros.filter((e) => !/accelerometer|deviceorientation/i.test(e)), [], 'no quadro o card responde ao dedo, sem o sensor do aparelho');
   });
   if (FOTOS) test(`foto no computador · ${nome}`, async (t) => { const { p } = await abrir(t, new Relay([...janela, ...nascidas]), { aparelho: { viewport: { width: 1440, height: 900 } } }); await aberta(p); await p.waitForSelector('.cb.em3d', { timeout: 60000 }); await p.waitForTimeout(3000); await p.screenshot({ path: `${FOTOS}/galeria-pc.png` }); await p.locator('#nascidas').scrollIntoViewIfNeeded(); await p.waitForTimeout(25000); await p.locator('#nascidas').screenshot({ path: `${FOTOS}/galeria-pc-grade.png` }); });
 }

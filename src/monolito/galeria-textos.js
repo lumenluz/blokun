@@ -16,7 +16,7 @@ export const TEXTO = {
 export const ESTILO = `/*CARD*/
 .galeria #cena{--amber2:#e8bd62;min-height:0;display:block;padding-bottom:clamp(28px,5vw,64px);transition:none}.galeria #cena:before{background:radial-gradient(80vmax 60vmax at 50% 34%,rgba(var(--luz),.3),transparent 70%);opacity:1}
 .gv{display:grid;justify-items:center;gap:22px;animation:gv-entra .9s ease both}@keyframes gv-entra{from{opacity:0;transform:translateY(14px)}}
-.gv-palco{display:grid;grid-template-columns:44px auto 44px;align-items:center;gap:6px;padding:14px 0 18px}.gv-card{width:min(66vw,42dvh,400px);aspect-ratio:5/7;transition:opacity .25s,transform .25s}.gv-card.trocando{opacity:.15;transform:scale(.96)}
+.gv-palco{display:grid;grid-template-columns:44px auto 44px;align-items:center;gap:6px;padding:14px 0 18px}.gv-card{--w:min(66vw,42dvh,400px);width:var(--w);height:calc(var(--w)*1.4);transition:opacity .25s,transform .25s}.gv-card.trocando{opacity:.15;transform:scale(.96)}
 .gv-seta{width:44px;height:64px;min-height:64px;padding:0;border:0;background:none;color:#ffffff8c;font:300 44px/1 Inter,sans-serif}.gv-seta:hover{color:#fff}.gv-seta:disabled{visibility:hidden}
 .gv-texto{width:100%;max-width:430px;text-align:center}.gv-chapeu{margin:0 auto 6px;color:var(--gold);font:600 18px/1.3 'Chakra Petch',sans-serif}.gv-nome{margin:0 0 18px;font:600 clamp(32px,8.4vw,60px)/1 'Chakra Petch',sans-serif;letter-spacing:-.02em;text-wrap:balance}
 .gv-quem{display:grid;grid-template-columns:auto 1fr;gap:9px 16px;margin:0 0 16px;text-align:left}.gv-quem dt{color:var(--dim)}.gv-quem dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.gv-dica{margin:0 auto 18px;font-size:15px}
@@ -25,5 +25,5 @@ export const ESTILO = `/*CARD*/
 .gl span{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;margin:11px 2px 0;font-size:14.5px;font-weight:400}.gl b{font-weight:500}.gl small{font-size:14px;color:var(--dim)}.gl.em-cena canvas{box-shadow:0 0 0 2px var(--gold),0 14px 40px rgba(var(--luz,0,0,0),.3)}@media(hover:hover){.gl:hover canvas{transform:translateY(-6px);box-shadow:0 22px 60px rgba(var(--luz,0,0,0),.42)}}.gl-mais{display:flex;margin:0 auto}
 @media(max-width:699px){.gl span{display:grid}}
 @media(min-width:700px){.gl-grade{grid-template-columns:repeat(4,minmax(0,1fr));gap:30px 24px}}
-@media(min-width:901px) and (min-aspect-ratio:1/1){.gv{grid-template-columns:minmax(0,1.1fr) minmax(0,430px);align-items:center;gap:5vw;min-height:calc(100dvh - 130px)}.gv-card{width:min(36vw,calc((100dvh - 190px)*.714),470px)}.gv-texto{text-align:left}.gv-dica{margin-inline:0}.galeria #cena:before{background:radial-gradient(70vmin 64vmin at 34% 48%,rgba(var(--luz),.34),transparent 74%)}}
+@media(min-width:901px) and (min-aspect-ratio:1/1){.gv{grid-template-columns:minmax(0,1.1fr) minmax(0,430px);align-items:center;gap:5vw;min-height:calc(100dvh - 130px)}.gv-card{--w:min(36vw,calc((100dvh - 190px)*.714),470px)}.gv-texto{text-align:left}.gv-dica{margin-inline:0}.galeria #cena:before{background:radial-gradient(70vmin 64vmin at 34% 48%,rgba(var(--luz),.34),transparent 74%)}}
 @media(prefers-reduced-motion:reduce){.gv{animation:none}}`;
