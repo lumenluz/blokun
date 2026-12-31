@@ -2,7 +2,11 @@
 //   Ataque: a carta mais forte vence.
 //   Defesa: a força dobra, mas só segura. Não vence.
 //   Reverte (um por duelo): a força do rival volta contra ele. A carta mais fraca vence. Sem ataque, não há o que reverter.
-export const ATAQUE = 0, DEFESA = 1, REVERTE = 2, INICIO = 10, MINIMO = 5;
+export const ATAQUE = 0;
+export const DEFESA = 1;
+export const REVERTE = 2;
+export const INICIO = 10;
+export const MINIMO = 5;
 /** Arredonda como a carta mostra: o número que se lê é o que decide. */
 export const grau = (x) => x < 10 ? Math.round(x * 100) / 100 : x < 100 ? Math.round(x * 10) / 10 : Math.round(x);
 /** Força em jogo: dobra na Defesa. Conta em centésimos, para não sobrar resto de ponto flutuante. */

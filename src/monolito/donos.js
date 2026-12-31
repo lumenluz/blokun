@@ -9,11 +9,12 @@
 // Âncora: uma moeda pequena da raiz do dono (0,01 BLUN + h kostab) que carrega a peça para o duelo.
 // Marca: a primeira e a última saída com o valor exato da peça. As duas moedas ficam com o comprador e o vendedor.
 // Âncora gasta sem marca: a peça não se perde. Continua da raiz do dono, que faz outra âncora.
-// Trocar de âncora sem gastar a antiga só vale depois de ESPERA blocos: serve para quem assinou um duelo e o outro sumiu.
-// Duelo: um pagamento assinado pelos dois gasta as âncoras das cartas que estão na mesa. Cada um deixa a jogada fechada numa
-//   chave de uso único e abre em até ESPERA blocos. O resultado sai da conta, sem depender de quem perdeu.
+// Trocar de âncora sem gastar a antiga só vale depois de ESPERA blocos.
+// Duelo: desafio e aceite são dois pagamentos, cada um assinado só por quem o faz. Cada um gasta as âncoras das cartas que põe na
+//   mesa, deixa a jogada fechada numa chave de uso único e abre em até ESPERA blocos depois do aceite. Desafio que ninguém
+//   aceita vence em ESPERA blocos. O resultado sai da conta, sem depender de quem perdeu.
 import { wotsKeygen } from '../core/wots.js';
-import { toHex, textEncoder, concatBytes, u64be, readU64be, bytesEqual } from '../core/bytes.js';
+import { fromHex, toHex, textEncoder, concatBytes, u64be, readU64be, bytesEqual } from '../core/bytes.js';
 import { TIPOS_RAIZ } from '../core/raiz.js';
 import { julga, parcelas, grau, jogadaValida } from '../bluncard/regras.js';
 
@@ -21,7 +22,7 @@ export const MARCA = 1_000_000;
 export const ESPERA = 72;
 export const CONFIRMA = 12;
 export const MAX_CARTAS = 5;
-const DUELO = textEncoder.encode('BLOKUN/DUELO/1'), CARTA = 1, MOEDA = 0;
+const DUELO = textEncoder.encode('BLOKUN/DUELO/2'), ACEITE = textEncoder.encode('BLKACEIT'), CARTA = 1, MOEDA = 0;
 /** Sinal da reserva: 5% do preço (decisão do Batista em 30/12/2026), arredondado para cima, no mínimo 0,01 BLUN. */
 const SINAL = 20, MAX_PRECO = 21e6 * 1e8;
 export const MIN_PRECO = 2 * MARCA;
@@ -43,14 +44,18 @@ function lerAnuncio(d) {
   try { const h = Number(readU64be(d.addr, 14)), preco = Number(readU64be(d.addr, 22)); return Number.isSafeInteger(h) && (preco === 0 || precoValido(preco)) ? { h, preco } : null; } catch { return null; }
 }
 // ---------- duelo: o que vai escrito no pagamento
-/** O campo de devolução de um pagamento só com moedas de raiz nunca é usado. Aqui ele leva o combinado do duelo. */
-export const combinado = ({ tipo, cartas, aposta = 0 }) => ({ type: 1, addr: concatBytes(DUELO, Uint8Array.of(tipo === 'carta' ? CARTA : MOEDA, cartas), u64be(aposta), new Uint8Array(8)) });
-function lerCombinado(d) {
-  if (d?.type !== 1 || !bytesEqual(d.addr.slice(0, 14), DUELO) || d.addr.slice(24).some((x) => x)) return null;
+/** O campo de devolução de um pagamento só com moedas de raiz nunca é usado. Aqui ele leva o desafio ou o aceite. */
+export const desafio = ({ tipo, cartas, aposta = 0 }) => ({ type: 1, addr: concatBytes(DUELO, Uint8Array.of(tipo === 'carta' ? CARTA : MOEDA, cartas), u64be(aposta), new Uint8Array(8)) });
+export const aceite = (id) => ({ type: 1, addr: concatBytes(ACEITE, fromHex(id).slice(0, 24)) });
+const comeca = (d, marca) => d?.type === 1 && bytesEqual(d.addr.slice(0, marca.length), marca);
+export function lerDesafio(d) {
+  if (!comeca(d, DUELO) || d.addr.slice(24).some((x) => x)) return null;
   const tipo = d.addr[14], cartas = d.addr[15]; let aposta; try { aposta = Number(readU64be(d.addr, 16)); } catch { return null; }
-  if (tipo > 1 || cartas < 1 || cartas > MAX_CARTAS || !Number.isSafeInteger(aposta) || (tipo === CARTA) !== (aposta === 0)) return null;
+  if (tipo > 1 || cartas < 1 || cartas > MAX_CARTAS || !Number.isSafeInteger(aposta) || (tipo === CARTA ? aposta !== 0 : aposta < cartas * MARCA)) return null; // cada carta vale pelo menos o menor pagamento que a rede repassa
   return { tipo: tipo === CARTA ? 'carta' : 'blun', cartas, aposta };
 }
+/** Começo do número do desafio aceito, em hexadecimal, ou null. */
+export const lerAceite = (d) => (comeca(d, ACEITE) ? toHex(d.addr.slice(8)) : null);
 /** Jogada em 32 bytes: 14 de sorteio e, por carta, 3 da altura; os modos em 3 bytes no fim. */
 export function fechar(jogada, sal) {
   const s = new Uint8Array(32); s.set(sal.slice(0, 14)); let m = 0;
@@ -101,7 +106,7 @@ export class Donos {
   async pagamento({ id, tx, de }) {
     const gastas = tx.inputs.map((e) => `${toHex(e.prevTxid)}:${e.prevIndex}`), quem = de.map(pessoa), soRaiz = de.every((o) => TIPOS_RAIZ.has(o.type));
     const presas = new Map(gastas.flatMap((g) => { const p = this.ancoras.get(g); return p ? [[g, p]] : []; }));
-    if (tx.version === 2 && soRaiz && await this.abre({ id, tx, quem, presas })) return;
+    if (tx.version === 2 && soRaiz && await this.mesa({ id, tx, quem, presas })) return;
     const aviso = tx.version === 2 && soRaiz ? lerAnuncio(tx.devolucao) : null; if (aviso) this.anuncia(aviso, quem);
     const h = tx.version === 2 ? marcada(tx.outputs) : null, p = h === null ? null : this.pecas.get(h), veio = p && [...presas].some(([g, x]) => x === p && g === p.ancora), antes = p?.dono;
     // âncora gasta: solta a peça, que fica com o mesmo dono até a marca dizer outra coisa
@@ -114,34 +119,47 @@ export class Donos {
       else if (quem.includes(p.dono) && para === p.dono) { if (!p.nova) { p.nova = { moeda, vale: this.altura + ESPERA }; this.ancoras.set(moeda, p); } }
     }
     this.compra(tx, id);
-    for (const d of this.duelos) if (!d.fim) await this.lance(d, tx, quem);
+    // o lacre é uma conta cara: uma por pagamento, por mais duelos abertos que a pessoa tenha
+    let l = null; const doLacre = async () => (l ??= toHex(await lacre(tx.devolucao.addr))); for (const d of this.duelos) if (!d.fim) await this.lance(d, tx, quem, doLacre);
   }
 
   // ---------- duelo
-  async abre({ id, tx, quem, presas }) {
-    const c = lerCombinado(tx.devolucao); if (!c || tx.outputs.length < 2 || tx.outputs[0].type !== 1 && tx.outputs[0].type !== undefined || tx.outputs[1].type !== 1 && tx.outputs[1].type !== undefined) return false;
-    const a = quem[0], b = quem.find((x) => x !== a); if (!b || new Set(quem).size !== 2) return false;
-    const mesa = [a, b].map((x) => [...presas].filter(([g, p]) => g === p.ancora && p.dono === x && !p.duelo && !p.venda).map(([, p]) => p)); if (mesa.some((m) => m.length < c.cartas)) return false;
-    const d = { id, ...c, lados: [a, b], mesa: mesa.map((m) => m.map((p) => p.h)), lacres: tx.outputs.slice(0, 2).map((o) => toHex(o.addr)), jogadas: [null, null], abriu: this.altura, deve: null, fim: 0 };
-    for (const p of presas.values()) this.solta(p); for (const p of mesa.flat()) p.duelo = id; this.duelos.push(d); return true;
+  /**
+   * Desafio ou aceite: um pagamento só do próprio jogador, com as moedas das cartas que ele põe na mesa. Ninguém assina junto,
+   * então ninguém prende o saldo do outro. Saídas: o lacre da jogada, uma moeda nova por carta e o troco, todas dele.
+   * Vale na ordem da cadeia: quem aceita depois de outro só gastou a taxa, e as cartas dele continuam livres e prontas.
+   */
+  async mesa({ id, tx, quem, presas }) {
+    const c = lerDesafio(tx.devolucao), alvo = c ? null : lerAceite(tx.devolucao); if (!c && !alvo) return false; const eu = quem[0]; if (quem.some((x) => x !== eu)) return false;
+    const cartas = [], livre = new Map(tx.outputs.flatMap((o, i) => (i && TIPOS_RAIZ.has(o.type) && pessoa(o) === eu ? [[i, o.value]] : []))), inicial = new Map();
+    for (const [g, p] of presas) if (g === p.ancora && p.dono === eu) { cartas.push(p); inicial.set(p.h, g); }
+    for (const [g, p] of presas) if (g === p.ancora) this.solta(p); else { this.ancoras.delete(g); p.nova = null; }
+    for (const p of cartas) for (const [i, v] of livre) if (v === valorDa(p.h)) { livre.delete(i); this.prende(p, `${id}:${i}`); break; }
+    const l = tx.outputs[0], d = alvo ? this.duelos.find((x) => !x.fim && !x.lados[1] && x.id.startsWith(alvo)) : { id, ...c, lados: [eu, null], mesa: [null, null], lacres: [null, null], sementes: [null, null], jogadas: [null, null], graus: new Map(), criou: this.altura, abriu: this.altura, deve: null, fim: 0 };
+    if (!d || (l.type ?? 1) !== 1 || cartas.length < d.cartas || cartas.length > MAX_CARTAS || cartas.some((p) => p.duelo || p.venda) || [...livre.values()].reduce((t, v) => t + v, 0) < d.aposta) return true;
+    const k = alvo ? 1 : 0, lacre_ = toHex(l.addr); if (k && (d.lados[0] === eu || d.lacres[0] === lacre_)) return true;
+    for (const p of cartas) d.graus.set(p.h, await this.forca(p.h));
+    d.lados[k] = eu; d.mesa[k] = cartas.map((p) => p.h).sort((x, y) => x - y); d.lacres[k] = lacre_; d.sementes[k] = inicial.get(d.mesa[k][0]); d.abriu = this.altura; for (const p of cartas) p.duelo = d.id; if (!k) this.duelos.push(d); return true;
   }
-  async lance(d, tx, quem) {
+  async lance(d, tx, quem, doLacre) {
+    if (!d.lados[1]) return; // ninguém aceitou ainda: jogada aberta antes da hora não conta
     // jogada aberta: 32 bytes no campo de devolução, num pagamento do próprio jogador
     const s = tx.version === 2 && tx.devolucao?.addr;
-    if (s && !d.deve) for (const k of [0, 1]) if (!d.jogadas[k] && quem.every((x) => x === d.lados[k]) && toHex(await lacre(s)) === d.lacres[k]) { const j = abrir(s, d.cartas); d.jogadas[k] = j && jogadaValida(j, d.cartas, (h) => d.mesa[k].includes(h)) && new Set(j.map((x) => x[0])).size === d.cartas ? j : 'falsa'; }
+    if (s && !d.deve) for (const k of [0, 1]) if (!d.jogadas[k] && quem.every((x) => x === d.lados[k]) && await doLacre() === d.lacres[k]) { const j = abrir(s, d.cartas); d.jogadas[k] = j && jogadaValida(j, d.cartas, (h) => d.mesa[k].includes(h)) && new Set(j.map((x) => x[0])).size === d.cartas ? j : 'falsa'; }
     if (d.deve && quem.every((x) => x === d.lados[d.deve.quem]) && tx.outputs.some((o) => pessoa({ type: 1, ...o }) === d.lados[1 - d.deve.quem] && o.value === d.deve.valor)) this.encerra(d, 'pago');
     else await this.confere(d, false);
   }
-  fortes(d, k) { return [...d.mesa[k]].sort((x, y) => this.forca(y) - this.forca(x) || x - y).slice(0, d.cartas); }
+  fortes(d, k) { return [...d.mesa[k]].sort((x, y) => d.graus.get(y) - d.graus.get(x) || x - y).slice(0, d.cartas); }
   encerra(d, como, perdidas = [[], []]) {
     for (const k of [0, 1]) for (const h of perdidas[k]) this.passa(this.pecas.get(h), d.lados[1 - k], 'duelo');
-    for (const h of d.mesa.flat()) this.pecas.get(h).duelo = null; Object.assign(d, { fim: this.altura, como, perdidas });
+    for (const h of d.mesa.flat()) if (h !== null) this.pecas.get(h).duelo = null; Object.assign(d, { fim: this.altura, como, perdidas });
   }
   async confere(d, noFim) {
     const [x, y] = d.jogadas.map((j) => (Array.isArray(j) ? j : null)), venceu = noFim && this.altura >= (d.deve?.desde ?? d.abriu) + ESPERA;
+    if (!d.lados[1]) { if (venceu) this.encerra(d, 'ninguém aceitou'); return; }
     if (d.deve) { if (venceu) { const p = [[], []]; p[d.deve.quem] = d.deve.cartas; this.encerra(d, 'não pagou', p); } return; }
     if (x && y) {
-      const lados = [x, y].map((j) => j.map(([h, p]) => ({ h, p, g: grau(this.forca(h)) }))), r = julga(lados); d.placar = r.placar;
+      const lados = [x, y].map((j) => j.map(([h, p]) => ({ h, p, g: grau(d.graus.get(h)) }))), r = julga(lados); d.placar = r.placar;
       if (d.tipo === 'carta') return this.encerra(d, 'jogado', [0, 1].map((k) => r.colunas.flatMap((c, i) => (c.perde === k ? [lados[k][i].h] : []))));
       const ps = parcelas(d.aposta, d.cartas), saldo = r.colunas.reduce((t, c, i) => t + (c.perde === 1 ? ps[i] : c.perde === 0 ? -ps[i] : 0), 0); if (!saldo) return this.encerra(d, 'empate');
       const quem = saldo > 0 ? 1 : 0; d.deve = { quem, valor: Math.abs(saldo), desde: this.altura, cartas: lados[quem].map((c) => c.h) }; return;

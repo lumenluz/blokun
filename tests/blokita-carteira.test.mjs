@@ -6,7 +6,7 @@ import { fromHex, toHex } from '../src/core/bytes.js';
 import { decodeTx } from '../src/core/tx.js';
 import { ESPERA, valorDa } from '../src/monolito/donos.js';
 import { Posse, lerDonos, ancorar, anunciar, reservar, concluir, compraDe } from '../src/monolito/negocio.js';
-import { meuLado, assinarDuelo, fecharDuelo, abrirJogada, pagarAposta, FOLGA } from '../src/monolito/duelo.js';
+import { desafiar, aceitar, abrirJogada, pagarAposta, acharJogada, FOLGA } from '../src/monolito/duelo.js';
 import { ATAQUE, DEFESA, REVERTE } from '../src/bluncard/regras.js';
 import { COIN, NET, ATIVA_EM, nova, chave, minerar, vazios, soma } from './raiz-util.mjs';
 
@@ -74,34 +74,42 @@ await t('queda no meio: o sinal guardado antes de assinar sai igual depois', asy
 
 // ---------- duelo
 const FORCA = (h) => 1 + h * 7919 % 97, ver = (c) => lerDonos(c, { inicio: ATIVA_EM, forca: FORCA });
-/** Ana e Bia com duas cartas prontas cada uma. Devolve também uma função que joga até o pagamento entrar. */
-async function mesa(jogadas, regra) {
-  const x = await base(), { c, ana, bia, h } = x; let d = await ver(c);
-  for (const [w, i] of [[ana, 0], [bia, 1], [ana, 2], [bia, 3]]) { await entra(c, (await ancorar(w, c, d, h + i, TAXA)).bytes); d = await ver(c); } await vazios(c, 14); d = await ver(c);
-  const lados = [await meuLado(ana, c, d, regra, jogadas[0].map(([i, p]) => [h + i, p])), await meuLado(bia, c, d, regra, jogadas[1].map(([i, p]) => [h + i, p]))];
-  return { ...x, d, regra, lados, joga: async () => { const s = await assinarDuelo(bia, c, d, regra, lados, 1, lados[1]); await entra(c, (await fecharDuelo(ana, c, d, regra, lados, 0, lados[0], s)).bytes); await vazios(c, 13); return ver(c); } };
-}
-const JOGO = [[[0, ATAQUE], [2, ATAQUE]], [[1, ATAQUE], [3, ATAQUE]]];
+/** Ana e Bia com duas cartas prontas cada uma. */
+async function mesa() { const x = await base(), { c, ana, bia, h } = x; let d = await ver(c); for (const [w, i] of [[ana, 0], [bia, 1], [ana, 2], [bia, 3]]) { await entra(c, (await ancorar(w, c, d, h + i, TAXA)).bytes); d = await ver(c); } await vazios(c, 14); return { ...x, d: await ver(c) }; }
+const JOGO = [[[0, ATAQUE], [2, ATAQUE]], [[1, ATAQUE], [3, ATAQUE]]], altos = (h, j) => j.map(([i, p]) => [h + i, p]);
+/** Desafio de Ana aceito por Bia, com o duelo já firme. */
+async function duelo(regra, jogo = JOGO, volta = 13) { const x = await mesa(), { c, ana, bia, h } = x, r = { cartas: 2, ...regra }, a0 = total(ana, c), b0 = total(bia, c); await entra(c, (await desafiar(ana, c, x.d, r, altos(h, jogo[0]), [h, h + 2], TAXA)).bytes); let d = await ver(c); await entra(c, (await aceitar(bia, c, d, d.duelos[0], altos(h, jogo[1]), [h + 1, h + 3], TAXA)).bytes); await vazios(c, volta); d = await ver(c); return { ...x, d, a0, b0 }; }
 
-await t('duelo por cartas pela carteira: só a taxa sai, e a carta perdida muda de dono', async () => {
-  const x = await mesa(JOGO, { tipo: 'carta', taxa: TAXA * 2 }), { c, ana, bia, h } = x, [a0, b0] = [total(ana, c), total(bia, c)]; let d = await x.joga(); assert.equal(d.duelos.length, 1); assert.equal(total(ana, c), a0 - TAXA - 1); assert.equal(total(bia, c), b0 - TAXA - 1);
+await t('duelo por cartas pela carteira: cada um só gasta a sua taxa, e a carta perdida muda de dono', async () => {
+  const x = await duelo({ tipo: 'carta' }), { c, ana, bia, h } = x; let d = x.d; assert.equal(total(ana, c), x.a0 - TAXA - 1); assert.equal(total(bia, c), x.b0 - TAXA - 1);
   await entra(c, (await abrirJogada(ana, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); await assert.rejects(abrirJogada(ana, c, d, d.duelos[0], TAXA), /Não há jogada/);
-  await entra(c, (await abrirJogada(bia, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); const q = d.duelos[0]; assert.equal(q.como, 'jogado');
+  await entra(c, (await abrirJogada(bia, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); assert.equal(d.duelos[0].como, 'jogado');
   for (const [i, j] of [[0, 1], [2, 3]]) { const forte = FORCA(h + i) > FORCA(h + j) ? x.ra : x.rb; for (const k of [i, j]) assert.equal(d.pecas.get(h + k).dono, `3:${forte.addr}`); }
 });
 await t('duelo por BLUN pela carteira: quem perde paga o valor exato a quem ganhou', async () => {
-  const aposta = 6 * COIN, x = await mesa([[[0, ATAQUE], [2, ATAQUE]], [[1, DEFESA], [3, REVERTE]]], { tipo: 'blun', aposta, taxa: TAXA * 2 }), { c, ana, bia } = x; let d = await x.joga();
+  const x = await duelo({ tipo: 'blun', aposta: 6 * COIN }, [JOGO[0], [[1, DEFESA], [3, REVERTE]]]), { c, ana, bia } = x; let d = x.d;
   await entra(c, (await abrirJogada(ana, c, d, d.duelos[0], TAXA)).bytes, (await abrirJogada(bia, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); const q = d.duelos[0]; assert.ok(q.deve, q.como);
-  const [perde, ganha] = q.deve.quem ? [bia, ana] : [ana, bia], [p0, g0] = [total(perde, c), total(ganha, c)]; await assert.rejects(pagarAposta(ganha, c, d, q, TAXA), /Não há aposta/); await vazios(c, 13); d = await ver(c);
+  const [perde, ganha] = q.deve.quem ? [bia, ana] : [ana, bia]; await assert.rejects(pagarAposta(ganha, c, d, q, TAXA), /Não há aposta/); await vazios(c, 13); d = await ver(c); const [p0, g0] = [total(perde, c), total(ganha, c)];
   await entra(c, (await pagarAposta(perde, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); assert.equal(d.duelos[0].como, 'pago'); assert.equal(total(ganha, c), g0 + q.deve.valor); assert.equal(total(perde, c), p0 - q.deve.valor - TAXA);
 });
-await t('antes de assinar: lado trocado, carta que falta, saldo que não existe e assinatura falsa são recusados', async () => {
-  const regra = { tipo: 'blun', aposta: 6 * COIN, taxa: TAXA * 2 }, { c, ana, bia, d, lados } = await mesa(JOGO, regra), marcas = JSON.stringify(ana.state.chavesDeRaiz), so = (f) => { const l = structuredClone(lados); f(l); return l; };
-  for (const [f, m] of [[(l) => { l[1].volta += 1; }, /saldo/], [(l) => { l[1].entradas.shift(); }, /cartas/], [(l) => { l[1].dono = l[0].dono; }, /não confere/], [(l) => { l[1].entradas.push(l[0].entradas[0]); }, /não é dele/], [(l) => { l[1].cartas = 1; }, /não confere/], [(l) => { l[0].volta -= COIN; }, /seu lado/], [(l) => { l[1].lacre = l[0].lacre; }, /não confere/]])
-    await assert.rejects(assinarDuelo(ana, c, d, regra, so(f), 0, lados[0]), m);
-  await assert.rejects(assinarDuelo(ana, c, d, { ...regra, aposta: 500 * COIN }, lados, 0, lados[0]), /saldo/); await assert.rejects(meuLado(ana, c, d, { ...regra, aposta: 5000 * COIN }, [[ATIVA_EM, ATAQUE]]), /insuficiente/);
-  const s = await assinarDuelo(bia, c, d, regra, lados, 1, lados[1]); s[0][100] ^= 1; await assert.rejects(fecharDuelo(ana, c, d, regra, lados, 0, lados[0], s), /assinatura/); await assert.rejects(fecharDuelo(ana, c, d, regra, lados, 0, lados[0], s.slice(1)), /assinatura/);
-  assert.equal(JSON.stringify(ana.state.chavesDeRaiz), marcas); assert.ok(lados.every((l) => l.volta >= FOLGA + regra.aposta));
+await t('o outro lado some em qualquer passo: nada do meu saldo fica preso', async () => {
+  // antes da troca de regra, 49,97 BLUN ficavam presos aqui para sempre
+  const x = await mesa(), { c, ana, bia, h } = x, r = { tipo: 'blun', cartas: 1, aposta: 6 * COIN }, livre = (w) => w.balance(c).spendable, a0 = livre(ana), b0 = livre(bia);
+  await entra(c, (await desafiar(ana, c, x.d, r, [[h, ATAQUE]], [h], TAXA)).bytes); await vazios(c, 13); assert.equal(livre(ana), a0 - TAXA - 1, 'ninguém aceitou'); await vazios(c, ESPERA); let d = await ver(c); assert.equal(d.duelos[0].como, 'ninguém aceitou');
+  await entra(c, (await desafiar(ana, c, d, r, [[h, ATAQUE]], [h], TAXA)).bytes); d = await ver(c); const q = d.duelos.find((y) => !y.fim); await entra(c, (await aceitar(bia, c, d, q, [[h + 1, ATAQUE]], [h + 1], TAXA)).bytes); await vazios(c, 13);
+  assert.equal(livre(ana), a0 - 2 * TAXA - 2); assert.equal(livre(bia), b0 - TAXA - 1); await vazios(c, 2 * ESPERA); d = await ver(c); assert.equal(d.duelos.at(-1).como, 'ninguém abriu'); for (const w of [ana, bia]) { const b = w.balance(c); assert.equal(b.aguardando + b.travado, 0); } assert.ok(d.pronta(h, d.pecas.get(h).dono, (k) => c.utxo.get(k).height), 'a carta volta pronta');
+});
+await t('antes de assinar: desafio que mudou, já aceito, meu, no fim do prazo, carta de outro, aposta miúda e saldo curto são recusados', async () => {
+  const x = await mesa(), { c, ana, bia, h } = x, r = { tipo: 'blun', cartas: 1, aposta: 6 * COIN }, marcas = (w) => JSON.stringify(w.state.chavesDeRaiz), a1 = marcas(ana), b1 = marcas(bia), D = (o, j = [[h, ATAQUE]], m = [h]) => desafiar(ana, c, x.d, { ...r, ...o }, j, m, TAXA);
+  await assert.rejects(D({ aposta: 5000 * COIN }), /insuficiente/); await assert.rejects(D({ aposta: 999_999 }), /mínima/); await assert.rejects(D({ tipo: 'carta' }), /mínima/); await assert.rejects(D({}, [[h + 1, ATAQUE]], [h + 1]), /só Blokitas suas/); await assert.rejects(D({}, [[h + 2, ATAQUE]], [h]), /Jogada inválida/); await assert.rejects(D({ cartas: 2, aposta: 6 * COIN }, [[h, REVERTE], [h + 2, REVERTE]], [h, h + 2]), /Jogada inválida/); assert.equal(marcas(ana), a1);
+  await entra(c, (await D({})).bytes); let d = await ver(c); const q = d.duelos[0], ac = (w, o = {}, j = h + 1) => aceitar(w, c, d, { ...q, ...o }, [[j, ATAQUE]], [j], TAXA);
+  await assert.rejects(ac(bia, { aposta: COIN }), /mudou/); await assert.rejects(ac(ana, {}, h + 2), /é seu/); await assert.rejects(ac(bia, { id: '0'.repeat(64) }), /não está mais aberto/); await assert.rejects(abrirJogada(ana, c, d, q, TAXA), /Não há jogada/); assert.equal(marcas(bia), b1);
+  const p = await ac(bia); assert.equal((await c.addTx(p.bytes)).status, 'aceita'); await assert.rejects(aceitar(bia, c, d, q, [[h + 3, ATAQUE]], [h + 3], TAXA), /não está mais aberto/); await entra(c); d = await ver(c); await assert.rejects(ac(bia, {}, h + 3), /não está mais aberto/); await assert.rejects(abrirJogada(ana, c, d, d.duelos[0], TAXA), /confirmar/, 'a jogada só aparece com o aceite firme');
+  const y = await mesa(); await entra(y.c, (await desafiar(y.ana, y.c, y.d, r, [[h, ATAQUE]], [h], TAXA)).bytes); await vazios(y.c, 67); d = await ver(y.c); await assert.rejects(aceitar(y.bia, y.c, d, d.duelos[0], [[h + 1, ATAQUE]], [h + 1], TAXA), /prazo/);
+});
+await t('celular perdido no meio do duelo: as 17 palavras refazem a jogada, e carteira alheia não a acha', async () => {
+  const x = await duelo({ tipo: 'carta' }, [[[2, DEFESA], [0, REVERTE]], JOGO[1]]), { c, ana, bia } = x, q = x.d.duelos[0], certa = ana.jogadaDe(q.lacres[0]); assert.ok(certa); delete ana.state.jogadas; assert.equal(ana.jogadaDe(q.lacres[0]), null);
+  assert.equal(await acharJogada(ana, q), certa); assert.equal(ana.jogadaDe(q.lacres[0]), certa); const troca = structuredClone(q); troca.lacres.reverse(); troca.sementes.reverse(); assert.equal(await acharJogada(bia, { ...troca, lados: q.lados }), null); assert.ok(FOLGA > 0);
 });
 
 // ---------- posse seguida ao vivo
