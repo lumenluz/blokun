@@ -30,7 +30,7 @@ const arena = new Arena($('palco')), golpes = new Golpes(arena), foco = new Foco
 const anima = (dur, f) => { arena.agito = true; return golpes.roda(calmo ? Math.min(dur, 120) : dur, apressado, f).then(() => { arena.agito = false; }); };
 // ---------- a mão: escolher as cartas
 let doRobo = null, mao = []; // o computador escolhe quando as suas cartas chegam à mesa, antes de você marcar as jogadas
- const olho = new IntersectionObserver((es) => es.forEach((e) => { const v = e.target, c = acha(+v.dataset.h); v.perto = e.isIntersecting; if (v.perto) c.pega().then(() => { if (v.perto && v.width < 9) pintar(c, v); }); else if (v.width > 9) { v.width = 6; v.height = 8; } }), { root: $('leque'), rootMargin: '0px 400px' });
+ const olho = new IntersectionObserver((es) => es.forEach((e) => { const v = e.target, c = acha(+v.dataset.h); v.perto = e.isIntersecting; if (v.perto && valendo && !c.arte && v.width < 9) pintar(c, v); if (v.perto) c.pega().then(() => { if (v.perto && (v.width < 9 || (valendo && c.arte))) pintar(c, v); }); else if (v.width > 9) { v.width = 6; v.height = 8; } }), { root: $('leque'), rootMargin: '0px 400px' });
 function abreMao() {
   if (valendo && minhas.length < arena.n) return avisa(L('Faltam cartas', 'Not enough cards'), L(`Este duelo pede ${arena.n}, e você tem ${minhas.length} livres agora.`, `This duel needs ${arena.n}, and you have ${minhas.length} free right now.`));
   if (estado !== 'pronto' && estado !== 'jogada') return; if (mesa && (!mesa.par || mesa.aberto || (mesa.c && mesa.outroPronto))) return; mesa?.desiste(); fx('open'); mao = []; const n = arena.n, l = $('leque'); olho.disconnect();

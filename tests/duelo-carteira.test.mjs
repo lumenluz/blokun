@@ -46,7 +46,7 @@ await t('o rival some depois de ver a minha jogada: a minha é registrada, e no 
   const q = [...M[0].donos.rodadas.duelos.values()][0]; assert.equal(q.como, 'não abriu'); assert.equal(M[0].donos.mao(x.eu[0]).length, 5);
 });
 await t('o app fecha no meio: ao voltar, a jogada sai sozinha e a dívida é paga, sem pedir senha de novo', async () => {
-  const x = await base(), { c, M } = x, js = [leve(x, [[0, ATAQUE]]), leve(x, [[1, ATAQUE]])], a = await joga(x, { tipo: 'blun', cartas: 1, aposta: 4 * COIN }, js, { some: { k: 1, quando: (p) => p.aceitou } }); await a.P[0].desisteDeEsperar(); await bloco(c); await M[1].atualizar(); for (let i = 0; i < 4; i++) { for (const m of M) { await m.atualizar(); await m.cuidar(); } await bloco(c); }
+  const x = await base(), { c, M } = x, js = [leve(x, [[0, ATAQUE]]), leve(x, [[1, ATAQUE]])], a = await joga(x, { tipo: 'blun', cartas: 1, aposta: 4 * COIN }, js, { some: { k: 1, quando: (p) => p.aceitou } }); await a.P[0].desisteDeEsperar(); M[0].jogando.clear(); M[1] = mercado(x.w[1], c); /* a arena fechou de um lado, e o app reabriu do outro */ await bloco(c); for (let i = 0; i < 4; i++) { for (const m of M) { await m.atualizar(); await m.cuidar(); } await bloco(c); }
   await M[0].atualizar(); assert.equal([...M[0].donos.rodadas.duelos.values()][0].como, 'pago'); assert.equal(await M[0].cuidar(), 0, 'nada repetido');
 });
 await t('o rival some antes do aceite: nada muda de mão, e as cartas voltam em 12 blocos', async () => {
