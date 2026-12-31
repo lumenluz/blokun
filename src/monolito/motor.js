@@ -30,9 +30,10 @@ const Escultura = (() => {
   const CUNHOS = [['Aço', 'STEEL', 1, [.62, .68, .74], 3], ['Bronze', 'BRONZE', 2, [.86, .5, .29], 5], ['Prata', 'SILVER', 5, [.93, .95, 1], 8], ['Ouro', 'GOLD', 20, [1, .74, .3], 12], ['Platina', 'PLATINUM', 100, [.66, .93, 1], 17], ['Plasma', 'PLASMA', 1000, [1, .42, .95], 24]];
   const cunho = (forca) => { let i = CUNHOS.length - 1; while (i && forca < CUNHOS[i][2]) i--; const [nome, en, de, metal, voltas] = CUNHOS[i], ate = CUNHOS[i + 1]?.[2]; return { i, nome, en, de, metal, voltas, umEm: 1 / (1 / de - (ate ? 1 / ate : 0)) }; };
   const VS = '#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}';
-  const FS = (fam) => `#version 300 es
+  const FS = (fam, miniatura) => `#version 300 es
 precision highp float;precision highp int;
 #define FAM ${fam}
+#define MINIATURA ${Number(miniatura)}
 #define GANHO ${['.75','1.5','.5','1.6','.8','1.1','.75','.42','.34','.5','.55','.6'][fam]}
 uniform vec2 R;uniform vec2 O;uniform float P[16];uniform vec2 G;uniform vec3 LZ,TN,LL,MT;uniform int AA,ZE;uniform float AB;out vec4 o;
 const float PI=3.14159265;
@@ -137,6 +138,7 @@ vec3 mapa(vec3 p){bool cheia=AB>.999;float k=cheia?1.:smoothstep(.22,.95,AB),z=c
  vec3 id=clamp(floor(p/(.62*gp)+.5),-1.,1.),q=p-id*.62*gp;float a=ab*(1.7+dot(id,vec3(.9,1.7,2.3)));q.xy*=rot(a);q.yz*=rot(a*.7);
  float t=.285*(1.-smoothstep(.30,.98,AB));if(t>.004){float c=(cx(q,vec3(t))-.018*(1.-ab))*.82;v.y=min(v.y,c);}}
  return v;}
+#if !MINIATURA
 vec3 ceu(vec3 d){vec3 c=vec3(.010,.012,.017)+vec3(.02,.025,.034)*smoothstep(-.4,1.,d.y);
  float t=smoothstep(.80,.86,d.y)*smoothstep(.75,.6,abs(d.x));c+=vec3(.95,1.,1.06)*3.2*t*(.25+.75*smoothstep(-.6,.6,d.x))*(.72+.28*smoothstep(.25,.4,abs(fract(d.x*7.)-.5)));
  float e=smoothstep(.72,.80,-d.x)*smoothstep(.62,.5,abs(d.y-.1));c+=mix(LL,vec3(1),.16*smoothstep(.0,.5,d.y))*3.*e*smoothstep(-.5,.55,d.y)*(.7+.3*smoothstep(.2,.36,abs(fract(d.y*9.)-.5)));float r=smoothstep(.70,.78,d.x)*smoothstep(.55,.45,abs(d.y));c+=mix(LZ,vec3(1,.9,.75),.45)*2.9*r*smoothstep(.55,-.5,d.y);
@@ -144,7 +146,30 @@ vec3 ceu(vec3 d){vec3 c=vec3(.010,.012,.017)+vec3(.02,.025,.034)*smoothstep(-.4,
 vec3 filme(float ct,vec3 p){float e=1.2+P[13]*2.6+.35*sin(p.y*2.3+P[13]*9.)+.25*sin(p.x*1.9);vec3 c=.5+.5*cos(6.2832*(e*sqrt(1.-.55*(1.-ct*ct))*vec3(1.,1.19,1.43)));return mix(vec3(1),c*1.5,.28+.62*P[12]);}
 // veios: linhas de luz gravadas no vidro, curvas de nível de um campo ondulado
 float veio(vec3 p){vec3 q=p*(2.2+P[13]*2.4)+P[12]*9.;float f=(sin(q.x+sin(q.y*1.3))+sin(q.y+sin(q.z*1.2))+sin(q.z+sin(q.x*1.1)))*1.6;float d=abs(fract(f)-.5);return smoothstep(.075,.0,d);}
+#endif
 vec3 nor(vec3 p,bool vidro){vec3 s=vec3(0);for(int i=ZE;i<4;i++){vec3 e=(vec3(float(((i+3)>>1)&1),float((i>>1)&1),float(i&1))*2.-1.)*.0009,v=mapa(p+e);s+=e*(vidro?v.x:v.y);}return normalize(s);}
+#if MINIATURA
+// A mesma escultura, com uma única superfície por raio. A refração fica para o desenho grande.
+vec3 traco(vec3 ro,vec3 rd){
+ float centro=-dot(ro,rd),dentro=4.-dot(ro,ro)+centro*centro;
+ if(dentro<0.)return vec3(0.);
+ float t=centro-sqrt(dentro),fim=centro+sqrt(dentro),brilho=0.;
+ for(int i=0;i<160&&t<fim;i++){
+  vec3 p=ro+rd*t,m=mapa(p);
+  float d=min(m.x,min(m.y,m.z));
+  if(d<.004){
+   if(m.z<=min(m.x,m.y))return LZ*(.65+.25*brilho);
+   bool vidro=m.x<m.y;
+   vec3 n=nor(p,vidro),material=vidro?TN:MT;
+   float luz=max(0.,dot(n,normalize(vec3(.45,.8,.62)))),borda=1.-abs(dot(n,rd));
+   return material*(.075+.36*luz)+LZ*(.14*borda*borda+.07*brilho);
+  }
+  brilho=max(brilho,exp(-17.*max(m.z,0.)));
+  t+=max(.0028,d*.9);
+ }
+ return LZ*brilho*.025;
+}
+#else
 vec3 traco(vec3 ro,vec3 rd){vec3 c=vec3(0),T=vec3(1);float t=0.;bool in_=false;vec3 br=vec3(0),un=vec3(0);int ev=0;
  for(int i=0;i<330;i++){vec3 p=ro+rd*t;float rr=length(p);if(rr>1.95&&dot(p,rd)>0.)break;if(rr>2.){t+=rr-1.94;continue;}
   vec3 m=mapa(p);float dg=in_?-m.x:m.x;float d=min(min(max(dg,0.),m.y),max(m.z,.0025));
@@ -166,6 +191,7 @@ vec3 traco(vec3 ro,vec3 rd){vec3 c=vec3(0),T=vec3(1);float t=0.;bool in_=false;v
   if(in_)T*=exp(-(1.-TN)*d*2.2-d*.25);
   t+=max(d*.92,.0012);}
  vec3 f=vec3(0);if(ev>1){vec3 a=un*.075;f=vec3(ceu(normalize(rd+a)).r,ceu(rd).g,ceu(normalize(rd-a)).b)*.30;}return c+br+T*f;}
+#endif
 float hh(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.5);return fract(p.x*p.y);}
 // poeira de luz ao fundo
 vec3 poeira(vec2 u){vec3 c=vec3(0);for(int k=0;k<2;k++){float e=9.+float(k)*8.;vec2 q=u*e+float(k)*7.+P[15]*31.,i=floor(q),f=fract(q)-.5;float a=hh(i);if(a>.94){vec2 o=(vec2(hh(i+3.1),hh(i+7.7))-.5)*.6;float d=length(f-o);c+=mix(LZ,vec3(1),.35)*(.0002+.0011*hh(i+1.7)*hh(i+5.3))/(d*d+.0007)*smoothstep(.42,.1,d);}}return c*smoothstep(.45,1.05,length(u))*smoothstep(1.35,.95,length(u));}
@@ -203,13 +229,14 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
     return gl;
   }
   /** Cada família é um programa da placa. Montar um leva tempo: ele é pedido, e só se pergunta o resultado quando está pronto. */
-  async function programa(f) {
-    if (progs[f]) return progs[f];
+  async function programa(f, miniatura) {
+    const chave = miniatura ? f + FORMAS.length : f;
+    if (progs[chave]) return progs[chave];
     const p = gl.createProgram();
     if (!p) throw erroGPU('WebGL 2: a placa não criou o programa de desenho.');
     const partes = [];
     try {
-      for (const [tipo, fonte] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f)]]) {
+      for (const [tipo, fonte] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(f, miniatura)]]) {
         const shader = gl.createShader(tipo);
         if (!shader) throw erroGPU('WebGL 2: a placa não criou o shader.');
         partes.push(shader); gl.shaderSource(shader, fonte); gl.compileShader(shader); gl.attachShader(p, shader);
@@ -226,16 +253,19 @@ void main(){vec3 s=vec3(0);for(int i=0;i<AA*AA;i++){vec2 j=(vec2(i%AA,i/AA)+.5)/
         throw erroGPU('WebGL 2: falha ao preparar ' + FAMILIAS[f] + (logs.length ? ' · ' + logs.join(' ') : '.'), 'BLOKITA_FORMA');
       }
       const u = {}; for (const n of ['R', 'O', 'P', 'G', 'LZ', 'TN', 'LL', 'MT', 'AA', 'AB']) u[n] = gl.getUniformLocation(p, n);
-      return progs[f] = { p, u };
+      return progs[chave] = { p, u };
     } catch (erro) { gl.deleteProgram(p); throw erro; }
     finally { for (const h of partes) gl.deleteShader(h); }
   }
   /** Desenha e devolve o canvas do motor. `faixas: 1` é de uma vez, para o que se move agora. Senão vai em faixas de uns 8 ms com
    *  descanso entre elas (`folga`: quanto descansa para cada parte de trabalho), porque o navegador inteiro divide a mesma placa. */
-  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, abre = 1, faixas = 2, folga = 1.5, parar = () => false } = {}) {
-    motor(); const { p, u } = await programa(e.familia);
+  async function desenhar(e, L, A = L, { aa = 2, giro = 0, sobe = 0, abre = 1, faixas = 2, folga = 1.5, parar = () => false, miniatura = false } = {}) {
+    if (parar()) return null;
+    motor(); const { p, u } = await programa(e.familia, miniatura);
+    if (parar()) return null;
     // Quanto demora só a resposta, sem desenho nenhum: é descontado, senão um aparelho rápido pareceria lento.
-    if (atraso === null) { atraso = 1e3; for (let i = 0; i < 4; i++) { const t = performance.now(); await terminar(); atraso = Math.min(atraso, performance.now() - t); } } if (cv.width !== L || cv.height !== A) { cv.width = L; cv.height = A; }
+    if (faixas !== 1 && atraso === null) { atraso = 1e3; for (let i = 0; i < 4; i++) { const t = performance.now(); await terminar(); atraso = Math.min(atraso, performance.now() - t); } }
+    if (cv.width !== L || cv.height !== A) { cv.width = L; cv.height = A; }
     gl.viewport(0, 0, L, A); gl.useProgram(p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.uniform2f(u.R, L, A); gl.uniform2f(u.O, 0, 0); gl.uniform1fv(u.P, new Float32Array(e.p)); gl.uniform2f(u.G, Math.max(-1.3, Math.min(1.3, e.giro[0] + sobe)), e.giro[1] + giro);
     gl.uniform3fv(u.LZ, e.luz); gl.uniform3fv(u.TN, e.vidro); gl.uniform3fv(u.LL, e.lado); gl.uniform3fv(u.MT, e.metal || [1, .89, .73]); gl.uniform1i(u.AA, aa); gl.uniform1f(u.AB, abre);
