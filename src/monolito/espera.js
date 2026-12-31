@@ -2,107 +2,29 @@
 {
 const $ = (i) => document.getElementById(i), calmo = matchMedia('(prefers-reduced-motion:reduce)').matches, espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const pt = (v) => Math.round(v).toLocaleString(X.local), por = (t, o) => t.replace(/\{(\w+)\}/g, (_, k) => o[k]);
-const METAIS = Escultura.CUNHOS.map(([, , , m]) => m.map((v) => Math.round(v * 255)));
-const naCarteira = location.hash === '#carteira', movel = matchMedia('(max-width: 900px)').matches;
-let sorteio = Math.floor(Math.random() * 1e6), aba = 'nasceram', altura = ALTURA, estimada = false;
-/** Uma silhueta: a forma é de verdade, os números são sorteados aqui e não pertencem a bloco nenhum. */
-const previa = async (f) => { const e = Escultura.ler(await Monolito.sha(new TextEncoder().encode('previa ' + sorteio++)), f); e.metal = [.5, .54, .6]; return e; };
+const METAIS = X.cunhos.map(([, m]) => m.map((v) => Math.round(v * 255)));
+let aba = 'nasceram', altura = ALTURA, estimada = false;
+const ORDEM = X.chances.map((_, i) => i).sort((a, b) => X.chances[a] - X.chances[b]);
 
-// Prateleira primeiro. Os selos são decoração do espaço enquanto a peça real ainda está sendo desenhada.
-const sombra = $('sombra'), clara = $('clara'), palco = $('palco');
-let naTela = false, mouse = null, animando = false, gpuIndisponivel = false, primeiroDesenho = false;
-const fila = [], prontas = new Map(), falhas = new Set(), tamanho = movel ? 72 : 128;
-let adiarAte = 0;
-const rolando = () => performance.now() < adiarAte;
-document.addEventListener('scroll', () => { adiarAte = performance.now() + 150; }, { capture: true, passive: true });
-const ORDEM = Escultura.FORMAS.map((_, i) => i).sort((a, b) => Escultura.FORMAS[a][1] - Escultura.FORMAS[b][1]);
-function copia(c, m) {
-  c.width = m.width; c.height = m.height;
-  const x = c.getContext('2d');
-  if (!x) throw new Error('O navegador não conseguiu abrir a tela 2D da prévia.');
-  x.drawImage(m, 0, 0);
-}
-const enfileira = (el) => { if (!el.pronto && !fila.includes(el)) fila.push(el); };
-const vista = new IntersectionObserver((l) => {
-  for (const x of l) {
-    if (x.target === $('cena')) { naTela = x.isIntersecting; animaLuz(); continue; }
-    const el = x.target; el.visivel = x.isIntersecting; if (el.visivel) enfileira(el);
-  }
-}, { rootMargin: '100px' });
-
-function falhaDaArte(erro, forma) {
-  console.warn('[Blokun Art]', erro.message || erro);
-  // Uma falha de compilação vale só para aquela forma. Se o contexto caiu, para de pedir desenhos.
-  if (erro.code === 'BLOKITA_FORMA') falhas.add(forma);
-  else gpuIndisponivel = true;
-  const aviso = $('arte-indisponivel');
-  aviso.textContent = gpuIndisponivel ? X.sem3d : X.algumasSem3d;
-  aviso.hidden = false;
-}
-
-function mostraNoPalco(m, e) {
-  copia(sombra, m); copia(clara, m);
-  $('cena').style.setProperty('--luz', e.luz.map((v) => Math.round(255 * Math.min(1, v) ** .7)).join());
-  palco.classList.remove('troca'); animaLuz();
-}
-
-async function acende(f) {
-  const e = await previa(f), rapido = Escultura.veloz();
-  const lado = Math.round(Math.max(192, Math.min(640, Math.sqrt(950 * (rapido || 120)))));
-  const m = await Escultura.desenhar(e, lado, lado, {
-    aa: 1, giro: Math.random() * .8 - .4, parar: () => document.hidden || rolando() || !naTela || fila.some(el => el.visivel),
-  });
-  if (m) mostraNoPalco(m, e);
-}
-
-let x = .5, y = .4;
-function passa(t) {
-  if (calmo || movel || naCarteira || !naTela || document.hidden || gpuIndisponivel) { animando = false; return; }
-  const [a, b] = mouse ?? [.5 + .3 * Math.sin(t / 2900), .5 + .27 * Math.sin(t / 1900 + 1)];
-  x += (a - x) * .06; y += (b - y) * .06;
-  clara.style.setProperty('--x', (x * 100).toFixed(1) + '%'); clara.style.setProperty('--y', (y * 100).toFixed(1) + '%');
-  requestAnimationFrame(passa);
-}
-function animaLuz() {
-  if (!animando && !calmo && !movel && !naCarteira && naTela && !document.hidden && !gpuIndisponivel && !palco.classList.contains('troca')) {
-    animando = true; requestAnimationFrame(passa);
-  }
-}
-document.addEventListener('visibilitychange', animaLuz);
-palco.addEventListener('pointermove', (v) => { if (v.pointerType !== 'mouse') return; const r = palco.getBoundingClientRect(); mouse = [(v.clientX - r.left) / r.width, (v.clientY - r.top) / r.height]; });
-palco.addEventListener('pointerleave', () => { mouse = null; });
-
-async function desenhaUma(el) {
-  if (falhas.has(el.f)) { el.pronto = true; return; }
-  let guardada = prontas.get(el.f);
-  if (!guardada) {
-    const e = await previa(el.f);
-    const m = await Escultura.desenhar(e, tamanho, tamanho, { aa: 1, parar: () => document.hidden || rolando() || !el.visivel });
-    if (!m) { if (el.visivel) enfileira(el); return; }
-    const c = document.createElement('canvas'); copia(c, m); guardada = { c, e }; prontas.set(el.f, guardada);
-  }
-  copia(el.querySelector('canvas'), guardada.c);
-  el.pronto = true; el.classList.add('acesa');
-  if (!primeiroDesenho && el.classList.contains('pv')) {
-    primeiroDesenho = true;
-    // Em telas estreitas o palco usa o mesmo desenho. A prateleira não compete com um segundo desenho maior.
-    if (movel && !naCarteira) mostraNoPalco(guardada.c, guardada.e);
-  }
-}
-
+// As prévias já vêm desenhadas: saíram do mesmo motor das peças, com números sorteados, e não pertencem a bloco nenhum.
+// Assim a espera não usa a placa de vídeo. O cálculo na hora fica para as Blokitas que nascerem.
 function lugar(f, classe, legenda) {
-  const el = document.createElement('div'); el.className = classe; el.f = f;
-  el.style.setProperty('--selo-giro', (f * 11 - 22) + 'deg');
-  el.innerHTML = '<div class="vidro-previa"><canvas width="1" height="1" aria-hidden="true"></canvas><i class="selo-previa" aria-hidden="true"></i></div>' + legenda;
-  return el;
+  const el = document.createElement('div'), i = new Image(320, 320); el.className = classe; el.f = f; i.alt = ''; i.decoding = 'async'; if (classe === 'pc') i.loading = 'lazy'; i.src = `/previas/${f}.webp`; el.innerHTML = legenda; el.prepend(i); return el;
 }
-for (const f of ORDEM) { const el = lugar(f, 'pv', '<b></b>'); $('prateleira').append(el); vista.observe(el); }
-for (const f of ORDEM) {
-  const chance = 10000 / Escultura.FORMAS[f][1];
-  const el = lugar(f, 'pc', `<b>${X.formas[f]}</b><span>${por(X.umEm, { n: chance.toLocaleString(X.local, { maximumFractionDigits: chance < 10 ? 1 : 0 }) })}</span>`);
-  $('formas').append(el); vista.observe(el);
+for (const f of ORDEM) $('prateleira').append(lugar(f, 'pv', '<b></b>'));
+for (const f of ORDEM) { const chance = 10000 / X.chances[f]; $('formas').append(lugar(f, 'pc', `<b>${X.formas[f]}</b><span>${por(X.umEm, { n: chance.toLocaleString(X.local, { maximumFractionDigits: chance < 10 ? 1 : 0 }) })}</span>`)); }
+
+// O palco: uma peça no escuro e a luz passando por ela. Troca a cada 9 s, só depois que a próxima imagem chegou.
+const palco = $('palco'), sombra = $('sombra'), clara = $('clara'), roda = ORDEM.filter((f) => ![0, 11].includes(f)); let vez = Math.floor(Math.random() * roda.length), naTela = true, trocando = false;
+async function troca() {
+  if (trocando || !naTela || document.hidden) return; trocando = true; const f = roda[vez++ % roda.length], src = `/previas/${f}-g.webp`, i = new Image(); i.src = src;
+  try { await i.decode(); palco.classList.add('troca'); await espera(sombra.src ? 700 : 0); sombra.src = clara.src = src; $('cena').style.setProperty('--luz', X.luzes[f].join()); palco.classList.remove('troca'); } catch { /* sem rede: fica a atual */ } finally { trocando = false; }
 }
-$('cunhos').append(...METAIS.map((c, i) => { const el = document.createElement('div'), de = Escultura.CUNHOS[i][2]; el.className = 'mt'; el.innerHTML = `<i style="background:${i === 5 ? 'linear-gradient(120deg,#7df3ff,#7a5cff,#ff6be0,#ffc46b)' : `linear-gradient(120deg,rgb(${c}),#1b1d22 48%,rgb(${c}))`}"></i><b>${X.metais[i]}</b><span>${de === 1 ? X.ate2 : por(X.maisForte, { n: pt(de) })}</span>`; return el; }).reverse());
+new IntersectionObserver((l) => { naTela = l.at(-1).isIntersecting; palco.classList.toggle('parada', !naTela); }).observe($('cena')); void troca(); if (!calmo) setInterval(troca, 9000);
+palco.addEventListener('pointermove', (v) => { if (v.pointerType !== 'mouse') return; const r = palco.getBoundingClientRect(); palco.classList.add('mao'); clara.style.setProperty('--x', ((v.clientX - r.left) / r.width * 100).toFixed(1) + '%'); clara.style.setProperty('--y', ((v.clientY - r.top) / r.height * 100).toFixed(1) + '%'); });
+palco.addEventListener('pointerleave', () => palco.classList.remove('mao'));
+
+$('cunhos').append(...METAIS.map((c, i) => { const el = document.createElement('div'), de = X.cunhos[i][0]; el.className = 'mt'; el.innerHTML = `<i style="background:${i === 5 ? 'linear-gradient(120deg,#7df3ff,#7a5cff,#ff6be0,#ffc46b)' : `linear-gradient(120deg,rgb(${c}),#1b1d22 48%,rgb(${c}))`}"></i><b>${X.metais[i]}</b><span>${de === 1 ? X.ate2 : por(X.maisForte, { n: pt(de) })}</span>`; return el; }).reverse());
 
 // ---------- as três abas: a mesma sala, cada uma dizendo o que vai acontecer ali
 function mostra(k) {
@@ -133,28 +55,9 @@ function vivo() {
   ligar();
 }
 
-(async () => {
-  if (window.parent !== window) document.documentElement.classList.add('dentro');
-  if (naCarteira) document.documentElement.classList.add('carteira');
-  vista.observe($('cena')); mostra(({ '#venda': 'venda', '#minhas': 'minhas' })[location.hash] ?? 'nasceram');
-  // A contagem aparece com a altura da rede. Sem resposta, usa uma estimativa: um bloco a cada 10 minutos desde a publicação.
-  setTimeout(() => { if (altura === ALTURA) { altura += Math.max(0, Math.floor((Date.now() / 1000 - DESDE) / 600)); estimada = true; mostraConta(); } }, 7000);
-  try { if (!naCarteira) vivo(); } catch { /* sem rede, vale a altura da publicação */ }
-
-  const roda = ORDEM.filter((f) => ![0, 11].includes(f));
-  let i = Math.floor(Math.random() * roda.length), troca = 0;
-  while (!gpuIndisponivel) {
-    if (!document.hidden && !rolando()) {
-      const el = fila.shift();
-      if (el?.visivel && !el.pronto) {
-        try { await desenhaUma(el); } catch (erro) { el.pronto = true; falhaDaArte(erro, el.f); }
-      } else if (!el && primeiroDesenho && !movel && !naCarteira && naTela && performance.now() >= troca) {
-        const forma = roda[i++ % roda.length];
-        if (!falhas.has(forma)) try { await acende(forma); } catch (erro) { falhaDaArte(erro, forma); }
-        troca = performance.now() + (calmo ? 1e9 : 9000);
-      }
-    }
-    await espera(fila.length && !document.hidden && !rolando() ? 0 : 120);
-  }
-})();
+if (window.parent !== window) document.documentElement.classList.add('dentro');
+mostra(({ '#venda': 'venda', '#minhas': 'minhas' })[location.hash] ?? 'nasceram');
+// A contagem aparece com a altura da rede. Sem resposta, usa uma estimativa: um bloco a cada 10 minutos desde a publicação.
+setTimeout(() => { if (altura === ALTURA) { altura += Math.max(0, Math.floor((Date.now() / 1000 - DESDE) / 600)); estimada = true; mostraConta(); } }, 7000);
+try { vivo(); } catch { /* sem rede, vale a altura da publicação */ }
 }

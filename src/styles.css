@@ -1158,7 +1158,8 @@ body.single-return .top .net{font-size:10px}
 .wallet-main-tabs[hidden], .wallet-blokitas[hidden] { display: none; }
 .wallet-main-tabs .wallet-tab { min-height: 44px; font-size: 14px; }
 .wallet-blokitas { display: grid; gap: 10px; text-align: center; padding-bottom: 6px; }
-.wallet-blokitas-quadro { width: 100%; aspect-ratio: 3 / 2.02; border: 0; background: transparent; color-scheme: dark; pointer-events: none; }
+.wallet-blokitas-vagas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wallet-blokitas-vagas img { display: block; width: 100%; height: auto; aspect-ratio: 1; border: 1px dashed #ffffff26; border-radius: 16px; background: #0a0b0f; filter: grayscale(.45) brightness(.72); }
 .wallet-blokitas b { font: 500 17px var(--sans); margin-top: 4px; }
 .wallet-blokitas p { margin: 0 auto 4px; max-width: 30ch; color: var(--dim); font-size: 14px; line-height: 1.45; }
 .wallet-blokitas .wallet-menu-action { justify-content: center; }

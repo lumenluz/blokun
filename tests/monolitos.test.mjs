@@ -56,8 +56,10 @@ for (const cod of ['pt', 'en']) {
 for (const cod of ['pt', 'en']) {
   const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]; assert.equal(prog.length, 1);
   assert.ok(csp.includes(`script-src 'sha256-${createHash('sha256').update(prog[0][1]).digest('base64')}';`) && csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(prog[0][1].includes('MARCOS=[3200,3488]'));
-  assert.ok(!/CADEIA=|blk1|localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1])); assert.ok(!/<img|\.webp|\.png\)/.test(html.slice(html.indexOf('<body')))); assert.ok(Buffer.byteLength(html) < 90_000);
+  assert.ok(!/CADEIA=|blk1|localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1])); assert.ok(!/webgl/i.test(prog[0][1]), 'a espera não usa a placa de vídeo'); assert.ok(Buffer.byteLength(html) < 60_000);
 }
+// as prévias da espera são as únicas prontas: doze pequenas, que juntas pesam menos que uma foto. A peça que nasce continua calculada.
+let leves = 0; for (let f = 0; f < 12; f++) { leves += arquivos.get(`previas/${f}.webp`).length; assert.ok(arquivos.get(`previas/${f}-g.webp`).length < 60_000); } assert.ok(leves < 130_000, `${leves} bytes`);
 const app = readFileSync(new URL('../src/ui/universe.js', import.meta.url), 'utf8');
 assert.ok(app.includes("sandbox:'allow-scripts'") && !app.includes('allow-same-origin'), 'dentro do app, a exposição fica isolada da carteira');
-console.log('  ✓ páginas em português e inglês, isoladas da carteira e sem imagem pronta');
+console.log('  ✓ páginas em português e inglês, isoladas da carteira; peça que nasce nunca é imagem pronta');
