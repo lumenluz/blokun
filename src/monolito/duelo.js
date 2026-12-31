@@ -21,10 +21,20 @@ export function preparo(w, chain, donos, eu, taxa) {
   const miuda = (u) => u.value <= 5 * FICHA, vem = novas.filter(miuda), boas = prontas.filter(serve); // moeda grande também serve, mas prenderia o troco dela: só quando não há ficha
   return { fichas: boas.filter(miuda).length, grandes: boas.filter((u) => !miuda(u)).length, vindo: vem.length, faltam: vem.length ? Math.max(1, Math.min(...vem.map((u) => u.height)) + 12 - 1 - chain.height) : 0, saldo: prontas.reduce((s, u) => s + u.value, 0) };
 }
+/** Em quantas partes o saldo se divide junto com as fichas, e o menor tamanho de cada uma. Decisão do Batista em 31/12/2026. */
+export const PARTES = 8;
+const PARTE = 1e8;
+/**
+ * Parte um valor em moedas iguais, sem perder nem criar 1 kostab. Quem perde uma aposta paga com uma delas, e só o troco dessa
+ * espera 12 blocos: com uma moeda só, o saldo inteiro esperaria.
+ */
+export function repartir(valor, partes = PARTES) { const n = Math.max(1, Math.min(partes, Math.floor(valor / PARTE))), base = Math.floor(valor / n); return valor ? Array.from({ length: n }, (_, i) => base + (i < valor % n ? 1 : 0)) : []; }
 /** Separa as fichas. Devolve null quando não há saldo de Endereço Raiz para isso. */
 export async function separarFichas(w, chain, donos, raiz, quantas, taxa) {
-  const para = { type: raiz.tipo, addr: fromHex(raiz.addr) }, falta = quantas * FICHA + taxa; let j; try { j = juntar(saldoDeRaiz(w, chain, donos).filter((u) => u.value >= 2 * FICHA), falta); } catch { return null; }
-  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(j.lista.map((u) => entrada(u.key, u.chave)), [...Array.from({ length: quantas }, () => ({ value: FICHA, ...para })), ...(j.troco ? [{ value: j.troco, ...para }] : [])]));
+  const para = { type: raiz.tipo, addr: fromHex(raiz.addr) }, falta = quantas * FICHA + taxa, moedas = saldoDeRaiz(w, chain, donos).filter((u) => u.value >= 2 * FICHA), divide = moedas.filter((u) => u.value > 5 * FICHA).length < PARTES;
+  // a menor moeda que rende as partes todas: as maiores continuam livres enquanto esta amadurece
+  const boa = divide && moedas.filter((u) => u.value >= falta + PARTES * PARTE).sort((a, b) => a.value - b.value)[0]; let j; try { j = boa ? { lista: [boa], troco: boa.value - falta } : juntar(moedas, falta); } catch { return null; }
+  const troco = divide ? repartir(j.troco) : j.troco ? [j.troco] : [], { tx, txidHex } = await w.assinarJunto(chain, pagamento(j.lista.map((u) => entrada(u.key, u.chave)), [...Array.from({ length: quantas }, () => ({ value: FICHA, ...para })), ...troco.map((value) => ({ value, ...para }))]));
   return guardar(w, tx, txidHex, { amount: 0, to: raiz.addr, fee: taxa });
 }
 /** Quem só tem saldo em endereços comuns passa primeiro um pouco para o Endereço Raiz. */
