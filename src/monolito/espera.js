@@ -17,10 +17,12 @@ for (const f of ORDEM) { const chance = 10000 / X.chances[f]; $('formas').append
 // O palco: uma peça no escuro e a luz passando por ela. Troca a cada 9 s, só depois que a próxima imagem chegou.
 const palco = $('palco'), sombra = $('sombra'), clara = $('clara'), roda = ORDEM.filter((f) => ![0, 11].includes(f)); let vez = Math.floor(Math.random() * roda.length), naTela = true, trocando = false;
 async function troca() {
-  if (trocando || !naTela || document.hidden) return; trocando = true; const f = roda[vez++ % roda.length], src = `/previas/${f}-g.webp`, i = new Image(); i.src = src;
-  try { await i.decode(); palco.classList.add('troca'); await espera(sombra.src ? 700 : 0); sombra.src = clara.src = src; $('cena').style.setProperty('--luz', X.luzes[f].join()); palco.classList.remove('troca'); } catch { /* sem rede: fica a atual */ } finally { trocando = false; }
+  // a primeira vem sempre, mesmo com a página ainda escondida: senão o palco ficaria vazio até a próxima troca
+  if (trocando || sombra.src && (!naTela || document.hidden)) return; trocando = true; const f = roda[vez++ % roda.length], src = `/previas/${f}-g.webp`, i = new Image();
+  try { await new Promise((ok, nao) => { i.onload = ok; i.onerror = nao; i.src = src; }); palco.classList.add('troca'); await espera(sombra.src ? 700 : 0); sombra.src = clara.src = src; $('cena').style.setProperty('--luz', X.luzes[f].join()); palco.classList.remove('troca'); } catch { /* sem rede: fica a atual */ } finally { trocando = false; }
 }
 new IntersectionObserver((l) => { naTela = l.at(-1).isIntersecting; palco.classList.toggle('parada', !naTela); }).observe($('cena')); void troca(); if (!calmo) setInterval(troca, 9000);
+document.addEventListener('visibilitychange', () => { if (!sombra.src) void troca(); });
 palco.addEventListener('pointermove', (v) => { if (v.pointerType !== 'mouse') return; const r = palco.getBoundingClientRect(); palco.classList.add('mao'); clara.style.setProperty('--x', ((v.clientX - r.left) / r.width * 100).toFixed(1) + '%'); clara.style.setProperty('--y', ((v.clientY - r.top) / r.height * 100).toFixed(1) + '%'); });
 palco.addEventListener('pointerleave', () => palco.classList.remove('mao'));
 
