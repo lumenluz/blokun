@@ -23,11 +23,13 @@ const geometry={
  radio:'M30 22H34L43 58H37L34 45H30L27 58H21Z M29 13A3 3 0 1 0 35 13A3 3 0 1 0 29 13Z M20 4Q8 13 20 24L24 20Q16 13 24 8Z M44 4Q56 13 44 24L40 20Q48 13 40 8Z M12 0Q-4 13 12 31L16 27Q3 13 16 4Z M52 0Q68 13 52 31L48 27Q61 13 48 4Z',
  stats:'M9 42H19V55H9Z M27 26H37V55H27Z M45 9H55V55H45Z',
  pool:'M20 6L31 12V25L20 31L9 25V12Z M44 6L55 12V25L44 31L33 25V12Z M32 33L43 39V52L32 58L21 52V39Z',
+ gem:'M18 8H46L59 25L32 59L5 25Z',
+ cards:'M8 17L27 11L31 24V50L20 54Z M33 8H57V56H33Z M45 20L37 32L45 44L53 32Z',
  terminal:'M6 10H58V54H6Z M12 18V48H52V18Z M17 23L28 32L17 41L13 37L20 32L13 27Z M31 37H46V43H31Z'
 };
 export function materialIcon(name,size=40){
  const id='lm-metal-'+(++serial),path=geometry[name]||geometry.menu;
- const facets=name==='mine'?`<path d="M32 5L56 18L32 32L8 18Z" fill="#e2d6be"/><path d="M8 18L32 32V59L8 45Z" fill="#7b7466"/><path d="M32 32L56 18V45L32 59Z" fill="#423f39"/><path d="M32 5L43 19L32 25L21 19Z" fill="#faf2dd" opacity=".55"/><path d="M32 32L56 18L50 35L32 46Z" fill="#b5a58a" opacity=".55"/>` : '';
+ const facets=name==='gem'?`<path d="M18 8L23 25H5Z" fill="#a89d88"/><path d="M18 8H46L41 25H23Z" fill="#f0e6cf"/><path d="M46 8L59 25H41Z" fill="#8a8070"/><path d="M5 25H23L32 59Z" fill="#6d6659"/><path d="M23 25H41L32 59Z" fill="#c9bda3"/><path d="M41 25H59L32 59Z" fill="#4b4740"/>`:name==='mine'?`<path d="M32 5L56 18L32 32L8 18Z" fill="#e2d6be"/><path d="M8 18L32 32V59L8 45Z" fill="#7b7466"/><path d="M32 32L56 18V45L32 59Z" fill="#423f39"/><path d="M32 5L43 19L32 25L21 19Z" fill="#faf2dd" opacity=".55"/><path d="M32 32L56 18L50 35L32 46Z" fill="#b5a58a" opacity=".55"/>` : '';
  const shape=name==='receive'?'rotate(180 32 32)':'';
  const el=document.createElement('span');el.className='material-glyph';el.setAttribute('aria-hidden','true');
  el.innerHTML=`<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false"><defs>

@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { language, t } from './i18n.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon, toast, downloadBlob, copyText } from './dom.js';
 import { addressToText } from '../core/address.js';
@@ -7,6 +7,9 @@ import { projectAddressesPanel, projectRecipients } from './project-addresses.js
 import { toHex } from '../core/bytes.js';
 import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
+import { blokitasPanel } from './blokitas.js';
+import { ligaBluncard } from './bluncard-moldura.js';
+import { ligaValendo } from './arena-valendo.js';
 import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
 import { desenharMarca } from './brand-hero.js';
@@ -194,7 +197,31 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const faltaHistorico=!s.cadeia.ponta&&s.relay.historicoVisto>0;
     poolEl.status.textContent=!s.relay.conectado?'Conectando…':!s.pronta||faltaHistorico?'Sincronizando…':ativo?`Minerando na pool${s.relay.recusadas?` · ${number(s.relay.recusadas)} recusadas`:''}`:'Pronta.';
   }
-  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn);
+  // ---------- Exposição: página própria do site, aberta por cima do app. Num quadro isolado (sandbox sem mesma origem):
+  // ela não enxerga a carteira, e a mineração continua por baixo.
+  const expoLigada=chain.net.id==='blokun-1'&&/^https?:$/.test(location.protocol);
+  let expo=null;
+  const fechaExpo=()=>{if(!expo)return;const {janela,botao,solta,volta}=expo;expo=null;solta?.();janela.remove();botao.setAttribute('aria-expanded','false');if(volta)volta();else botao.focus({preventScroll:true});};
+  function abreExpo(botao,nome,textoFechar,pt,en,liga,volta=null){
+    if(expo)return;
+    closeWallet();togglePool(false);
+    const quadro=h('iframe',{class:'expo-quadro',title:nome,src:language().startsWith('pt')?pt:en,sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
+    const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t(textoFechar),onclick:fechaExpo},materialIcon('close',22));
+    const janela=h('section',{class:'universe-expo'+(liga?' expo-jogo':''),role:'dialog','aria-modal':'true','aria-label':nome,onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();fechaExpo();}}},quadro,fechar);
+    expo={janela,botao,volta,solta:liga?.(quadro)};
+    root.append(janela);botao.setAttribute('aria-expanded','true');fechar.focus({preventScroll:true});
+  }
+  const botaoExpo=(nome,classe,icone,abre)=>{const b=h('button',{type:'button',class:'material-command '+classe,'aria-label':nome,'aria-expanded':'false',title:nome,hidden:!expoLigada,onclick:()=>abre(b)},materialIcon(icone,27));return b;};
+  const abreArte=()=>abreExpo(expoBtn,'Blokun Art','Fechar Blokun Art','pt/exposicao/','en/exhibition/',ligaArte);
+  const expoBtn=botaoExpo('Blokun Art','main-expo','gem',abreArte);
+  // O Bluncard mora dentro do Blokun Art: o botão DUELOS de lá pede, e o app abre a arena. Ao fechar, volta para o Blokun Art.
+  // O saldo de treino do jogo fica com o app: a moldura não tem armazenamento próprio.
+  // No duelo valendo, a arena só pede: a senha e as assinaturas ficam com o app (arena-valendo.js).
+  const abreArena=volta=>abreExpo(expoBtn,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',quadro=>{const a=ligaBluncard(quadro),b=ctx.mercado?ligaValendo(quadro,ctx):null;return()=>{a();b?.();};},volta);
+  const pedeArena=()=>{if(expo){expo.volta=null;fechaExpo();}abreArena(null);};addEventListener('blokun:arena',pedeArena);cleanup.add(()=>removeEventListener('blokun:arena',pedeArena));
+  function ligaArte(quadro){const ouve=e=>{if(e.source!==quadro.contentWindow||e.data?.blokunArt!=='duelos')return;if(expo)expo.volta=null;fechaExpo();abreArena(abreArte);};addEventListener('message',ouve);return()=>removeEventListener('message',ouve);}
+  cleanup.add(()=>{if(expo)expo.volta=null;fechaExpo();});
+  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
@@ -338,6 +365,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const grid = h('nav', { class: 'wallet-menu-grid', 'aria-label': t('Menu da carteira') });
     const tools = h('div', { id: 'wallet-tools', class: 'wallet-tools', hidden: true });
     const project = h('div', { class: 'wallet-project-link', hidden: true });
+    const temAbas = () => expoLigada || !!ctx.mercado?.nasceu;
     const menu = h('button', { class: 'wallet-menu-toggle', type: 'button', 'aria-controls': 'wallet-tools',
       'aria-expanded': 'false', onclick: () => tools.hidden ? showMenu() : showOverview() },
     materialIcon('menu', 19), t('Menu'));
@@ -350,13 +378,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     function showOverview() {
       vault.hidePhrase?.();
       tools.hidden = true;
-      overview.hidden = false;
+      abasCarteira.hidden = !temAbas();
+      trocaAba(false);
       menu.setAttribute('aria-expanded', 'false');
       menu.focus({ preventScroll: true });
       walletContent.scrollTop = 0;
     }
     function showMenu(focusItem = null) {
-      overview.hidden = true;
+      overview.hidden = blokitas.hidden = abasCarteira.hidden = true;
       tools.hidden = false;
       vault.hidePhrase?.();
       currentItem = null;
@@ -408,7 +437,35 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       h('p', { class: 'wallet-miner-note' }, t('Faça uma busca adicional se faltar um pagamento depois da sincronização.')), vault.rescan)));
     if (vault.security) grid.append(entry(t('Segurança e backup'), 'shield', vault.security));
 
-    walletContent.replaceChildren(overview, tools);
+    // Aba Blokitas: enquanto nenhuma nasceu, mostra só lugares vagos. O desenho vem da página da exposição, num quadro isolado
+    // (sandbox): ele não enxerga a carteira.
+    const blokitas = h('div', { class: 'wallet-blokitas', hidden: true, role: 'tabpanel', 'aria-label': 'Blokitas' });
+    const abaMoedas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab on', 'aria-selected': 'true', onclick: () => trocaAba(false) }, 'BLUN');
+    const abaBlokitas = h('button', { type: 'button', role: 'tab', class: 'wallet-tab', 'aria-selected': 'false', onclick: () => trocaAba(true) }, language().startsWith('pt') ? 'Blokitas' : 'Blokites');
+    // A primeira pode nascer com a carteira aberta: as abas e a espera mudam sozinhas.
+    const mudouArte = () => { if (tools.hidden) abasCarteira.hidden = !temAbas(); if (!blokitas.hidden && !!ctx.mercado?.nasceu !== !!painelBlokitas) trocaAba(true); };
+    addEventListener('blokun:blokitas', mudouArte); walletCleanup.add(() => removeEventListener('blokun:blokitas', mudouArte));
+    const abasCarteira = h('div', { class: 'wallet-main-tabs', role: 'tablist', hidden: !temAbas() }, abaMoedas, abaBlokitas);
+    let painelBlokitas = null;
+    function trocaAba(pecas) {
+      vault.hidePhrase?.();
+      overview.hidden = pecas;
+      blokitas.hidden = !pecas;
+      for (const [aba, ligada] of [[abaMoedas, !pecas], [abaBlokitas, pecas]]) { aba.classList.toggle('on', ligada); aba.setAttribute('aria-selected', String(ligada)); }
+      walletContent.scrollTop = 0;
+      // A espera sai quando a primeira nasce, e volta se um ramo da cadeia a levar embora.
+      const nasceu = !!ctx.mercado?.nasceu;
+      if (pecas && blokitas.children.length && nasceu !== !!painelBlokitas) { painelBlokitas = null; blokitas.replaceChildren(); }
+      if (pecas && nasceu && !painelBlokitas) { painelBlokitas = blokitasPanel(ctx, walletCleanup, { autoriza: (titulo) => ctx.pedirSenha(titulo, walletCleanup) }); blokitas.replaceChildren(painelBlokitas.element); }
+      else if (pecas && !blokitas.children.length) blokitas.append(
+        // Prévias já desenhadas: sem quadro à parte e sem placa de vídeo, iguais em qualquer celular.
+        h('div', { class: 'wallet-blokitas-vagas', 'aria-hidden': 'true' }, [10, 7, 9, 3, 6, 2].map((f) => h('span', {}, h('img', { src: `previas/${f}.webp`, width: 320, height: 320, alt: '', decoding: 'async' })))),
+        h('b', {}, t('A primeira Blokita ainda não nasceu')),
+        h('p', {}, t('Quando você achar um bloco depois da estreia, a sua Blokita aparece aqui.')),
+        h('button', { type: 'button', class: 'wallet-menu-action', onclick: () => expoBtn.click() }, materialIcon('gem', 22), t('Ver a contagem')));
+    }
+
+    walletContent.replaceChildren(abasCarteira, overview, blokitas, tools);
     walletFooter.replaceChildren(menu);
     walletPanel.addEventListener('keydown', handleEscape);
     function handleEscape(event) {

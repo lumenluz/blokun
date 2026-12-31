@@ -68,6 +68,7 @@ jobs:
       - run: npm ci --prefix miner --omit=dev --ignore-scripts --no-audit --no-fund
       - run: python scripts/build-native-pool.py --exigir-gpu
       - run: node tests/native-pool-package.test.mjs
+      - run: node --test tests/miner-estado.test.mjs tests/miner-relay-inicio.test.mjs
       - run: node tests/native-pool-bootstrap.test.mjs
       - name: Conferir o ZIP extraído, o Argon2id nativo e o motor de placa
         shell: pwsh

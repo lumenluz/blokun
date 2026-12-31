@@ -2,6 +2,8 @@
 // São HTML puro: sem programa, sem rede, leves. O app fica em blokun.org/ e não depende delas.
 import { readFileSync } from 'node:fs';
 import { logoSVG } from '../src/ui/brand.js';
+import { monolitos, MONOLITOS } from './monolitos.mjs';
+import { BLUNCARD, bluncard } from './bluncard.mjs';
 
 const SITE = 'https://blokun.org/';
 const REPO = 'https://github.com/lumenluz/blokun';
@@ -9,15 +11,13 @@ const arte = (nome) => readFileSync(new URL('../src/site/' + nome, import.meta.u
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /** Etiquetas que buscadores e prévias de link leem. Precisam ficar no começo do <head>. */
-export function etiquetas({ url, lingua, titulo, descricao, imagem, alt }) {
+export function etiquetas({ url, lingua, titulo, descricao, imagem, alt, versoes = { en: 'en/', pt: 'pt/', 'x-default': '' } }) {
   const og = { 'og:type': 'website', 'og:site_name': 'Blokun', 'og:title': titulo, 'og:description': descricao, 'og:url': url, 'og:locale': lingua === 'pt' ? 'pt_BR' : 'en_US',
     'og:image': SITE + imagem, 'og:image:width': '1200', 'og:image:height': '630', 'og:image:alt': alt };
   const x = { 'twitter:card': 'summary_large_image', 'twitter:site': '@blokunorg' };
   return [
     `<link rel="canonical" href="${url}" />`,
-    `<link rel="alternate" hreflang="en" href="${SITE}en/" />`,
-    `<link rel="alternate" hreflang="pt" href="${SITE}pt/" />`,
-    `<link rel="alternate" hreflang="x-default" href="${SITE}" />`,
+    ...Object.entries(versoes).map(([l, u]) => `<link rel="alternate" hreflang="${l}" href="${SITE}${u}" />`),
     ...Object.entries(og).map(([p, c]) => `<meta property="${p}" content="${esc(c)}" />`),
     ...Object.entries(x).map(([p, c]) => `<meta name="${p}" content="${esc(c)}" />`),
   ].map((l) => '  ' + l).join('\n');
@@ -46,7 +46,7 @@ const T = {
       ['Is BLUN listed on an exchange?', 'No. It has no market price, and any “BLUN” token on sale is not Blokun.'],
       ['Has the cryptography been audited?', 'Not by a professional firm yet. The code is open under the MIT licence, and anyone can review it.'],
       ['How big is the network?', 'Young and small. Blocks, miners’ rewards and mining power are public in the explorer, and the whole chain can be downloaded.']],
-    canais: 'Official channels', codigo: 'Source code', protocolo: 'Protocol', aviso: 'Nothing on this page is an investment offer.',
+    canais: 'Official channels', monolitos: 'Blokun Art', codigo: 'Source code', protocolo: 'Protocol', aviso: 'Nothing on this page is an investment offer.',
   },
   pt: {
     html: 'pt-BR', outra: ['/en/', 'en', 'English'],
@@ -70,7 +70,7 @@ const T = {
       ['O BLUN está em alguma corretora?', 'Não. Ele não tem cotação, e qualquer token “BLUN” à venda não é a Blokun.'],
       ['A criptografia foi auditada?', 'Ainda não por uma empresa especializada. O código é aberto, com licença MIT, e qualquer pessoa pode revisar.'],
       ['Qual é o tamanho da rede?', 'Jovem e pequena. Blocos, recompensas e força de mineração são públicos na Transparência, e a cadeia inteira pode ser baixada.']],
-    canais: 'Canais oficiais', codigo: 'Código-fonte', protocolo: 'Protocolo', aviso: 'Nada nesta página é oferta de investimento.',
+    canais: 'Canais oficiais', monolitos: 'Blokun Art', codigo: 'Código-fonte', protocolo: 'Protocolo', aviso: 'Nada nesta página é oferta de investimento.',
   },
 };
 
@@ -125,7 +125,7 @@ ${etiquetas({ url, lingua: cod, titulo: t.titulo, descricao: t.descricao, imagem
 <section class="c d"><div><h2>${t.porque}</h2>${t.porqueP.map((p) => `<p>${p}</p>`).join('')}</div><div><h2>${t.justo}</h2>${t.justoP.map((p) => `<p>${p}</p>`).join('')}</div></section>
 <section class="c"><h2>${t.perguntas}</h2><dl class="q">${pares(t.faq)}</dl></section>
 </main>
-<footer><div class="c"><nav aria-label="${t.canais}"><a href="${REPO}">${t.codigo}</a><a href="${REPO}/blob/main/docs/PROTOCOL.md">${t.protocolo}</a><a href="https://t.me/blokunorg">Telegram</a><a href="https://x.com/blokunorg">X</a></nav><p>${t.canais}: blokun.org · @blokunorg · github.com/lumenluz/blokun</p><p>${t.aviso}</p></div></footer>
+<footer><div class="c"><nav aria-label="${t.canais}"><a href="/${MONOLITOS[cod].caminho}">${t.monolitos}</a><a href="/${BLUNCARD[cod].caminho}">Bluncard</a><a href="${REPO}">${t.codigo}</a><a href="${REPO}/blob/main/docs/PROTOCOL.md">${t.protocolo}</a><a href="https://t.me/blokunorg">Telegram</a><a href="https://x.com/blokunorg">X</a></nav><p>${t.canais}: blokun.org · @blokunorg · github.com/lumenluz/blokun</p><p>${t.aviso}</p></div></footer>
 </body>
 </html>
 `;
@@ -135,15 +135,17 @@ export const ETIQUETAS_INICIO = etiquetas({ url: SITE, lingua: 'en', titulo: T.e
 
 /** Arquivos que acompanham o app em blokun.org: caminho → conteúdo. */
 export function paginas() {
-  const enderecos = ['', 'en/', 'pt/'];
-  const linguas = [['en', 'en/'], ['pt', 'pt/'], ['x-default', '']].map(([l, u]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${SITE}${u}"/>`).join('');
+  const grupos = [{ en: 'en/', pt: 'pt/', 'x-default': '' }, { en: MONOLITOS.en.caminho, pt: MONOLITOS.pt.caminho, 'x-default': MONOLITOS.en.caminho }, { en: BLUNCARD.en.caminho, pt: BLUNCARD.pt.caminho, 'x-default': BLUNCARD.en.caminho }];
+  const mapa = grupos.flatMap((g) => [...new Set([g['x-default'], g.en, g.pt])].map((u) => `<url><loc>${SITE}${u}</loc>${Object.entries(g).map(([l, v]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${SITE}${v}"/>`).join('')}</url>`));
   const saida = new Map();
   for (const cod of Object.keys(T)) {
     saida.set(`${cod}/index.html`, pagina(cod));
     saida.set(`${cod}/app.webp`, arte(`app-${cod}.webp`));
     saida.set(`og-${cod}.jpg`, arte(`og-${cod}.jpg`));
   }
-  saida.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${enderecos.map((u) => `<url><loc>${SITE}${u}</loc>${linguas}</url>`).join('\n')}\n</urlset>\n`);
+  saida.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${mapa.join('\n')}\n</urlset>\n`);
   saida.set('robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
+  for (const [nome, conteudo] of monolitos(etiquetas)) saida.set(nome, conteudo);
+  for (const [nome, conteudo] of bluncard(etiquetas)) saida.set(nome, conteudo);
   return saida;
 }

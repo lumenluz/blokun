@@ -10,6 +10,7 @@ import { decodeLista, encodeLista, encodeListaRaizes } from './parte.js';
 import { inicioFilaCoinbase } from '../core/raiz.js';
 import { PoolRelay } from './transporte.js';
 import { TAXA_LISTA, TAXA_PARTES, TAXA_RAIZES } from './taxa.js';
+import { encodeProva } from './prova.js';
 import { blocoDaPool, enderecosInsuficientes, escolherRaizes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
 
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
@@ -33,6 +34,7 @@ export class PoolSessao {
     this.minhas = 0;          // partes minhas aceitas nesta sessão
     this.blocosAchados = 0;   // blocos da pool achados por este aparelho
     this.raizes = new Set(guarda.get('pool.raizes') ?? []);
+    this.bytesDaLista = new Map(); // raiz → a lista como foi publicada
   }
 
   async iniciar() {
@@ -40,7 +42,7 @@ export class PoolSessao {
     const { lista } = this.taxaTexto ? await carregarListaTaxa(this.taxaTexto, this.taxaImpressao) : await carregarListasTaxa(TAXA_PARTES());
     this.ctx = criarContexto({ chain: this.chain, listaTaxa: lista, raizesTaxa: TAXA_RAIZES, alturaRegra2: this.alturaRegra2, alturaRegra3: this.alturaRegra3 });
     this.cadeia = new CadeiaDePartes({ limite: (1n << 256n) - 1n, contexto: this.ctx });
-    this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, aoMudar: () => this.aoMudar() });
+    this.relay = new PoolRelay({ cadeia: this.cadeia, sk: this.sk, tag: this.chain.net.id, relays: this.relays, guarda: this.guarda, aoMudar: () => this.aoMudar() });
     this.relay.start();
     try { await this._garantirLista(); }
     catch (error) {
@@ -96,6 +98,7 @@ export class PoolSessao {
     // a lista de raízes não é guardada: sai da cadeia a cada início, e a versão antiga do programa não saberia lê-la
     if (nova && !enderecos[0].raiz) this.guarda.set('pool.lista', toHex(bytes));
     this.listaBytes = bytes;
+    this.bytesDaLista.set(r.raiz, bytes);
     this.raizHex = r.raiz;
     this.raiz = fromHex(r.raiz);
     await this.relay.publicarLista(bytes);
@@ -201,7 +204,11 @@ export class PoolSessao {
         blocoOk = String(rb.status).startsWith('aceito');
         blocoHex = rb.hex;
       } catch { /* segue para a parte */ }
-      if (blocoOk) this.blocosAchados++;
+      if (blocoOk) {
+        this.blocosAchados++;
+        const lista = this.bytesDaLista.get(toHex(cand.meta.raiz));
+        if (lista) await this.relay.publicarProva?.(encodeProva(cand.meta, lista), blocoHex, this.chain.entries.get(blocoHex).height).catch(() => { /* a mineração não para por isto */ });
+      }
     }
     // Se este achado acabou de pagar o último endereço de uma cauda, a parte que o
     // pagou foi segura. As próximas já serão verificadas contra a nova ponta.

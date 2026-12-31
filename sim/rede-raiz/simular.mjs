@@ -25,6 +25,8 @@ import { fromHex } from '../../src/core/bytes.js';
 const NOVA = resolve(new URL('../..', import.meta.url).pathname), ANTIGA = resolve(process.argv[2] ?? '/tmp/antiga'), GUARDADAS = process.argv[3] ?? '/tmp/rede-raiz-pool.json';
 const COIN = 100_000_000, INICIO = 31, JANELA = 10, LIMIAR = 9, REGRA3 = 41, ATIVA = 61;
 const genesis = Math.floor(Date.now() / 1000) - 86_400, TAG = 'blokun-regtest', regraRaiz = { inicio: INICIO, janela: JANELA, limiar: LIMIAR };
+// A versão publicada em 26/12/2026 já conhece o Endereço Raiz, mas com janela sete vezes maior e outro sinal.
+const regraPublicada = { inicio: INICIO, janela: JANELA * 7, limiar: LIMIAR * 7 };
 const netNova = networkParams('regtest', { genesisTime: genesis, raiz: regraRaiz });
 const dir = mkdtempSync(join(tmpdir(), 'rede-raiz-')), sha = (b) => new Uint8Array(createHash('sha256').update(b).digest());
 const t0 = Date.now(), diz = (s) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)} s] ${s}`), ok = (s) => diz(`✓ ${s}`);
@@ -48,9 +50,9 @@ const via = [0, 1].map((g) => [0, 1].map((r) => caminho(7960 + g * 2 + r, 7950 +
 
 // ---------- aparelhos ----------
 let agora = genesis + 60; const todos = [];
-async function aparelho(nome, { nova, grupo = 0, pasta = join(dir, nome), palavras = null, sinal = nova } = {}) {
+async function aparelho(nome, { nova, grupo = 0, pasta = join(dir, nome), palavras = null, sinal = true } = {}) {
   await import('node:fs').then((f) => f.mkdirSync(pasta, { recursive: true }));
-  const p = fork(join(NOVA, 'sim/rede-raiz/aparelho.mjs'), [], { execArgv: ['--no-warnings'], env: { ...process.env, APARELHO: JSON.stringify({ nome, raiz: nova ? NOVA : ANTIGA, pasta, genesis, agora, regraRaiz, relays: linhas(grupo), palavras, sinal }) } });
+  const p = fork(join(NOVA, 'sim/rede-raiz/aparelho.mjs'), [], { execArgv: ['--no-warnings'], env: { ...process.env, APARELHO: JSON.stringify({ nome, raiz: nova ? NOVA : ANTIGA, pasta, genesis, agora, regraRaiz: nova ? regraRaiz : regraPublicada, relays: linhas(grupo), palavras, sinal }) } });
   let n = 0; const espera = new Map();
   await new Promise((r, falha) => { p.once('exit', (c) => falha(new Error(`${nome} fechou (${c})`))); p.on('message', (m) => { if (m.pronto) return r(); const e = espera.get(m.id); espera.delete(m.id); if (m.erro) e.falha(Object.assign(new Error(`${nome}.${e.cmd}: ${m.erro}`), { pilha: m.pilha })); else { if (m.r?.agora) agora = Math.max(agora, m.r.agora); e.r(m.r); } }); });
   const a = { nome, nova, grupo, pasta, p, pedir: (cmd, arg) => new Promise((r, falha) => { const id = ++n; espera.set(id, { r, falha, cmd }); p.send({ id, cmd, arg }); }), fechar: () => new Promise((r) => { p.removeAllListeners('exit'); p.once('exit', r); p.kill('SIGKILL'); }) };
@@ -62,7 +64,7 @@ async function aparelho(nome, { nova, grupo = 0, pasta = join(dir, nome), palavr
 }
 const no = async (nome, nova, grupo) => {
   const inicio = nova ? startNode : (await import(pathToFileURL(join(ANTIGA, 'node/test/harness.mjs')).href)).startNode;
-  const x = await inicio({ name: nome, genesis, relays: linhas(grupo), args: nova ? [`-regtestraiz=${INICIO},${JANELA},${LIMIAR}`] : [] });
+  const x = await inicio({ name: nome, genesis, relays: linhas(grupo), args: [`-regtestraiz=${nova ? `${INICIO},${JANELA},${LIMIAR}` : `${INICIO},${JANELA * 7},${LIMIAR * 7}`}`] });
   return { ...x, nome, nova, no: true, estado: async () => { const i = await x.rpc('getblockchaininfo'); return { altura: i.blocks, ponta: i.bestblockhash }; }, minerar: (n = 1) => x.rpc('blokun_generate', n) };
 };
 const textoNo = (e) => encodeAddress(netNova, fromHex(e.hex), e.tipo), doNo = (t) => { const a = decodeAddress(netNova, t); return { tipo: a.type, hex: a.hex }; };

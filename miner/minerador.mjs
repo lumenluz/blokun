@@ -1,5 +1,5 @@
 import {
-  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync,
+  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync,
   statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -21,7 +21,8 @@ import { PoolSessao } from '../src/pool/sessao.js';
 import { REGRA_POOL } from '../src/pool/regra.js';
 import { NostrSync } from '../src/transport/nostr.js';
 import { blockRecord, readBlockRecords, verifyBootstrap } from './chain-bootstrap.mjs';
-import { applyRelayHistory, readRelayHistory } from './relay-history.mjs';
+import { applyRelayHistory, conferirCachePublico, readRelayHistory } from './relay-history.mjs';
+import { abrirEstado, gravarAtomico } from './estado.mjs';
 import { caminhoDoMotor, conferirPlacas, conferirResultado, MotorGpu, rodarComando, validarGpus } from './gpu.mjs';
 
 const dir = fileURLToPath(new URL('./', import.meta.url));
@@ -78,9 +79,7 @@ async function readAddresses() {
     if (statSync(enderecosOrigem).size > MAX_ADDRESS_FILE_BYTES) throw new Error('Arquivo de endereços grande demais (máximo 2 MB).');
     const text = readFileSync(enderecosOrigem, 'utf8');
     const lidos = await lerArquivoEnderecos(text);
-    const tmp = addrFile + '.tmp-' + process.pid;
-    writeFileSync(tmp, text);
-    renameSync(tmp, addrFile);
+    gravarAtomico(addrFile, text);
     return lidos;
   }
   if (!existsSync(addrFile)) {
@@ -158,14 +157,17 @@ async function mine({ enderecos: addresses, raizes }) {
   takeLock();
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(0));
 
-  const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {};
-  function save() {
-    writeFileSync(stateFile + '.tmp', JSON.stringify(state), { mode: 0o600 });
-    renameSync(stateFile + '.tmp', stateFile);
-  }
-  const store = {
-    get: key => state[key] ?? null,
-    set(key, value) { state[key] = value; save(); },
+  const store = abrirEstado(stateFile, {
+    avisar: erro => log('Não foi possível salvar os recibos do relay (' + (erro.code || erro.message) + '). Tentando de novo em segundo plano.'),
+  });
+  const state = store.dados;
+  const chaveRecibos = 'blokun.nostr.ok.' + NET.id;
+  const guardaNostr = {
+    get: store.get,
+    set(chave, valor) {
+      if (chave === chaveRecibos) store.setRecibo(chave, valor);
+      else store.set(chave, valor);
+    },
   };
 
   const schnorr = new URL('../src/vendor/noble-schnorr.js', import.meta.url);
@@ -181,10 +183,20 @@ async function mine({ enderecos: addresses, raizes }) {
   // Só testes automáticos (rede de teste com BLOKUN_TEST_GENESIS): relay local no lugar dos públicos.
   const relaysTeste = process.env.BLOKUN_TEST_GENESIS && process.env.BLOKUN_TEST_RELAYS
     ? { relays: process.env.BLOKUN_TEST_RELAYS.split(',') } : {};
-  const sync = new NostrSync(chain, { store, ...relaysTeste });
+  const tamanhoBacklog = 200;
+  // No máximo 50 envios/minuto deste processo. O relay oficial limita blocos a 60 por minuto por IP.
+  const sync = new NostrSync(chain, {
+    store: guardaNostr, backlog: 0, gapMs: 1200, blockCooldownMs: 60_000, ...relaysTeste,
+  });
   // A cópia inicial vem do site: a rede já tem esses blocos. Reenviá-los estourava o limite dos relays.
   sync.jaPublicos(chain.best.slice(1, publicos + 1));
   sync.start();
+  // Na reabertura, consulta os hashes já conferidos em disco antes de reenviar. A sincronização
+  // e a publicação de um bloco novo continuam enquanto a consulta roda.
+  const cache = chain.best.slice(Math.max(1, publicos + 1, chain.height - tamanhoBacklog + 1));
+  void conferirCachePublico(chain, sync.relays[0], cache).then(vistos => sync.jaPublicos(vistos))
+    .catch(() => { /* relay indisponível: retoma o envio no ritmo seguro */ })
+    .finally(() => { sync.backlogSize = tamanhoBacklog; sync.publishBacklog(); });
   let lastStatus = 0;
   function status(text) {
     if (Date.now() - lastStatus >= 5000) { log(text); lastStatus = Date.now(); }
@@ -409,8 +421,11 @@ async function mine({ enderecos: addresses, raizes }) {
     const now = Date.now();
     const rate = motor ? Math.round(motor.total) : Math.round((hashes - sample.hashes) * 1000 / (now - sample.at));
     sample = { at: now, hashes };
+    const pendentes = pool.relay.pendentes.size;
+    const detalhe = pendentes ? ' · ' + pendentes + ' aguardando o relay'
+      : rate > 0 && pool.relay.confirmadas === 0 ? ' · buscando a primeira parte' : '';
     const line = rate.toLocaleString('pt-BR') + ' H/s · bloco #' + chain.height + ' · ' + pool.relay.confirmadas + ' partes confirmadas pelo relay';
-    log(line);
+    log(line + detalhe);
     log(conferirEnderecos());
   }, 15_000);
   await refresh();

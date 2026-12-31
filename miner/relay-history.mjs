@@ -1,5 +1,5 @@
 import { decodeBlock, headerHash, HEADER_BYTES } from '../src/core/block.js';
-import { toHex } from '../src/core/bytes.js';
+import { bytesEqual, toHex } from '../src/core/bytes.js';
 import { KIND_BLOCK } from '../src/transport/nostr.js';
 
 const PAGE = 500;
@@ -26,8 +26,24 @@ export async function applyRelayHistory(chain, events) {
   return chain.height;
 }
 
+export async function conferirCachePublico(chain, url, hashes, ler = readRelayHistory) {
+  if (!hashes.length) return [];
+  const procurados = new Set(hashes);
+  const eventos = await ler(url, chain.net.id, undefined, hashes);
+  const vistos = new Set();
+  for (const evento of eventos) {
+    if (evento?.kind !== KIND_BLOCK || !Array.isArray(evento.tags)
+      || !evento.tags.some(tag => tag?.[0] === 't' && tag[1] === chain.net.id)
+      || typeof evento.content !== 'string' || evento.content.length > Math.ceil(chain.net.maxBlockBytes / 3) * 4) continue;
+    const hash = evento.tags.find(tag => tag?.[0] === 'x')?.[1];
+    const entrada = procurados.has(hash) && chain.entries.get(hash);
+    if (entrada?.status === 'valid' && bytesEqual(Buffer.from(evento.content, 'base64'), entrada.bytes)) vistos.add(hash);
+  }
+  return [...vistos];
+}
+
 /** Leia o histórico público em páginas antes de aplicar blocos fora de ordem. */
-export async function readRelayHistory(url, netId, since) {
+export async function readRelayHistory(url, netId, since, hashes) {
   const socket = new WebSocket(url);
   let request = null;
   const blockEvents = new Map();
@@ -56,6 +72,7 @@ export async function readRelayHistory(url, netId, since) {
       const id = 'history-' + index;
       const filter = { kinds: [KIND_BLOCK], '#t': [netId], limit: PAGE };
       if (since !== undefined) filter.since = since;
+      if (hashes) filter['#x'] = hashes;
       if (until !== undefined) filter.until = until;
       const pending = new Promise((resolve, reject) => { request = { id, resolve, reject, events: [] }; });
       socket.send(JSON.stringify(['REQ', id, filter]));
@@ -68,7 +85,7 @@ export async function readRelayHistory(url, netId, since) {
         oldest = Math.min(oldest, event.created_at);
         blockEvents.set(event.id, event);
       }
-      if (events.length < PAGE || !Number.isFinite(oldest)) break;
+      if (hashes || events.length < PAGE || !Number.isFinite(oldest)) break;
       until = until === oldest ? oldest - 1 : oldest;
     }
     return [...blockEvents.values()];
