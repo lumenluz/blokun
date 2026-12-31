@@ -5,7 +5,7 @@ import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { fromHex } from '../src/core/bytes.js';
 import { Mercado } from '../src/monolito/mercado.js';
 import { Partida } from '../src/monolito/partida.js';
-import { FICHA, FICHAS, assinarMesa } from '../src/monolito/duelo.js';
+import { FICHA, FICHAS, assinarJogada, assinarMesa, separarFichas } from '../src/monolito/duelo.js';
 import { ESPERA } from '../src/monolito/rodada.js';
 import { ATAQUE, DEFESA, REVERTE } from '../src/bluncard/regras.js';
 import { COIN, ATIVA_EM, nova, chave, minerar, vazios } from './raiz-util.mjs';
@@ -60,5 +60,18 @@ await t('mesa diferente do combinado não é aceita, e nada é assinado', async 
 await t('antes de assinar: carta de outro, carta repetida, aposta miúda, saldo curto e falta de fichas são recusados', async () => {
   const x = await base(), { M } = x, L = (o, j) => M[0].lacrar({ tipo: 'carta', cartas: 1, aposta: 0, ...o }, leve(x, j)); await assert.rejects(L({}, [[1, ATAQUE]]), /só Blokitas suas/); await assert.rejects(L({ cartas: 2 }, [[0, ATAQUE], [0, DEFESA]]), /uma vez/); await assert.rejects(L({ cartas: 2 }, [[0, REVERTE], [2, REVERTE]]), /uma vez/); await assert.rejects(L({ tipo: 'blun', aposta: 999_999 }, [[0, ATAQUE]]), /mínima/); await assert.rejects(L({ tipo: 'blun', aposta: 900 * COIN }, [[0, ATAQUE]]), /não cobre/);
   assert.equal(FICHA * FICHAS, .4 * COIN); const w = x.w[0], sai = await w.pay(x.c, (await chave(910)).addr, w.balance(x.c).spendable - TAXA, TAXA); await x.c.addTx(sai.bytes); await assert.rejects(L({}, [[0, ATAQUE]]), /fichas/);
+});
+await t('perder uma aposta quase não prende saldo: a moeda grande foi dividida junto com as fichas', async () => {
+  const c = await nova(); await vazios(c, ATIVA_EM - 1); const w = await abrir(c, 0), r = await w.garantirRaiz(c), cb = [{ value: 50 * COIN, type: r.tipo, addr: fromHex(r.addr) }]; assert.equal((await minerar(c, { cb })).status, 'aceito'); await vazios(c, 14);
+  const m = mercado(w, c), antes = total(w, c); await m.arena(); assert.equal(await m.preparar(), 1); assert.equal(c.mempool.size, 1, 'um pagamento só'); await bloco(c); await vazios(c, 12); assert.equal(total(w, c), antes - TAXA, 'só a taxa sai do saldo');
+  const moedas = w.coins(c).spendable.map((u) => u.value).filter((v) => v > 5 * FICHA); assert.equal(moedas.length, 8); assert.ok(Math.max(...moedas) - Math.min(...moedas) <= 1); assert.equal((await m.arena()).fichas, FICHAS);
+  const livre = w.balance(c).spendable, eu = `${r.tipo}:${r.addr}`, p = await assinarJogada(w, c, m.donos, eu, '11'.repeat(32), TAXA, { valor: 6 * COIN, para: `3:${'ab'.repeat(32)}` }); assert.equal((await c.addTx(p.bytes)).status, 'aceita'); const preso = livre - w.balance(c).spendable - 6 * COIN; assert.ok(preso < COIN / 2, `preso ${preso / COIN} BLUN`);
+  await bloco(c); await vazios(c, 12); const tudo = w.balance(c).spendable, sai = await w.pay(c, (await chave(912)).addr, tudo - TAXA, TAXA); assert.equal((await c.addTx(sai.bytes)).status, 'aceita', 'o saldo inteiro ainda sai num envio comum'); await bloco(c); assert.equal(w.balance(c).spendable, 0);
+});
+await t('dividir não estraga saldo pequeno, não repete à toa e não usa a maior moeda', async () => {
+  const c = await nova(); await vazios(c, ATIVA_EM - 1); const w = await abrir(c, 0), r = await w.garantirRaiz(c), eu = { type: r.tipo, addr: fromHex(r.addr) }, faz = async (...v) => { for (const value of v) assert.equal((await minerar(c, { cb: [{ value, ...eu }] })).status, 'aceito'); await vazios(c, 14); }, grandes = () => w.coins(c).spendable.map((u) => u.value).filter((v) => v > 5 * FICHA).sort((a, b) => a - b);
+  await faz(1 * COIN); const m = mercado(w, c); await m.arena(); await m.preparar(); await bloco(c); await vazios(c, 12); assert.deepEqual(grandes(), [6e7 - TAXA], 'troco pequeno fica inteiro');
+  await faz(12 * COIN, 40 * COIN); const d = await m.atualizar(), q = await separarFichas(w, c, d, { tipo: r.tipo, addr: r.addr }, 5, TAXA); assert.equal((await c.addTx(q.bytes)).status, 'aceita'); assert.ok(grandes().includes(40 * COIN), 'a maior continua livre'); await bloco(c); await vazios(c, 12); assert.equal(grandes().length, 10);
+  const n = grandes().length, z = await separarFichas(w, c, await m.atualizar(), { tipo: r.tipo, addr: r.addr }, 5, TAXA); await c.addTx(z.bytes); await bloco(c); await vazios(c, 12); assert.ok(grandes().length <= n, 'com 8 moedas ou mais, não divide de novo');
 });
 console.log(`\n${ok} testes do duelo com a carteira passaram`);
