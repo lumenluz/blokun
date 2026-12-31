@@ -24,7 +24,7 @@ export function blokitasPanel(ctx, cleanup, { autoriza, arte = desenhista() }) {
   const dados = new Map();
   /** O que o card mostra de cada peça; o desenho pequeno fica guardado. */
   function dadosDe(n) { if (!dados.has(n)) dados.set(n, (async () => { const forca = await M.grau(n), hash = M.hash(n), d = await arte.peca(hash, forca, 0); if (d.falhou) throw new Error('sem desenho'); await comLetras(); return { ...d, h: n, hash, forca }; })().catch((e) => { dados.delete(n); throw e; })); return dados.get(n); }
-  const duelos = duelosPanel({ M, arte, dadosDe, autoriza, vivo: () => vivo }); casa.append(duelos.element); cleanup.add(duelos.fecha);
+  const duelos = duelosPanel({ M, arte, dadosDe, vivo: () => vivo }); casa.append(duelos.element); cleanup.add(duelos.fecha);
   // peça que ainda não foi aberta neste aparelho chega de costas, como carta que sai do pacote
   const CHAVE = 'blokun.blokitas.abertas', abertas = new Set((() => { try { return JSON.parse(localStorage.getItem(CHAVE)) ?? []; } catch { return []; } })()), abriu = (hash) => { abertas.add(hash); try { localStorage.setItem(CHAVE, JSON.stringify([...abertas].slice(-2000))); } catch { /* vale só agora */ } };
   const legenda = (x) => x.fase === 'enviando' || x.fase === 'enviada' ? t('Enviando…') : x.fase === 'duelo' ? t('Em duelo') : aba === 'minhas'
@@ -98,10 +98,10 @@ export function blokitasPanel(ctx, cleanup, { autoriza, arte = desenhista() }) {
   let visto = '';
   /** Só refaz a ficha quando a situação da peça muda: quem está digitando um preço não perde o texto a cada bloco. */
   function pinta(forca = false) {
-    if (!vivo) return; const eu = M.minhas(), venda = M.vitrine(), chamam = M.meusDuelos().filter((q) => q.fase === 'abrir' || q.fase === 'pagar').length, itens = aba === 'minhas' ? eu : aba === 'venda' ? venda : [];
-    for (const [b, k, nome, n] of [[abaMinhas, 'minhas', 'Minhas', eu.length], [abaVenda, 'venda', 'À venda', venda.length], [abaDuelos, 'duelos', 'Duelos', chamam]]) { b.textContent = `${t(nome)} ${n ? num(n) : ''}`.trim(); b.classList.toggle('on', aba === k); b.classList.toggle('chama', k === 'duelos' && n > 0); b.setAttribute('aria-selected', String(aba === k)); }
+    if (!vivo) return; const eu = M.minhas(), venda = M.vitrine(), itens = aba === 'minhas' ? eu : aba === 'venda' ? venda : [];
+    for (const [b, k, nome, n] of [[abaMinhas, 'minhas', 'Minhas', eu.length], [abaVenda, 'venda', 'À venda', venda.length], [abaDuelos, 'duelos', 'Duelos', 0]]) { b.textContent = `${t(nome)} ${n ? num(n) : ''}`.trim(); b.classList.toggle('on', aba === k); b.setAttribute('aria-selected', String(aba === k)); }
     const x = aberta === null ? null : itens.find((i) => i.h === aberta); if (aberta !== null && !x) { aberta = null; } 
-    duelos.element.hidden = aba !== 'duelos'; lista.replaceChildren(...itens.map(cartao)); vazio.hidden = itens.length > 0 || aba === 'duelos'; if (aba === 'duelos') { fecha(); visto = ''; return duelos.pinta(); } vazio.textContent = aba === 'minhas' ? t('Quando você achar um bloco ou comprar uma peça, ela aparece aqui.') : t('Nenhuma Blokita à venda agora.');
+    duelos.element.hidden = aba !== 'duelos'; lista.replaceChildren(...itens.map(cartao)); vazio.hidden = itens.length > 0 || aba === 'duelos'; if (aba === 'duelos') { fecha(); visto = ''; return void duelos.pinta(); } vazio.textContent = aba === 'minhas' ? t('Quando você achar um bloco ou comprar uma peça, ela aparece aqui.') : t('Nenhuma Blokita à venda agora.');
     if (x) { const k = JSON.stringify([aba, x.h, x.fase, x.preco, x.valor, x.novo]); if (forca || k !== visto) { visto = k; abre(x); } return; }
     fecha(); visto = '';
   }

@@ -1,7 +1,8 @@
 // Venda com sinal: anúncio, reserva, resto, desistência e corrida, só pela ordem dos blocos.   node tests/blokita-venda.test.mjs
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Donos, CONFIRMA, ESPERA, MARCA, MIN_PRECO, anuncio, desafio, pessoa, precoValido, sinalDe, valorDa } from '../src/monolito/donos.js';
+import { Donos, CONFIRMA, MIN_PRECO, anuncio, precoValido, sinalDe, valorDa } from '../src/monolito/donos.js';
+import { ESPERA, MARCA, mesa, pessoa } from '../src/monolito/rodada.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 let ok = 0; const t = async (n, f) => { await f(); ok++; console.log('  ✓ ' + n); }, sha = (x) => new Uint8Array(createHash('sha256').update(x).digest()), COIN = 1e8;
 const [ANA, BIA, CAIO] = ['a', 'b', 'c'].map((x) => ({ type: 3, addr: sha(x) })), [A, B, C] = [ANA, BIA, CAIO].map(pessoa); let serie = 0;
@@ -39,11 +40,11 @@ await t('mudar o preço ou retirar espera: quem pagou o sinal pelo preço antigo
 await t('peça anunciada não escapa: nem de presente, nem para outro endereço do dono, nem num duelo', async () => {
   const r = await rede(), v = valorDa(1), anc = tx([ANA], [{ value: v, ...ANA }, { value: v, ...ANA }]); await r.bloco(anc); assert.ok(r.p().ancora); await r.bloco(poe(ANA, 1, P)); assert.equal(r.d.pronta(1, A, () => 0), null);
   const gasta = (outs, dev) => { const x = tx([ANA], outs, dev); x.tx.inputs = [{ prevTxid: fromHex(anc.id), prevIndex: 0 }]; return x; }; await r.bloco(gasta([{ value: v, ...CAIO }, { value: v, ...ANA }])); assert.equal(r.p().dono, A); assert.ok(r.p().venda);
-  const m = desafio({ tipo: 'carta', cartas: 1 }); await r.bloco(tx([ANA], [{ value: 1, addr: sha('x') }, { value: 9, ...ANA }], m)); assert.equal(r.p().duelo, null); await r.bloco(tx([ANA], [{ value: v, ...CAIO }, { value: v, ...ANA }])); assert.equal(r.p().dono, A); assert.deepEqual([...r.d.anunciadas], [r.p()]);
+  const m = mesa({ tipo: 'carta', cartas: 1, rival: pessoa(BIA) }); await r.bloco(tx([ANA], [{ value: 1, addr: sha('x') }, { value: 1, addr: sha('y') }, { value: 9, ...ANA }], m)); assert.equal(r.p().duelo, null); await r.bloco(tx([ANA], [{ value: v, ...CAIO }, { value: v, ...ANA }])); assert.equal(r.p().dono, A); assert.deepEqual([...r.d.anunciadas], [r.p()]);
 });
 await t('carta anunciada não vai para a mesa do duelo; sem o anúncio, a mesma mesa vale', async () => {
   for (const anunciada of [true, false]) { const d = new Donos({ inicio: 1, nasce: (h) => [null, ANA, BIA][h] ?? null }), bloco = (...x) => d.bloco(d.altura + 1, x); await bloco(); await bloco(); const anc = [[ANA, 1], [BIA, 2]].map(([q, h]) => tx([q], [{ value: valorDa(h), ...q }, { value: valorDa(h), ...q }])); await bloco(...anc); if (anunciada) await bloco(poe(ANA, 1, P));
-    const m = tx([ANA], [{ value: 1, addr: sha('x') }, { value: 9, ...ANA }], desafio({ tipo: 'carta', cartas: 1 })); m.tx.inputs = [{ prevTxid: fromHex(anc[0].id), prevIndex: 0 }]; await bloco(m); assert.equal(d.duelos.length, anunciada ? 0 : 1); assert.equal(!!d.pecas.get(1).venda, anunciada); }
+    await bloco(tx([ANA], [{ value: 1, addr: sha('x') }, { value: 1, addr: sha('y') }, { value: 9, ...ANA }], mesa({ tipo: 'carta', cartas: 1, rival: pessoa(BIA) }))); assert.equal(d.rodadas.duelos.size, anunciada ? 0 : 1); assert.equal(!!d.pecas.get(1).venda, anunciada); }
 });
 await t('em escala: 60 mil pagamentos sorteados, e todo kostab pago por quem seguiu a regra leva a peça', async () => {
   let s = 11; const n = (k) => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return Math.floor(s / 2 ** 32 * k); }, G = Array.from({ length: 9 }, (_, i) => ({ type: 3, addr: sha('g' + i) })), N = G.map(pessoa); let vendas = 0, sinais = 0, desist = 0, total = 0;

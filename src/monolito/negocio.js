@@ -5,7 +5,8 @@ import { concatBytes, fromHex, toHex } from '../core/bytes.js';
 import { encodeTx } from '../core/tx.js';
 import { MIN_RAIZ_NOS, TIPOS_RAIZ } from '../core/raiz.js';
 import { SIG_BYTES } from '../core/wots.js';
-import { Donos, ESPERA, anuncio, precoValido, sinalDe, valorDa } from './donos.js';
+import { Donos, anuncio, precoValido, sinalDe, valorDa } from './donos.js';
+import { ESPERA } from './rodada.js';
 
 const MAX_ENTRADAS = 40;
 export const destino = (nome) => { const [t, a] = nome.split(':'); return { type: +t, addr: fromHex(a) }; };
@@ -54,28 +55,13 @@ export function juntar(moedas, valor, primeiro = []) {
 }
 export const entrada = (key, chave) => { const [t, i] = key.split(':'); return { prevTxid: fromHex(t), prevIndex: +i, chave, nos: null, sigs: [new Uint8Array(SIG_BYTES)] }; };
 export const pagamento = (inputs, outputs, devolucao = null) => ({ version: 2, coinbase: null, inputs, outputs, devolucao, grupos: [] });
-export const alturaDa = (chain) => (k) => chain.utxo.get(k)?.height ?? Infinity;
-
-/**
- * Prende a peça numa moeda pequena do dono, para poder duelar. Só a taxa sai do saldo. Peça ainda sem moeda
- * vai para o Endereço Raiz comum da carteira: assim as achadas na pool e as compradas ficam juntas.
- */
-export async function ancorar(w, chain, donos, h, taxa) {
-  const p = donos.pecas.get(h); if (!p || !minha(w, p.dono)) throw new Error('Esta Blokita não é sua');
-  if (p.duelo) throw new Error('Esta Blokita está num duelo'); if (p.venda) throw new Error('Esta Blokita está à venda'); if (p.nova) throw new Error('Esta Blokita já está sendo preparada');
-  const livres = w.coins(chain).spendable; if (p.ancora && livres.some((u) => u.key === p.ancora)) throw new Error('Esta Blokita já está pronta');
-  const moedas = saldoDeRaiz(w, chain, donos), dela = moedas.filter((u) => `${u.type}:${u.addrHex}` === p.dono).sort((a, b) => a.value - b.value);
-  if (!dela.length) throw new Error('É preciso ter saldo no endereço que achou esta Blokita');
-  const m = valorDa(h), falta = 2 * m + taxa, uma = dela.find((u) => u.value === falta || u.value >= falta + MIN_RAIZ_NOS) ?? dela.at(-1), { lista, troco } = juntar(moedas, falta, [uma]), r = p.ancora ? null : await w.garantirRaiz(chain), d = r ? { type: r.tipo, addr: fromHex(r.addr) } : destino(p.dono);
-  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [{ value: m, ...d }, ...(troco ? [{ value: troco, ...d }] : []), { value: m, ...d }]));
-  return guardar(w, tx, txidHex, { amount: 0, to: toHex(d.addr), fee: taxa });
-}
 export const guardar = (w, tx, txidHex, dados) => { const bytes = encodeTx(tx); w.guardarAssinado({ txidHex, bytes, ...dados }); return { bytes, txidHex }; };
 
 /** Paga só com moedas de um endereço meu: é assim que a cadeia sabe quem anunciou, abriu a jogada ou pagou a aposta. */
 export async function doMeuEndereco(w, chain, donos, dono, saidas, taxa, devolucao, dados) {
   const total = saidas.reduce((s, o) => s + o.value, 0) + taxa, moedas = saldoDeRaiz(w, chain, donos).filter((u) => `${u.type}:${u.addrHex}` === dono);
-  let { lista, troco } = juntar(moedas, total + (saidas.length ? 0 : MIN_RAIZ_NOS)); if (!saidas.length) troco += MIN_RAIZ_NOS;
+  // a menor moeda que resolve: gastar uma grande por um passo pequeno prenderia o troco dela por 12 blocos à toa
+  const uma = saidas.length ? null : moedas.filter((u) => u.value >= total + MIN_RAIZ_NOS).sort((a, b) => a.value - b.value)[0]; let { lista, troco } = uma ? { lista: [uma], troco: uma.value - total } : juntar(moedas, total + (saidas.length ? 0 : MIN_RAIZ_NOS)); if (!uma && !saidas.length) troco += MIN_RAIZ_NOS;
   const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [...saidas, ...(troco ? [{ value: troco, ...destino(dono) }] : [])], devolucao));
   return guardar(w, tx, txidHex, { ...dados, fee: taxa });
 }

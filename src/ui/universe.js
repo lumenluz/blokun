@@ -9,6 +9,7 @@ import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { blokitasPanel } from './blokitas.js';
 import { ligaBluncard } from './bluncard-moldura.js';
+import { ligaValendo } from './arena-valendo.js';
 import { BlockNetwork } from './block-network.js';
 import { logoSVG } from './brand.js';
 import { desenharMarca } from './brand-hero.js';
@@ -215,7 +216,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const expoBtn=botaoExpo('Blokun Art','main-expo','gem',abreArte);
   // O Bluncard mora dentro do Blokun Art: o botão DUELOS de lá pede, e o app abre a arena. Ao fechar, volta para o Blokun Art.
   // O saldo de treino do jogo fica com o app: a moldura não tem armazenamento próprio.
-  function ligaArte(quadro){const ouve=e=>{if(e.source!==quadro.contentWindow||e.data?.blokunArt!=='duelos')return;if(expo)expo.volta=null;fechaExpo();abreExpo(expoBtn,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',ligaBluncard,abreArte);};addEventListener('message',ouve);return()=>removeEventListener('message',ouve);}
+  // No duelo valendo, a arena só pede: a senha e as assinaturas ficam com o app (arena-valendo.js).
+  const abreArena=volta=>abreExpo(expoBtn,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',quadro=>{const a=ligaBluncard(quadro),b=ctx.mercado?ligaValendo(quadro,ctx):null;return()=>{a();b?.();};},volta);
+  const pedeArena=()=>{if(expo){expo.volta=null;fechaExpo();}abreArena(null);};addEventListener('blokun:arena',pedeArena);cleanup.add(()=>removeEventListener('blokun:arena',pedeArena));
+  function ligaArte(quadro){const ouve=e=>{if(e.source!==quadro.contentWindow||e.data?.blokunArt!=='duelos')return;if(expo)expo.volta=null;fechaExpo();abreArena(abreArte);};addEventListener('message',ouve);return()=>removeEventListener('message',ouve);}
   cleanup.add(()=>{if(expo)expo.volta=null;fechaExpo();});
   const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);

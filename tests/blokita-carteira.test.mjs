@@ -4,11 +4,22 @@ import assert from 'node:assert/strict';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 import { decodeTx } from '../src/core/tx.js';
-import { ESPERA, valorDa } from '../src/monolito/donos.js';
-import { Posse, lerDonos, ancorar, anunciar, reservar, concluir, compraDe } from '../src/monolito/negocio.js';
-import { desafiar, aceitar, abrirJogada, pagarAposta, acharJogada, FOLGA } from '../src/monolito/duelo.js';
-import { ATAQUE, DEFESA, REVERTE } from '../src/bluncard/regras.js';
+import { valorDa } from '../src/monolito/donos.js';
+import { Posse, lerDonos, anunciar, reservar, concluir, compraDe, destino, entrada, guardar, juntar, minha, pagamento, saldoDeRaiz } from '../src/monolito/negocio.js';
+import { MIN_RAIZ_NOS } from '../src/core/raiz.js';
 import { COIN, NET, ATIVA_EM, nova, chave, minerar, vazios, soma } from './raiz-util.mjs';
+
+/** Prende a peça numa moeda pequena do dono. O app não usa mais; a regra de posse continua valendo para quem fizer. */
+async function ancorar(w, chain, donos, h, taxa) {
+  const p = donos.pecas.get(h); if (!p || !minha(w, p.dono)) throw new Error('Esta Blokita não é sua');
+  if (p.duelo) throw new Error('Esta Blokita está num duelo'); if (p.venda) throw new Error('Esta Blokita está à venda'); if (p.nova) throw new Error('Esta Blokita já está sendo preparada');
+  const livres = w.coins(chain).spendable; if (p.ancora && livres.some((u) => u.key === p.ancora)) throw new Error('Esta Blokita já está pronta');
+  const moedas = saldoDeRaiz(w, chain, donos), dela = moedas.filter((u) => `${u.type}:${u.addrHex}` === p.dono).sort((a, b) => a.value - b.value);
+  if (!dela.length) throw new Error('É preciso ter saldo no endereço que achou esta Blokita');
+  const m = valorDa(h), falta = 2 * m + taxa, uma = dela.find((u) => u.value === falta || u.value >= falta + MIN_RAIZ_NOS) ?? dela.at(-1), { lista, troco } = juntar(moedas, falta, [uma]), r = p.ancora ? null : await w.garantirRaiz(chain), d = r ? { type: r.tipo, addr: fromHex(r.addr) } : destino(p.dono);
+  const { tx, txidHex } = await w.assinarJunto(chain, pagamento(lista.map((u) => entrada(u.key, u.chave)), [{ value: m, ...d }, ...(troco ? [{ value: troco, ...d }] : []), { value: m, ...d }]));
+  return guardar(w, tx, txidHex, { amount: 0, to: toHex(d.addr), fee: taxa });
+}
 
 let ok = 0; const t = async (nome, fn) => { const t0 = performance.now(); await fn(); ok++; console.log(`  ✓ ${nome} (${((performance.now() - t0) / 1000).toFixed(1)} s)`); };
 const TAXA = 5000, guardadas = [];
@@ -70,46 +81,6 @@ await t('comprador que só tem saldo de uso único também compra, e as 17 palav
 await t('queda no meio: o sinal guardado antes de assinar sai igual depois', async () => {
   const { c, bia, h } = await posta(), p = await reservar(bia, c, await ler(c), h, 18 * COIN, TAXA), reaberta = new KeyWallet(bia.store); assert.deepEqual(reaberta.sentTx(p.txidHex), p.bytes);
   const salvo = bia.store.save; let n = 0; const y = await posta(); y.bia.store.save = (o) => { n++; salvo.call(y.bia.store, o); if (o.paymentIntents?.length) throw new Error('caiu'); }; await assert.rejects(reservar(y.bia, y.c, await ler(y.c), y.h, 18 * COIN, TAXA), /caiu/); assert.ok(n);
-});
-
-// ---------- duelo
-const FORCA = (h) => 1 + h * 7919 % 97, ver = (c) => lerDonos(c, { inicio: ATIVA_EM, forca: FORCA });
-/** Ana e Bia com duas cartas prontas cada uma. */
-async function mesa() { const x = await base(), { c, ana, bia, h } = x; let d = await ver(c); for (const [w, i] of [[ana, 0], [bia, 1], [ana, 2], [bia, 3]]) { await entra(c, (await ancorar(w, c, d, h + i, TAXA)).bytes); d = await ver(c); } await vazios(c, 14); return { ...x, d: await ver(c) }; }
-const JOGO = [[[0, ATAQUE], [2, ATAQUE]], [[1, ATAQUE], [3, ATAQUE]]], altos = (h, j) => j.map(([i, p]) => [h + i, p]);
-/** Desafio de Ana aceito por Bia, com o duelo já firme. */
-async function duelo(regra, jogo = JOGO, volta = 13) { const x = await mesa(), { c, ana, bia, h } = x, r = { cartas: 2, ...regra }, a0 = total(ana, c), b0 = total(bia, c); await entra(c, (await desafiar(ana, c, x.d, r, altos(h, jogo[0]), [h, h + 2], TAXA)).bytes); let d = await ver(c); await entra(c, (await aceitar(bia, c, d, d.duelos[0], altos(h, jogo[1]), [h + 1, h + 3], TAXA)).bytes); await vazios(c, volta); d = await ver(c); return { ...x, d, a0, b0 }; }
-
-await t('duelo por cartas pela carteira: cada um só gasta a sua taxa, e a carta perdida muda de dono', async () => {
-  const x = await duelo({ tipo: 'carta' }), { c, ana, bia, h } = x; let d = x.d; assert.equal(total(ana, c), x.a0 - TAXA - 1); assert.equal(total(bia, c), x.b0 - TAXA - 1);
-  await entra(c, (await abrirJogada(ana, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); await assert.rejects(abrirJogada(ana, c, d, d.duelos[0], TAXA), /Não há jogada/);
-  await entra(c, (await abrirJogada(bia, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); assert.equal(d.duelos[0].como, 'jogado');
-  for (const [i, j] of [[0, 1], [2, 3]]) { const forte = FORCA(h + i) > FORCA(h + j) ? x.ra : x.rb; for (const k of [i, j]) assert.equal(d.pecas.get(h + k).dono, `3:${forte.addr}`); }
-});
-await t('duelo por BLUN pela carteira: quem perde paga o valor exato a quem ganhou', async () => {
-  const x = await duelo({ tipo: 'blun', aposta: 6 * COIN }, [JOGO[0], [[1, DEFESA], [3, REVERTE]]]), { c, ana, bia } = x; let d = x.d;
-  await entra(c, (await abrirJogada(ana, c, d, d.duelos[0], TAXA)).bytes, (await abrirJogada(bia, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); const q = d.duelos[0]; assert.ok(q.deve, q.como);
-  const [perde, ganha] = q.deve.quem ? [bia, ana] : [ana, bia]; await assert.rejects(pagarAposta(ganha, c, d, q, TAXA), /Não há aposta/); await vazios(c, 13); d = await ver(c); const [p0, g0] = [total(perde, c), total(ganha, c)];
-  await entra(c, (await pagarAposta(perde, c, d, d.duelos[0], TAXA)).bytes); d = await ver(c); assert.equal(d.duelos[0].como, 'pago'); assert.equal(total(ganha, c), g0 + q.deve.valor); assert.equal(total(perde, c), p0 - q.deve.valor - TAXA);
-});
-await t('o outro lado some em qualquer passo: nada do meu saldo fica preso', async () => {
-  // antes da troca de regra, 49,97 BLUN ficavam presos aqui para sempre
-  const x = await mesa(), { c, ana, bia, h } = x, r = { tipo: 'blun', cartas: 1, aposta: 6 * COIN }, livre = (w) => w.balance(c).spendable, a0 = livre(ana), b0 = livre(bia);
-  await entra(c, (await desafiar(ana, c, x.d, r, [[h, ATAQUE]], [h], TAXA)).bytes); await vazios(c, 13); assert.equal(livre(ana), a0 - TAXA - 1, 'ninguém aceitou'); await vazios(c, ESPERA); let d = await ver(c); assert.equal(d.duelos[0].como, 'ninguém aceitou');
-  await entra(c, (await desafiar(ana, c, d, r, [[h, ATAQUE]], [h], TAXA)).bytes); d = await ver(c); const q = d.duelos.find((y) => !y.fim); await entra(c, (await aceitar(bia, c, d, q, [[h + 1, ATAQUE]], [h + 1], TAXA)).bytes); await vazios(c, 13);
-  assert.equal(livre(ana), a0 - 2 * TAXA - 2); assert.equal(livre(bia), b0 - TAXA - 1); await vazios(c, 2 * ESPERA); d = await ver(c); assert.equal(d.duelos.at(-1).como, 'ninguém abriu'); for (const w of [ana, bia]) { const b = w.balance(c); assert.equal(b.aguardando + b.travado, 0); } assert.ok(d.pronta(h, d.pecas.get(h).dono, (k) => c.utxo.get(k).height), 'a carta volta pronta');
-});
-await t('antes de assinar: desafio que mudou, já aceito, meu, no fim do prazo, carta de outro, aposta miúda e saldo curto são recusados', async () => {
-  const x = await mesa(), { c, ana, bia, h } = x, r = { tipo: 'blun', cartas: 1, aposta: 6 * COIN }, marcas = (w) => JSON.stringify(w.state.chavesDeRaiz), a1 = marcas(ana), b1 = marcas(bia), D = (o, j = [[h, ATAQUE]], m = [h]) => desafiar(ana, c, x.d, { ...r, ...o }, j, m, TAXA);
-  await assert.rejects(D({ aposta: 5000 * COIN }), /insuficiente/); await assert.rejects(D({ aposta: 999_999 }), /mínima/); await assert.rejects(D({ tipo: 'carta' }), /mínima/); await assert.rejects(D({}, [[h + 1, ATAQUE]], [h + 1]), /só Blokitas suas/); await assert.rejects(D({}, [[h + 2, ATAQUE]], [h]), /Jogada inválida/); await assert.rejects(D({ cartas: 2, aposta: 6 * COIN }, [[h, REVERTE], [h + 2, REVERTE]], [h, h + 2]), /Jogada inválida/); assert.equal(marcas(ana), a1);
-  await entra(c, (await D({})).bytes); let d = await ver(c); const q = d.duelos[0], ac = (w, o = {}, j = h + 1) => aceitar(w, c, d, { ...q, ...o }, [[j, ATAQUE]], [j], TAXA);
-  await assert.rejects(ac(bia, { aposta: COIN }), /mudou/); await assert.rejects(ac(ana, {}, h + 2), /é seu/); await assert.rejects(ac(bia, { id: '0'.repeat(64) }), /não está mais aberto/); await assert.rejects(abrirJogada(ana, c, d, q, TAXA), /Não há jogada/); assert.equal(marcas(bia), b1);
-  const p = await ac(bia); assert.equal((await c.addTx(p.bytes)).status, 'aceita'); await assert.rejects(aceitar(bia, c, d, q, [[h + 3, ATAQUE]], [h + 3], TAXA), /não está mais aberto/); await entra(c); d = await ver(c); await assert.rejects(ac(bia, {}, h + 3), /não está mais aberto/); await assert.rejects(abrirJogada(ana, c, d, d.duelos[0], TAXA), /confirmar/, 'a jogada só aparece com o aceite firme');
-  const y = await mesa(); await entra(y.c, (await desafiar(y.ana, y.c, y.d, r, [[h, ATAQUE]], [h], TAXA)).bytes); await vazios(y.c, 67); d = await ver(y.c); await assert.rejects(aceitar(y.bia, y.c, d, d.duelos[0], [[h + 1, ATAQUE]], [h + 1], TAXA), /prazo/);
-});
-await t('celular perdido no meio do duelo: as 17 palavras refazem a jogada, e carteira alheia não a acha', async () => {
-  const x = await duelo({ tipo: 'carta' }, [[[2, DEFESA], [0, REVERTE]], JOGO[1]]), { c, ana, bia } = x, q = x.d.duelos[0], certa = ana.jogadaDe(q.lacres[0]); assert.ok(certa); delete ana.state.jogadas; assert.equal(ana.jogadaDe(q.lacres[0]), null);
-  assert.equal(await acharJogada(ana, q), certa); assert.equal(ana.jogadaDe(q.lacres[0]), certa); const troca = structuredClone(q); troca.lacres.reverse(); troca.sementes.reverse(); assert.equal(await acharJogada(bia, { ...troca, lados: q.lados }), null); assert.ok(FOLGA > 0);
 });
 
 // ---------- posse seguida ao vivo

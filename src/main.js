@@ -389,7 +389,7 @@ async function boot() {
   ctx.mercado = new Mercado({ wallet, chain, taxa: 10_000, provas: provasDoRelay(chain.net.id), mudou: () => dispatchEvent(new Event('blokun:blokitas')) });
   ctx.pedirSenha = (titulo, cleanup) => askPin(wallet, titulo, cleanup);
   let lendoPecas = null;
-  const lerPecas = () => { if (lendoPecas || pageLeaving || locking || !wallet.ready || wallet.locked || !chain.net.raiz) return; lendoPecas = setTimeout(() => { lendoPecas = null; if (!pageLeaving && !locking && ctx.walletChainCaughtUp()) void ctx.mercado.atualizar().catch(() => { /* tenta de novo no próximo bloco */ }); }, 400); };
+  const lerPecas = () => { if (lendoPecas || pageLeaving || locking || !wallet.ready || wallet.locked || !chain.net.raiz) return; lendoPecas = setTimeout(() => { lendoPecas = null; if (!pageLeaving && !locking && ctx.walletChainCaughtUp()) void ctx.mercado.atualizar().then(() => ctx.mercado.cuidar()).catch(() => { /* tenta de novo no próximo bloco */ }); }, 400); };
   chain.onChange(lerPecas); addEventListener('blokun:net', lerPecas);
   ctx.setInternet = (enabled) => {
     if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
@@ -408,7 +408,7 @@ async function boot() {
   let primed = false;
   const watchWallet = () => {
     if (pageLeaving || locking || !wallet.ready || !chain.trabalhoSuficiente) return;
-    const announce = primed && !activeTransfer && true;
+    const announce = primed && !activeTransfer && !ctx.naArena; // na arena, o aviso contaria o resultado antes do combate
     const items = wallet.history(chain, 25);
     for (const it of items) {
       if (it.kind === 'minerado' || !it.value) continue; // anúncio de Blokita: não entrou nem saiu valor
@@ -431,7 +431,7 @@ async function boot() {
       if (height === undefined) continue;
       pendingSeen.delete(txid);
       // anúncio, desafio e jogada só gastam a taxa: não são um envio, e a aba Blokitas já mostra o andamento
-      if (announce && !(it.kind === 'enviado' && it.value <= 1)) celebrate({
+      if (announce && !(it.kind === 'enviado' && it.value <= 2)) celebrate({
         kind: 'confirmado',
         amount: fmtLMN(it.value, 4),
         title: `${it.kind === 'enviado' ? t('Envio') : t('Recebimento')} confirmado`,
