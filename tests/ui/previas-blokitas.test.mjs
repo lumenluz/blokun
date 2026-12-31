@@ -1,83 +1,44 @@
-// Rode com: npm ci --prefix sim && node --test tests/ui/previas-blokitas.test.mjs
+// As prévias aparecem na hora e sem placa de vídeo, no Chromium e no WebKit (o motor do iPhone).
+// Rode com: npm run build && npm ci --prefix sim && node --test tests/ui/previas-blokitas.test.mjs     NAVEGADORES=chromium,webkit
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { monolitos } from '../../scripts/monolitos.mjs';
 
-const { chromium, devices } = createRequire(new URL('../../sim/package.json', import.meta.url))('playwright');
-const paginas = monolitos(() => '');
+const pw = createRequire(new URL('../../sim/package.json', import.meta.url))('playwright'), dist = new URL('../../dist/', import.meta.url);
+const servidor = createServer((q, r) => {
+  let f = new URL('.' + new URL(q.url, 'http://x').pathname, dist); if (existsSync(f) && statSync(f).isDirectory()) f = new URL('index.html', f.href.replace(/\/?$/, '/'));
+  if (!existsSync(f)) { r.statusCode = 404; return r.end(); }
+  r.setHeader('Content-Type', { html: 'text/html; charset=utf-8', js: 'text/javascript', woff2: 'font/woff2', svg: 'image/svg+xml', webp: 'image/webp' }[f.pathname.split('.').pop()] ?? 'application/octet-stream'); r.end(readFileSync(f));
+}).listen(0, '127.0.0.1');
+await once(servidor, 'listening'); servidor.unref(); const base = `http://127.0.0.1:${servidor.address().port}/`;
+/** A imagem chegou e está à vista? */
+const chegou = (i) => i.complete && i.naturalWidth > 0 && getComputedStyle(i).opacity !== '0' && i.getBoundingClientRect().width > 40;
 
-async function abrir(t, caminho, placa) {
-  const servidor = createServer((req, res) => {
-    const path = new URL(req.url, 'http://localhost').pathname;
-    if (path === '/carteira') {
-      res.setHeader('Content-Type', 'text/html');
-      return res.end('<meta name="viewport" content="width=device-width,initial-scale=1"><iframe style="width:100%;height:320px" sandbox="allow-scripts" src="/pt/exposicao/#carteira" title="Blokitas"></iframe>');
-    }
-    const conteudo = paginas.get(path.slice(1).replace(/\/$/, '/index.html'));
-    if (!conteudo) { res.statusCode = 404; return res.end(); }
-    res.setHeader('Content-Type', path.endsWith('.woff2') ? 'font/woff2' : 'text/html; charset=utf-8');
-    res.end(conteudo);
-  }).listen(0, '127.0.0.1');
-  await once(servidor, 'listening');
-  t.after(() => servidor.close());
-  const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
-  t.after(() => browser.close());
-  const ctx = await browser.newContext({ ...devices['Pixel 7'], locale: 'pt-BR', reducedMotion: 'reduce' });
-  await ctx.routeWebSocket(/^wss?:/, s => s.close());
-  await ctx.addInitScript(placa);
-  const pagina = await ctx.newPage();
-  await pagina.goto(`http://127.0.0.1:${servidor.address().port}/${caminho}`);
-  return pagina;
-}
-
-for (const caminho of ['pt/exposicao/', 'carteira']) {
-  test(`prévia continua visível quando WebGL2 é recusado · ${caminho}`, async t => {
-    const p = await abrir(t, caminho, () => {
-      const original = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function(tipo, ...opcoes) {
-        return tipo === 'webgl2' ? null : original.call(this, tipo, ...opcoes);
-      };
-    });
-    const quadro = caminho === 'carteira' ? p.frameLocator('iframe') : p;
-    await quadro.locator('#prateleira .pv .selo-previa').first().waitFor({ timeout: 2000 });
-    const estado = quadro.locator('[data-estado-arte]');
-    await estado.waitFor({ timeout: 4000 });
-    assert.match(await estado.textContent(), /3D.*indisponível/);
-    assert.equal(await quadro.locator('#prateleira .pv.acesa').count(), 0);
-    if (caminho === 'carteira') {
-      const f = p.frames().find(x => x.url().endsWith('#carteira'));
-      assert.equal(await f.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
-    }
+for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
+  const aparelho = pw.devices[nome === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const abrir = async (t, caminho) => {
+    const b = await pw[nome].launch(nome === 'chromium' && process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] } : {}); t.after(() => b.close());
+    const ctx = await b.newContext({ ...aparelho, locale: 'pt-BR' }); if (ctx.routeWebSocket) await ctx.routeWebSocket(/^wss?:/, (s) => s.close());
+    await ctx.addInitScript(() => { globalThis.placa = 0; const o = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { if (/webgl/.test(k)) { globalThis.placa++; return null; } return o.call(this, k, ...a); }; });
+    const p = await ctx.newPage(), erros = []; p.on('pageerror', (e) => erros.push(e.message)); await p.goto(base + caminho); return { p, erros };
+  };
+  test(`exposição: todas as prévias à vista em até 1,5 s, sem placa de vídeo · ${nome}`, async (t) => {
+    const { p, erros } = await abrir(t, 'pt/exposicao/'); await p.waitForFunction(() => { const l = [...document.querySelectorAll('#prateleira img')]; return l.length === 12 && l.every((i) => i.complete && i.naturalWidth) && document.querySelector('#clara').naturalWidth && !document.querySelector('#palco').classList.contains('troca'); }, null, { timeout: 8000 });
+    const ms = await p.evaluate(() => performance.now()); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); for (let i = 0; i < 12; i++) assert.ok(await p.locator('#prateleira img').nth(i).evaluate(chegou), `prévia ${i}`);
+    await p.locator('#formas').scrollIntoViewIfNeeded(); await p.waitForFunction(() => document.querySelector('#formas img').naturalWidth > 0);
+    assert.equal(await p.evaluate(() => globalThis.placa), 0, 'a espera não usa a placa'); assert.deepEqual(erros, []); console.log(`    ${nome}: prontas em ${ms.toFixed(0)} ms`);
+  });
+  test(`rolagem livre enquanto a luz passa · ${nome}`, async (t) => {
+    const { p } = await abrir(t, 'pt/exposicao/'); await p.locator('#prateleira .pv').nth(11).waitFor({ state: 'attached' });
+    const pior = await p.evaluate(() => new Promise((ok) => { let antes = performance.now(), m = 0, n = 0; const q = (t) => { m = Math.max(m, t - antes); antes = t; scrollTo(0, n * 12); if (++n < 60) requestAnimationFrame(q); else ok(m); }; requestAnimationFrame(q); })); assert.ok(pior < 250, `parou ${pior.toFixed(0)} ms`); console.log(`    ${nome}: maior parada ${pior.toFixed(0)} ms`);
+  });
+  test(`carteira: as seis prévias aparecem na aba, sem quadro e sem placa · ${nome}`, async (t) => {
+    const { p, erros } = await abrir(t, ''); await p.getByRole('button', { name: 'Criar carteira nova' }).click({ timeout: 15000 }); await p.waitForTimeout(1200); for (let k = 0; k < 2; k++) { for (const d of '123456') await p.keyboard.press(d); await p.waitForTimeout(1500); }
+    await p.getByRole('button', { name: 'Anotei no papel' }).click({ timeout: 20000 }); const t0 = Date.now(); await p.getByRole('tab', { name: 'Blokitas' }).click(); const c = p.locator('.wallet-blokitas-vagas img'); await p.waitForFunction(() => { const l = [...document.querySelectorAll('.wallet-blokitas-vagas img')]; return l.length === 6 && l.every((i) => i.naturalWidth); }, null, { timeout: 3000 }); const ms = Date.now() - t0;
+    for (let i = 0; i < 6; i++) { assert.ok(await c.nth(i).evaluate(chegou), `prévia ${i}`); const q = await c.nth(i).boundingBox(); assert.ok(q.width > 50 && Math.abs(q.width - q.height) < 2, 'quadrada e visível'); }
+    assert.equal(await p.locator('.wallet-blokitas iframe').count(), 0); assert.equal(await p.evaluate(() => globalThis.placa), 0); assert.deepEqual(erros, []); if (process.env.FOTOS) await p.screenshot({ path: `${process.env.FOTOS}/carteira-${nome}.png` }); console.log(`    ${nome}: aba aberta em ${ms} ms`);
   });
 }
-
-test('a primeira peça da prateleira ganha do palco e a placa descansa ao perder o quadro', async t => {
-  const p = await abrir(t, 'pt/exposicao/', () => {
-    const original = HTMLCanvasElement.prototype.getContext;
-    globalThis.levantamentos = [];
-    HTMLCanvasElement.prototype.getContext = function(tipo, ...opcoes) {
-      if (tipo !== 'webgl2') return original.call(this, tipo, ...opcoes);
-      const canvas = this, x = original.call(this, '2d');
-      let perdeu = false;
-      const gl = {
-        createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, createProgram: () => ({}),
-        createShader: () => ({}), deleteShader() {}, deleteProgram() {}, shaderSource() {}, compileShader() {}, attachShader() {}, bindAttribLocation() {}, linkProgram() {},
-        getExtension: () => null, getProgramParameter: () => true, getUniformLocation: () => ({}),
-        fenceSync: () => ({}), flush() {}, clientWaitSync: () => 0x911a, deleteSync() {},
-        isContextLost: () => perdeu, viewport() { levantamentos.push(canvas.width); }, useProgram() {},
-        enableVertexAttribArray() {}, vertexAttribPointer() {}, uniform2f() {}, uniform1fv() {}, uniform3fv() {}, uniform1i() {}, uniform1f() {},
-        enable() {}, scissor() {}, drawArrays() { x.fillStyle = '#6a7b86'; x.fillRect(0, 0, canvas.width, canvas.height); },
-      };
-      globalThis.perderQuadro = () => { perdeu = true; canvas.dispatchEvent(new Event('webglcontextlost')); };
-      return gl;
-    };
-  });
-  await p.locator('#prateleira .pv.acesa').first().waitFor({ timeout: 5500 });
-  assert.ok((await p.evaluate(() => levantamentos[0])) <= 160, 'o primeiro desenho deve ser a miniatura leve');
-  await p.evaluate(() => { perderQuadro(); document.querySelector('#formas').scrollIntoView(); });
-  await p.locator('[data-estado-arte]').waitFor({ timeout: 4000 });
-  assert.ok(await p.locator('#formas .pc .selo-previa').first().isVisible());
-});

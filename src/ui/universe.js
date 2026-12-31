@@ -452,7 +452,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if (pecas && blokitas.children.length && nasceu !== !!painelBlokitas) { painelBlokitas = null; blokitas.replaceChildren(); }
       if (pecas && nasceu && !painelBlokitas) { painelBlokitas = blokitasPanel(ctx, walletCleanup, { autoriza: (titulo) => ctx.pedirSenha(titulo, walletCleanup) }); blokitas.replaceChildren(painelBlokitas.element); }
       else if (pecas && !blokitas.children.length) blokitas.append(
-        h('iframe', { class: 'wallet-blokitas-quadro', title: 'Blokitas', tabindex: '-1', 'aria-hidden': 'true', src: (language().startsWith('pt') ? 'pt/exposicao/' : 'en/exhibition/') + '#carteira', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer' }),
+        // Prévias já desenhadas: sem quadro à parte e sem placa de vídeo, iguais em qualquer celular.
+        h('div', { class: 'wallet-blokitas-vagas', 'aria-hidden': 'true' }, [10, 7, 9, 3, 6, 2].map((f) => h('img', { src: `previas/${f}.webp`, width: 320, height: 320, alt: '', decoding: 'async' }))),
         h('b', {}, t('A primeira Blokita ainda não nasceu')),
         h('p', {}, t('Quando você achar um bloco depois da estreia, a sua Blokita aparece aqui.')),
         h('button', { type: 'button', class: 'wallet-menu-action', onclick: () => expoBtn.click() }, materialIcon('gem', 22), t('Ver a contagem')));

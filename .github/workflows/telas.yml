@@ -23,7 +23,8 @@ jobs:
       - run: python3 tests/ui/mercado_fora_test.py
       - run: python3 tests/ui/exposicao_test.py
       - run: npm ci --prefix sim --no-audit --no-fund
-      - run: CHROME="$(command -v google-chrome)" node --test tests/ui/previas-blokitas.test.mjs
+      - run: cd sim && npx playwright install --with-deps webkit
+      - run: CHROME="$(command -v google-chrome)" NAVEGADORES=chromium,webkit node --test tests/ui/previas-blokitas.test.mjs
   bluncard:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

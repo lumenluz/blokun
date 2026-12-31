@@ -72,8 +72,15 @@ export function costas() {
   const b = x.createRadialGradient(300, 410, 40, 300, 410, 270); b.addColorStop(0, '#07080c'); b.addColorStop(.62, 'rgba(7,8,12,.92)'); b.addColorStop(1, 'rgba(7,8,12,0)'); x.fillStyle = b; x.fillRect(0, 0, W, H); x.restore();
   x.save(); x.translate(300 - 131, 410 - 150); x.scale(4.1, 4.1); for (const [, p, cor] of LOGO_OPEN.matchAll(/d="([^"]+)" fill="([^"]+)"/g)) { x.fillStyle = cor; x.fill(new Path2D(p)); } x.restore(); x.textAlign = 'center'; x.fillStyle = '#e9c98c'; x.font = `600 27px ${TITULO}`; x.letterSpacing = '14px'; x.fillText('BLOKUN ART', 307, 610); return c;
 }
+/** Enquanto o 3D da peça é calculado, o card mostra a forma no escuro, já desenhada. Fica assim se o aparelho não fizer o 3D. */
+const vultos = new Map();
+const vulto = (f) => { if (!vultos.has(f)) vultos.set(f, (async () => { const i = new Image(); i.src = `previas/${f}-g.webp`; await i.decode(); return i; })().catch(() => { vultos.delete(f); return null; })); return vultos.get(f); };
+/** Desenha o vulto com a borda apagada, para sumir no fundo do card. */
+function poeVulto(x, i, a, b, l) { const c = document.createElement('canvas'); c.width = c.height = l; const q = c.getContext('2d'); q.drawImage(i, 0, 0, l, l); q.globalCompositeOperation = 'multiply'; q.fillStyle = '#5a6070'; q.fillRect(0, 0, l, l); q.globalCompositeOperation = 'destination-in'; const g = q.createRadialGradient(l / 2, l / 2, l * .3, l / 2, l / 2, l * .5); g.addColorStop(0, '#000'); g.addColorStop(1, 'transparent'); q.fillStyle = g; q.fillRect(0, 0, l, l); x.save(); x.globalCompositeOperation = 'lighter'; x.drawImage(c, a, b); x.restore(); }
 /** Card parado, numa imagem só: para a coleção. */
-export function miniatura(alvo, d, img) { alvo.width = W; alvo.height = H; const x = alvo.getContext('2d'); x.drawImage(frente(d), 0, 0); if (img) x.drawImage(img, 22, 66, 556, 556); x.drawImage(legenda(d), 0, 0); }
+export async function miniatura(alvo, d, img) {
+  if (img) alvo.dataset.pronto = '1'; const v = img ? null : await vulto(d.forma); if (!img && alvo.dataset.pronto) return;
+  alvo.width = W; alvo.height = H; const x = alvo.getContext('2d'); x.drawImage(frente(d), 0, 0); if (img) x.drawImage(img, 22, 66, 556, 556); else if (v) poeVulto(x, v, 22, 66, 556); x.drawImage(legenda(d), 0, 0); }
 
 const calmo = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 /**
@@ -86,7 +93,9 @@ export function cardVivo(d, linhas, { pedir, fechado = false, aoVirar = () => {}
   let vivo = true, virada = fechado ? 180 : 0, alvo = virada, rx = 0, ry = 0, ax = 0, ay = 0, solto = true, desde = 0, atual = null; const quadros = new Map(), ANG = Array.from({ length: 15 }, (_, i) => +((i - 7) * .05).toFixed(2));
   const poe = (g) => { let melhor = null; for (const k of quadros.keys()) if (melhor === null || Math.abs(k - g) < Math.abs(melhor - g)) melhor = k; if (melhor === null || melhor === atual) return; atual = melhor; const x = peca.getContext('2d'); x.clearRect(0, 0, 640, 640); x.drawImage(quadros.get(melhor), 0, 0, 640, 640); };
   // primeiro a de frente; depois as dos lados, do centro para as pontas, enquanto o card já responde
-  void (async () => { for (const g of [...ANG].sort((a, b) => Math.abs(a) - Math.abs(b))) { if (!vivo) return; const img = await pedir(g).catch(() => null); if (!vivo) return; if (img) { quadros.set(g, img); if (g === 0) { atual = null; poe(0); raiz.classList.add('acesa'); } } if (calmo()) return; } })();
+  void vulto(d.forma).then((v) => { if (v && vivo && !quadros.size) { poeVulto(peca.getContext('2d'), v, 0, 0, 640); raiz.classList.add('acesa'); } }); let custo = 0;
+  void (async () => { for (const g of [...ANG].sort((a, b) => Math.abs(a) - Math.abs(b))) { if (!vivo) return; const t0 = performance.now(), img = await pedir(g).catch(() => null); if (!vivo) return; custo = performance.now() - t0; if (img) { quadros.set(g, img); if (g === 0) { atual = null; poe(0); raiz.classList.add('acesa'); } raiz.classList.add('em3d'); } // aparelho lento fica com a peça de frente: ela ainda se move com o card, e a página segue leve
+    if (calmo() || !img || (g !== 0 && custo > 260)) return; } })();
   const inclina = (px, py) => { ay = (px - .5) * 34; ax = (.5 - py) * 26; solto = false; };
   const move = (e) => { const r = raiz.getBoundingClientRect(); inclina(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))); }, larga = () => { solto = true; desde = performance.now(); };
   raiz.addEventListener('pointermove', move); raiz.addEventListener('pointerleave', larga); raiz.addEventListener('pointercancel', larga);

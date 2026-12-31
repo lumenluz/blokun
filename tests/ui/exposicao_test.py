@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         for largura, altura in ((1440, 900), (1280, 640), (768, 1024), (390, 844), (320, 640)):
             @caso(f'espera da primeira Blokita: contagem, três abas e nenhuma peça à venda · {lingua} {largura}x{altura}')
             def _():
-                p = pagina(lingua, caminho, largura, altura); expect(p.locator('.pv.acesa').nth(2)).to_be_attached(timeout=60000); expect(p.locator('#relogio:not(.mudo)')).to_be_visible(timeout=15000); foto(p, f'espera-{lingua}-{largura}')
+                p = pagina(lingua, caminho, largura, altura); expect(p.locator('.pv img').nth(11)).to_be_attached(timeout=3000); expect(p.locator('#relogio:not(.mudo)')).to_be_visible(timeout=15000); foto(p, f'espera-{lingua}-{largura}')
                 expect(p.locator('#ate')).to_contain_text(bloco); assert int(re.sub(r'\D', '', p.locator('#numero').inner_text())) > 0
                 for aba in ('venda', 'minhas', 'nasceram'):
                     antes = p.locator('#nome').inner_text(); p.click(f'[data-aba={aba}]'); expect(p.locator('#nome')).not_to_have_text(antes); expect(p.locator(f'[data-aba={aba}]')).to_have_attribute('aria-selected', 'true')
@@ -84,7 +84,7 @@ with sync_playwright() as pw:
             p.evaluate("()=>{globalThis.some=false;document.dispatchEvent(new Event('visibilitychange'))}"); expect(p.locator('#numero')).to_have_text('500', timeout=4000); expect(p.locator('#agora')).to_have_text('Bloco 2.700'); ctx.close()
 
     for lingua, largura in (('pt-BR', 1280), ('en', 390)):
-        @caso(f'aba Blokitas na carteira: lugares vagos, sem ver a carteira, e o saldo volta igual · {lingua} {largura}px')
+        @caso(f'aba Blokitas na carteira: prévias no próprio app, e o saldo volta igual · {lingua} {largura}px')
         def _():
             p = pagina(lingua, largura=largura); p.wait_for_timeout(1200); p.locator('button', has_text=re.compile('Criar carteira nova|Create (a )?new wallet', re.I)).first.click(timeout=15000); p.wait_for_timeout(1200)
             for _k in range(2):
@@ -92,8 +92,7 @@ with sync_playwright() as pw:
                 p.wait_for_timeout(1500)
             p.locator('button', has_text=re.compile('Anotei no papel|wrote|paper', re.I)).last.click(timeout=15000)
             endereco = p.locator('.universe-wallet').inner_text(); abas = p.locator('.wallet-main-tabs button'); abas.nth(1).click(); expect(p.locator('.wallet-overview')).to_be_hidden()
-            q = p.frame_locator('.wallet-blokitas-quadro'); expect(q.locator('.pv.acesa').nth(5)).to_be_attached(timeout=60000); expect(q.locator('.ficha')).to_be_hidden(); p.wait_for_timeout(900); foto(p, f'carteira-{lingua}-{largura}')
-            f = next(x for x in p.frames if x.url.endswith('#carteira')); assert f.evaluate("()=>{try{localStorage.length;return 'leu'}catch(e){return e.name}}") == 'SecurityError', 'o quadro não lê a carteira'
+            expect(p.locator('.wallet-blokitas-vagas img')).to_have_count(6); expect(p.locator('.wallet-blokitas iframe')).to_have_count(0); p.wait_for_timeout(300); foto(p, f'carteira-{lingua}-{largura}')
             m = p.locator('.wallet-menu-toggle'); m.click(); expect(p.locator('.wallet-blokitas')).to_be_hidden(); expect(p.locator('.wallet-main-tabs')).to_be_hidden(); m.click(); expect(p.locator('.wallet-overview')).to_be_visible(); assert p.locator('.universe-wallet').inner_text() == endereco
             abas.nth(1).click(); p.locator('.wallet-blokitas .wallet-menu-action').click(); expect(p.locator('.expo-quadro')).to_be_visible(); p.context.close()
 
