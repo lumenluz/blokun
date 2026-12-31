@@ -19,10 +19,11 @@ const chegou = (i) => i.complete && i.naturalWidth > 0 && getComputedStyle(i).op
 
 for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
   const aparelho = pw.devices[nome === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
-  const abrir = async (t, caminho) => {
+  const abrir = async (t, caminho, antes) => {
     const b = await pw[nome].launch(nome === 'chromium' && process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] } : {}); t.after(() => b.close());
     const ctx = await b.newContext({ ...aparelho, locale: 'pt-BR' }); if (ctx.routeWebSocket) await ctx.routeWebSocket(/^wss?:/, (s) => s.close());
     await ctx.addInitScript(() => { globalThis.placa = 0; const o = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { if (/webgl/.test(k)) { globalThis.placa++; return null; } return o.call(this, k, ...a); }; });
+    if (antes) await ctx.addInitScript(antes);
     const p = await ctx.newPage(), erros = []; p.on('pageerror', (e) => erros.push(e.message)); await p.goto(base + caminho); return { p, erros };
   };
   test(`exposição: todas as prévias à vista em até 1,5 s, sem placa de vídeo · ${nome}`, async (t) => {
@@ -30,6 +31,11 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
     const ms = await p.evaluate(() => performance.now()); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); for (let i = 0; i < 12; i++) assert.ok(await p.locator('#prateleira img').nth(i).evaluate(chegou), `prévia ${i}`);
     await p.locator('#formas').scrollIntoViewIfNeeded(); await p.waitForFunction(() => document.querySelector('#formas img').naturalWidth > 0);
     assert.equal(await p.evaluate(() => globalThis.placa), 0, 'a espera não usa a placa'); assert.deepEqual(erros, []); console.log(`    ${nome}: prontas em ${ms.toFixed(0)} ms`);
+  });
+  test(`palco aparece em página que abre escondida, sem esperar a próxima troca · ${nome}`, async (t) => {
+    const { p } = await abrir(t, 'pt/exposicao/', () => { globalThis.some = true; Object.defineProperty(document, 'hidden', { get: () => globalThis.some }); });
+    await p.waitForTimeout(1200); await p.evaluate(() => { globalThis.some = false; document.dispatchEvent(new Event('visibilitychange')); });
+    await p.waitForFunction(() => document.querySelector('#clara').naturalWidth > 0 && !document.querySelector('#palco').classList.contains('troca'), null, { timeout: 1500 });
   });
   test(`rolagem livre enquanto a luz passa · ${nome}`, async (t) => {
     const { p } = await abrir(t, 'pt/exposicao/'); await p.locator('#prateleira .pv').nth(11).waitFor({ state: 'attached' });
