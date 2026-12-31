@@ -430,7 +430,8 @@ async function boot() {
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       pendingSeen.delete(txid);
-      if (announce) celebrate({
+      // anúncio, desafio e jogada só gastam a taxa: não são um envio, e a aba Blokitas já mostra o andamento
+      if (announce && !(it.kind === 'enviado' && it.value <= 1)) celebrate({
         kind: 'confirmado',
         amount: fmtLMN(it.value, 4),
         title: `${it.kind === 'enviado' ? t('Envio') : t('Recebimento')} confirmado`,

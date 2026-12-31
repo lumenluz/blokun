@@ -3,8 +3,8 @@
 // mesmo tempo. A Blokun não cobra nada: só a taxa da rede.
 import { concatBytes, fromHex, toHex } from '../core/bytes.js';
 import { encodeTx } from '../core/tx.js';
-import { MIN_RAIZ_NOS, TIPOS_RAIZ, folhaRaiz, nivelDoTipo, raizDoCaminho, sighashRaiz } from '../core/raiz.js';
-import { SIG_BYTES, wotsAddressFromSig } from '../core/wots.js';
+import { MIN_RAIZ_NOS, TIPOS_RAIZ } from '../core/raiz.js';
+import { SIG_BYTES } from '../core/wots.js';
 import { Donos, ESPERA, anuncio, precoValido, sinalDe, valorDa } from './donos.js';
 
 const MAX_ENTRADAS = 40;
@@ -23,11 +23,11 @@ export class Posse {
   async #ler(chain) {
     while (true) {
       if (this.velha || (this.donos?.altura && chain.best[this.donos.altura] !== this.hex)) { this.velha = false; this.zerar(); }
-      this.donos ??= new Donos({ inicio: this.inicio, forca: this.forca, nasce: (h) => this.#nasce(chain, h) });
+      this.donos ??= new Donos({ inicio: this.inicio, forca: (h) => this.forca?.(h) ?? 1, nasce: (h) => this.#nasce(chain, h) });
       const h = this.donos.altura ? this.donos.altura + 1 : Math.max(1, this.inicio), hex = chain.best[h];
       if (hex === undefined) return this.donos;
       const txs = chain.entries.get(hex).txs.slice(1).map((x) => ({ id: x.txidHex, tx: x.tx, de: x.tx.inputs.map((i) => ({ type: 1, ...chain.allOutputs.get(toHex(i.prevTxid))[i.prevIndex] })) }));
-      await this.donos.bloco(h, txs); this.hex = hex;
+      try { await this.donos.bloco(h, txs); } catch (e) { this.zerar(); throw e; } this.hex = hex; // bloco lido pela metade não fica
     }
   }
   #nasce(chain, h) {
@@ -118,13 +118,4 @@ export async function reservar(w, chain, donos, h, preco, taxa) {
 export async function concluir(w, chain, donos, h, taxa) {
   const c = compraDe(w, chain, donos, h); if (c?.fase !== 'pagar') erro(c?.fase === 'tarde' ? 'O prazo está no fim: pagar agora poderia não valer' : 'A reserva ainda não está confirmada');
   const [tipo, addr] = donos.pecas.get(h).venda.reserva.quem.split(':'); return pagarAoDono(w, chain, donos, h, c.valor, { tipo: +tipo, addr }, taxa);
-}
-
-/** Caminho e assinatura vindos da outra pessoa, ou erro. Sem isso, a minha chave seria gasta num pagamento que a rede recusa. */
-export async function conferirAssinatura(txid, i, e, { type, addr }, b) {
-  const n = TIPOS_RAIZ.has(type) ? nivelDoTipo(type) : -1; if (b.length !== 1 + n * 32 + SIG_BYTES || b[0] !== n) throw new Error('assinatura do outro lado inválida');
-  const nos = Array.from({ length: n }, (_, k) => b.slice(1 + k * 32, 33 + k * 32)), sig = b.slice(1 + n * 32);
-  const folha = await folhaRaiz(e.chave, await wotsAddressFromSig(sig, await sighashRaiz(txid, i, e.prevTxid, e.prevIndex, type, addr, e.chave)));
-  if (toHex(await raizDoCaminho(folha, e.chave, nos, type)) !== toHex(addr)) throw new Error('assinatura do outro lado inválida');
-  return { nos, sigs: [sig] };
 }
