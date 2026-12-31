@@ -130,6 +130,8 @@ export class Arena {
   /** Centro do holograma de uma casa. */
   centro(s, i) { return V(this.x(i), ALTO, this.z(s) - .18); }
   solta(c) { if (!c) return; this.cena.remove(c.g); c.frente.material.uniforms.t.value.dispose(); c.frente.material.uniforms.p.value.dispose(); c.frente.material.dispose(); c.h.material.uniforms.t.value?.dispose(); c.h.material.dispose(); c.luz.material.dispose(); c.poca.material.dispose(); c.esp.material.dispose(); c.bloco?.children.forEach((b) => b.material.dispose()); }
+  /** O retrato chegou depois da carta: entra no lugar, se o giro ainda não veio. */
+  retrato(h, im) { for (const k of this.casas.flat()) if (k?.c?.h === h && k.h?.material.uniforms.um.value > .5) { const t = new T.Texture(im); t.needsUpdate = true; k.h.material.uniforms.t.value = k.esp.material.uniforms.t.value = t; } }
   /** Põe a carta deitada na casa e acende o holograma. A mesma carta na mesma casa não é refeita. `c.giro`: promessa do quadro com os 36 ângulos. */
   carta(s, i, c) {
     const v = this.casas[s][i]; if (v?.c.h === c.h) { v.c = c; return v; } const g = new T.Group(); g.position.set(this.x(i), 0, this.z(s)); this.cena.add(g); const q = this.quadro_ ??= { face: new T.PlaneGeometry(LARG, ALT).rotateX(-Math.PI / 2), peca: new T.PlaneGeometry(PECA, PECA), poca: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), cone: new T.CylinderGeometry(.92, .34, 1, 40, 1, true).translate(0, .5, 0), corpo: new T.ExtrudeGeometry(chapa(LARG - .02, ALT - .02, .1), { depth: .05, bevelSize: .015, bevelThickness: .015, bevelSegments: 2 }).rotateX(-Math.PI / 2) };

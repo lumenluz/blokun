@@ -10,7 +10,7 @@ import { Posse, anunciar, compraDe, concluir, minha, minhasPecas, reservar } fro
 const alvoDe = (bits) => BigInt(bits & 0x7fffff) << BigInt(8 * ((bits >>> 24) - 3));
 export class Mercado {
   /** provas(hexes): conteúdos das provas da pool para esses blocos, em bytes. */
-  constructor({ wallet, chain, taxa, provas = async () => [], mudou = () => {} }) { Object.assign(this, { w: wallet, chain, taxa, provas, mudou }); this.posse = null; this.graus = new Map(); this.pedidas = new Map(); }
+  constructor({ wallet, chain, taxa, provas = async () => [], mudou = () => {} }) { Object.assign(this, { w: wallet, chain, taxa, provas, mudou }); this.posse = null; this.graus = new Map(); this.pedidas = new Map(); /** Duelos com a tela aberta: a partida cuida deles, e o vigia não repete o pagamento. */ this.jogando = new Set(); }
   get donos() { return this.posse?.donos ?? null; }
   /** Já nasceu alguma? Antes disso a tela mostra a espera. */
   get nasceu() { return !!this.donos?.pecas.size; }
@@ -27,6 +27,8 @@ export class Mercado {
     return novas > 0;
   }
   hash(h) { return this.chain.best[h]; }
+  /** O bloco foi achado pela pool? */
+  daPool(h) { return String.fromCharCode(...this.chain.entryAt(h).txs[0].tx.coinbase.extra.slice(0, 4)) === 'BKP1'; }
   bloco(h) { const a = this.chain.entryAt(h).header.time, b = this.chain.entryAt(h - 1).header.time; return { hora: a, demorou: Math.max(0, a - b) }; }
   /** Grau de mineração: quantas vezes a prova venceu o alvo. Refeito aqui, uma vez por bloco. */
   grau(h) { const hex = this.hash(h); if (!this.graus.has(hex)) { const e = this.chain.entries.get(hex); this.graus.set(hex, powHash(e.bytes.subarray(0, 81), this.chain.net).then((x) => Number(alvoDe(e.header.bits) * 100000n / BigInt('0x' + toHex(x))) / 100000)); } return this.graus.get(hex); }
@@ -56,7 +58,7 @@ export class Mercado {
   async arena() {
     const d = await this.atualizar(); if (!d?.pecas.size) return { ativa: false }; const r = await this.raizDoJogo(), v = await this.previa(), prep = preparo(this.w, this.chain, d, r.nome, this.taxa), livres = v.rodadas.de(r.nome), firmes = new Set(d.mao(r.nome).map((p) => p.h));
     const fora = minhasPecas(this.w, d).filter((p) => p.dono !== r.nome && !p.venda && !p.duelo).map((p) => p.h);
-    return { ativa: true, ...prep, alvo: FICHAS, ficha: FICHA, taxa: this.taxa, preparado: prep.fichas + prep.vindo >= FICHAS / 2, fora, ocupado: v.rodadas.ativo.has(r.nome), cartas: livres.map((h) => ({ h, pendente: !firmes.has(h) })) };
+    return { ativa: true, ...prep, alvo: FICHAS, ficha: FICHA, taxa: this.taxa, preparado: prep.fichas >= 2 || (!prep.vindo && prep.fichas + prep.grandes >= 2 && prep.saldo < FICHAS * FICHA + this.taxa), fora, ocupado: v.rodadas.ativo.has(r.nome), cartas: livres.map((h) => ({ h, pendente: !firmes.has(h) })) };
   }
   /** Separa as fichas e traz as cartas de outros endereços meus. Tudo volta a poder ser gasto em 12 blocos. */
   async preparar() {
@@ -72,7 +74,7 @@ export class Mercado {
   rede(eu) {
     const faz = async (f, ...a) => { const d = this.donos; return (await this.#envia(await f(this.w, this.chain, d, eu, ...a, this.taxa))).txidHex; };
     return { eu, previa: () => this.previa(), forca: (h) => this.grau(h), lacre: async (s) => toHex(await lacre(fromHex(s))), guardar: (l, s) => this.w.guardarJogada(l, s), ultimos: async (rival) => { const v = await this.previa(); return [eu, rival].map((q) => this.#ultimo(v, q)); },
-      mesa: (regra) => faz(assinarMesa, regra), aceite: (id) => faz(assinarAceite, id), jogada: async (s, deve) => { const d = this.donos; return (await this.#envia(await assinarJogada(this.w, this.chain, d, eu, s, this.taxa, deve))).txidHex; } };
+      mesa: async (regra) => { const id = await faz(assinarMesa, regra); this.jogando.add(id); return id; }, aceite: (id) => { this.jogando.add(id); return faz(assinarAceite, id); }, jogada: async (s, deve) => { const d = this.donos; return (await this.#envia(await assinarJogada(this.w, this.chain, d, eu, s, this.taxa, deve))).txidHex; } };
   }
   /** O último duelo dessa pessoa, se ele ainda não terminou dentro de um bloco. */
   #ultimo(v, q) { const x = [...v.rodadas.duelos.values()].filter((d) => d.lados.includes(q)).at(-1); return x && !this.donos.rodadas.duelos.get(x.id)?.fim ? x.id : null; }
@@ -85,7 +87,7 @@ export class Mercado {
   async cuidar() {
     const d = this.donos; if (!d || this.cuidando || !this.w.master) return 0; this.cuidando = true; let fez = 0;
     try {
-      const v = await this.previa(); for (const x of v.rodadas.duelos.values()) { const k = x.lados.findIndex((q) => q && minha(this.w, q)); if (k < 0 || x.fim || !x.lados[1] || this.jogando?.has(x.id)) continue; const eu = x.lados[k], velho = d.altura - x.abriu >= 1, faz = async (p) => { await this.#envia(await p); fez++; };
+      const v = await this.previa(); for (const x of v.rodadas.duelos.values()) { const k = x.lados.findIndex((q) => q && minha(this.w, q)); if (k < 0 || x.fim || !x.lados[1] || this.jogando.has(x.id)) continue; const eu = x.lados[k], velho = d.altura - x.abriu >= 1, faz = async (p) => { await this.#envia(await p); fez++; };
         for (const q of [k, 1 - k]) { const s = !x.jogadas[q] && this.w.jogadaDe(x.lacres[q]); if (s && (q === k || velho)) await faz(assinarJogada(this.w, this.chain, d, eu, s, this.taxa)); }
         if (x.deve?.quem === k && !x.pagos.some((p) => p.saidas.some(([, n]) => n === x.deve.valor))) await faz(assinarPagamento(this.w, this.chain, d, eu, x.id, { valor: x.deve.valor, para: x.lados[1 - k] }, this.taxa)); }
     } catch { /* sem ficha livre agora: tenta de novo no próximo bloco */ } finally { this.cuidando = false; } return fez;

@@ -18,7 +18,8 @@ const erro = (m) => { throw new Error(m); }, nomeDe = (r) => `${r.tipo}:${r.addr
 const doEndereco = (l, eu) => l.filter((u) => `${u.type}:${u.addrHex}` === eu);
 export function preparo(w, chain, donos, eu, taxa) {
   const serve = (u) => u.value >= taxa + MIN_RAIZ_NOS, c = w.coins(chain), prontas = doEndereco(saldoDeRaiz(w, chain, donos), eu), novas = [...doEndereco(c.immature.filter((u) => u.chave !== undefined && !donos.ancoras.has(u.key)), eu), ...c.incoming.filter((u) => u.raizNaFila && u.addrHex === eu.split(':')[1]).map((u) => ({ ...u, height: chain.height + 1 }))].filter(serve);
-  return { fichas: prontas.filter(serve).length, vindo: novas.length, faltam: novas.length ? Math.max(1, Math.min(...novas.map((u) => u.height)) + 12 - 1 - chain.height) : 0, saldo: prontas.reduce((s, u) => s + u.value, 0) };
+  const miuda = (u) => u.value <= 5 * FICHA, vem = novas.filter(miuda), boas = prontas.filter(serve); // moeda grande também serve, mas prenderia o troco dela: só quando não há ficha
+  return { fichas: boas.filter(miuda).length, grandes: boas.filter((u) => !miuda(u)).length, vindo: vem.length, faltam: vem.length ? Math.max(1, Math.min(...vem.map((u) => u.height)) + 12 - 1 - chain.height) : 0, saldo: prontas.reduce((s, u) => s + u.value, 0) };
 }
 /** Separa as fichas. Devolve null quando não há saldo de Endereço Raiz para isso. */
 export async function separarFichas(w, chain, donos, raiz, quantas, taxa) {
@@ -42,7 +43,7 @@ export async function lacrar(w, jogada) { const s = fechar(jogada, crypto.getRan
 /** Dá para começar? A conta que a tela mostra e que é refeita antes de assinar. */
 export function podeJogar(previa, eu, { tipo, cartas, aposta = 0 }, jogada, prep, taxa) {
   if (!apostaValida(tipo, cartas, aposta)) return 'A aposta mínima é 0,01 BLUN por carta'; if (previa.rodadas.ativo.has(eu)) return 'O seu último duelo ainda não terminou';
-  if (!jogadaCerta(jogada, cartas, previa.rodadas.de(eu))) return 'Escolha só Blokitas suas, uma vez cada'; if (prep.fichas < 2) return 'As suas fichas ainda estão voltando'; if (prep.saldo < aposta + 2 * (taxa + MIN_RAIZ_NOS)) return 'O saldo liberado não cobre a aposta'; return null;
+  if (!jogadaCerta(jogada, cartas, previa.rodadas.de(eu))) return 'Escolha só Blokitas suas, uma vez cada'; if (prep.fichas + prep.grandes < 2) return 'As suas fichas ainda estão voltando'; if (prep.saldo < aposta + 2 * (taxa + MIN_RAIZ_NOS)) return 'O saldo liberado não cobre a aposta'; return null;
 }
 const passo = (w, chain, donos, eu, saidas, taxa, campo, amount = 0, to = eu) => doMeuEndereco(w, chain, donos, eu, saidas, taxa, campo, { amount, to: to.split(':')[1] });
 /** lacres: [o meu, o do rival]. antes: último duelo de cada um que ainda espera bloco. */
