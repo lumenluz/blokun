@@ -14,6 +14,8 @@ const servidor = createServer((q, r) => {
   r.setHeader('Content-Type', { html: 'text/html; charset=utf-8', js: 'text/javascript', woff2: 'font/woff2', svg: 'image/svg+xml', webp: 'image/webp' }[f.pathname.split('.').pop()] ?? 'application/octet-stream'); r.end(readFileSync(f));
 }).listen(0, '127.0.0.1');
 await once(servidor, 'listening'); servidor.unref(); const base = `http://127.0.0.1:${servidor.address().port}/`;
+/** Antes de nascer, nenhuma cor e pouca luz: foi assim que o Batista aprovou. */
+const escura = (i) => { const f = getComputedStyle(i).filter; return /grayscale\(1\)/.test(f) && +f.match(/brightness\(([\d.]+)\)/)[1] <= .45; };
 /** A imagem chegou e está à vista? */
 const chegou = (i) => i.complete && i.naturalWidth > 0 && getComputedStyle(i).opacity !== '0' && i.getBoundingClientRect().width > 40;
 
@@ -28,7 +30,7 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
   };
   test(`exposição: todas as prévias à vista em até 1,5 s, sem placa de vídeo · ${nome}`, async (t) => {
     const { p, erros } = await abrir(t, 'pt/exposicao/'); await p.waitForFunction(() => { const l = [...document.querySelectorAll('#prateleira img')]; return l.length === 12 && l.every((i) => i.complete && i.naturalWidth) && document.querySelector('#clara').naturalWidth && !document.querySelector('#palco').classList.contains('troca'); }, null, { timeout: 8000 });
-    const ms = await p.evaluate(() => performance.now()); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); for (let i = 0; i < 12; i++) assert.ok(await p.locator('#prateleira img').nth(i).evaluate(chegou), `prévia ${i}`);
+    const ms = await p.evaluate(() => performance.now()); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); for (let i = 0; i < 12; i++) { assert.ok(await p.locator('#prateleira img').nth(i).evaluate(chegou), `prévia ${i}`); assert.ok(await p.locator('#prateleira img').nth(i).evaluate(escura), `prévia ${i} clara`); } assert.ok(await p.locator('#sombra').evaluate(escura), 'palco claro');
     await p.locator('#formas').scrollIntoViewIfNeeded(); await p.waitForFunction(() => document.querySelector('#formas img').naturalWidth > 0);
     assert.equal(await p.evaluate(() => globalThis.placa), 0, 'a espera não usa a placa'); assert.deepEqual(erros, []); console.log(`    ${nome}: prontas em ${ms.toFixed(0)} ms`);
   });
@@ -44,7 +46,7 @@ for (const nome of (process.env.NAVEGADORES ?? 'chromium').split(',')) {
   test(`carteira: as seis prévias aparecem na aba, sem quadro e sem placa · ${nome}`, async (t) => {
     const { p, erros } = await abrir(t, ''); await p.getByRole('button', { name: 'Criar carteira nova' }).click({ timeout: 15000 }); await p.waitForTimeout(1200); for (let k = 0; k < 2; k++) { for (const d of '123456') await p.keyboard.press(d); await p.waitForTimeout(1500); }
     await p.getByRole('button', { name: 'Anotei no papel' }).click({ timeout: 20000 }); const t0 = Date.now(); await p.getByRole('tab', { name: 'Blokitas' }).click(); const c = p.locator('.wallet-blokitas-vagas img'); await p.waitForFunction(() => { const l = [...document.querySelectorAll('.wallet-blokitas-vagas img')]; return l.length === 6 && l.every((i) => i.naturalWidth); }, null, { timeout: 3000 }); const ms = Date.now() - t0;
-    for (let i = 0; i < 6; i++) { assert.ok(await c.nth(i).evaluate(chegou), `prévia ${i}`); const q = await c.nth(i).boundingBox(); assert.ok(q.width > 50 && Math.abs(q.width - q.height) < 2, 'quadrada e visível'); }
+    for (let i = 0; i < 6; i++) { assert.ok(await c.nth(i).evaluate(chegou), `prévia ${i}`); assert.ok(await c.nth(i).evaluate(escura), `prévia ${i} clara`); const q = await c.nth(i).boundingBox(); assert.ok(q.width > 50 && Math.abs(q.width - q.height) < 2, 'quadrada e visível'); }
     assert.equal(await p.locator('.wallet-blokitas iframe').count(), 0); assert.equal(await p.evaluate(() => globalThis.placa), 0); assert.deepEqual(erros, []); if (process.env.FOTOS) await p.screenshot({ path: `${process.env.FOTOS}/carteira-${nome}.png` }); console.log(`    ${nome}: aba aberta em ${ms} ms`);
   });
 }
