@@ -1040,4 +1040,7 @@ export const translations = [
   ["Você perdeu. Pague {v}. Prazo: {q}.", "You lost. Pay {v}. Time left: {q}.", "Perdiste. Paga {v}. Plazo: {q}."],
   ["Você perdeu. Dá para pagar {v} em cerca de 30 min, quando a rede confirmar.", "You lost. You can pay {v} in about 30 min, once the network confirms.", "Perdiste. Podrás pagar {v} en unos 30 min, cuando la red confirme."],
   ["Você perdeu. O seu troco ainda está confirmando: dá para pagar {v} em {q}.", "You lost. Your change is still confirming: you can pay {v} in {q}.", "Perdiste. Tu cambio aún se está confirmando: podrás pagar {v} en {q}."],
+  ["Empate: você levou {a} e entregou {b}.", "Draw: you took {a} and handed over {b}.", "Empate: te llevaste {a} y entregaste {b}."],
+  ["Você venceu: levou {a} e entregou {b}.", "You won: you took {a} and handed over {b}.", "Ganaste: te llevaste {a} y entregaste {b}."],
+  ["Você perdeu: entregou {b} e levou {a}.", "You lost: you handed over {b} and took {a}.", "Perdiste: entregaste {b} y te llevaste {a}."],
 ];

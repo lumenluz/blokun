@@ -12,6 +12,18 @@ const tempo = (n) => (n <= 5 ? t('cerca de {n} min', { n: Math.max(1, n) * 10 })
 const cartasTxt = (n) => (n === 1 ? t('1 carta') : t('{n} cartas', { n }));
 const vale = (q) => (q.tipo === 'carta' ? t('Valendo cartas') : t('Valendo {v}', { v: blun(q.aposta) }));
 
+/** Quem levou a melhor: 1 fui eu, -1 foi o rival, 0 empate. */
+const venci = (q) => { if (q.como === 'empate') return 0; if (q.deve) return q.deve.quem === q.eu ? -1 : 1; return Math.sign((q.perdidas?.[1 - q.eu]?.length ?? 0) - (q.perdidas?.[q.eu]?.length ?? 0)); };
+/** O fim do duelo em uma frase. Valendo cartas, cada coluna decide a sua: dá para vencer e ainda entregar uma, e o empate pode trocar cartas. */
+export function fraseDoFim(q) {
+  if (q.como === 'ninguém aceitou') return t('Ninguém aceitou. Suas cartas estão livres.'); if (q.como === 'ninguém abriu') return t('Ninguém abriu a jogada. Nada mudou de mão.'); const v = venci(q), foi = q.perdidas?.[q.eu]?.length ?? 0, veio = q.perdidas?.[1 - q.eu]?.length ?? 0;
+  if (q.tipo === 'blun' && q.deve && q.como === 'pago') return v > 0 ? t('Você venceu e recebeu {v}.', { v: blun(q.deve.valor) }) : t('Você perdeu e pagou {v}.', { v: blun(q.deve.valor) });
+  if (!foi && !veio) return t('Empate. Nada mudou de mão.'); const a = cartasTxt(veio), b = cartasTxt(foi);
+  if (!v) return t('Empate: você levou {a} e entregou {b}.', { a, b }); if (v > 0) return foi ? t('Você venceu: levou {a} e entregou {b}.', { a, b }) : t('Você venceu e levou {n}.', { n: a }); return veio ? t('Você perdeu: entregou {b} e levou {a}.', { a, b }) : t('Você perdeu {n}.', { n: b });
+}
+/** A força que decidiu a coluna, com as mesmas casas da regra. */
+export function placarDe(c) { return `${num(forca(c))}×`; }
+
 /** M: Mercado. dadosDe(altura): dados do card. arte: desenhista. */
 export function duelosPanel({ M, arte, dadosDe, autoriza, vivo }) {
   const raiz = h('div', { class: 'duelos', hidden: true }); let tela = null, foco = null, chave = '', ocupado = false, recado = '';
@@ -66,14 +78,13 @@ export function duelosPanel({ M, arte, dadosDe, autoriza, vivo }) {
   }
 
   // ---------- um duelo meu
-  const venci = (q) => { if (q.como === 'empate') return 0; const a = q.perdidas?.[q.eu]?.length ?? 0, b = q.perdidas?.[1 - q.eu]?.length ?? 0; if (q.deve) return q.deve.quem === q.eu ? -1 : 1; return Math.sign(b - a); };
   const situacao = (q) => ({ enviando: () => t('Enviando…'), aberto: () => t('Esperando alguém aceitar. Vence em {q}.', { q: tempo(q.faltam) }), confirmando: () => q.valor ? t('Você perdeu. Dá para pagar {v} em cerca de 30 min, quando a rede confirmar.', { v: blun(q.valor) }) : t('Confirmando na rede. Leva cerca de 30 min.'), troco: () => q.valor ? t('Você perdeu. O seu troco ainda está confirmando: dá para pagar {v} em {q}.', { v: blun(q.valor), q: tempo(q.faltam) }) : t('O seu troco ainda está confirmando. Dá para continuar em {q}.', { q: tempo(q.faltam) }), abrir: () => t('Sua vez: abra a jogada. Prazo: {q}.', { q: tempo(q.faltam) }), esperando: () => t('Esperando o rival abrir a jogada: {q}.', { q: tempo(q.faltam) }), pagar: () => t('Você perdeu. Pague {v}. Prazo: {q}.', { v: blun(q.valor), q: tempo(q.faltam) }), receber: () => t('Você venceu. O rival tem {q} para pagar {v}.', { v: blun(q.valor), q: tempo(q.faltam) }),
-    fim: () => q.como === 'ninguém aceitou' ? t('Ninguém aceitou. Suas cartas estão livres.') : q.como === 'ninguém abriu' ? t('Ninguém abriu a jogada. Nada mudou de mão.') : q.como === 'empate' || !venci(q) ? t('Empate. Nada mudou de mão.') : q.tipo === 'carta' || q.como === 'não pagou' ? (venci(q) > 0 ? t('Você venceu e levou {n}.', { n: cartasTxt(q.perdidas[1 - q.eu].length) }) : t('Você perdeu {n}.', { n: cartasTxt(q.perdidas[q.eu].length) })) : venci(q) > 0 ? t('Você venceu e recebeu {v}.', { v: blun(q.deve.valor) }) : t('Você perdeu e pagou {v}.', { v: blun(q.deve.valor) }) })[q.fase]();
+    fim: () => fraseDoFim(q) })[q.fase]();
   function ver(q) {
     const meu = q.jogadas?.[q.eu], dele = q.jogadas?.[1 - q.eu], aberto = Array.isArray(meu) && Array.isArray(dele); let corpo;
     if (aberto) {
       const lados = [meu, dele].map((j) => j.map(([x, p]) => ({ h: x, p, g: grau(q.graus.get(x)) }))), r = julga(lados), nome = Object.fromEntries(MODOS());
-      corpo = [h('div', { class: 'du-placar' }, h('span', {}, t('Você')), h('b', {}, `${r.placar[0]} × ${r.placar[1]}`), h('span', {}, t('Rival'))), h('div', { class: `du-mesa n${q.cartas}` }, r.colunas.map((c, i) => h('div', { class: 'du-coluna' }, [1, 0].map((k) => h('figure', { class: `${c.perde === k ? 'perde' : c.perde === 1 - k ? 'vence' : 'igual'} m${lados[k][i].p}` }, carta(lados[k][i].h), h('figcaption', {}, h('span', {}, nome[lados[k][i].p]), h('b', {}, grauDe(forca(lados[k][i]))))))))) ];
+      corpo = [h('div', { class: 'du-placar' }, h('span', {}, t('Você')), h('b', {}, `${r.placar[0]} × ${r.placar[1]}`), h('span', {}, t('Rival'))), h('div', { class: `du-mesa n${q.cartas}` }, r.colunas.map((c, i) => h('div', { class: 'du-coluna' }, [1, 0].map((k) => h('figure', { class: `${c.perde === k ? 'perde' : c.perde === 1 - k ? 'vence' : 'igual'} m${lados[k][i].p}` }, carta(lados[k][i].h), h('figcaption', {}, h('span', {}, nome[lados[k][i].p]), h('b', {}, placarDe(lados[k][i])))))))) ];
     } else corpo = q.mesa ? [[t('Suas cartas na mesa'), q.mesa[q.eu]], [t('Cartas do rival'), q.mesa[1 - q.eu]]].filter(([, l]) => l).map(([a, l]) => h('section', {}, h('h4', {}, a), h('div', { class: 'du-fila' }, l.map((x) => carta(x))))) : [];
     const pe = [h('p', { class: 'du-diz', role: 'status' }, situacao(q))];
     if (q.fase === 'abrir') pe.push(h('p', {}, t('A sua jogada está guardada nesta carteira. Abrir custa só a taxa da rede, {v}.', { v: blun(M.taxa) })), ...acao(t('Abrir a minha jogada'), () => t('Abrir a minha jogada'), () => M.abrir(q.id)));

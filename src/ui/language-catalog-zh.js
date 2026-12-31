@@ -1349,4 +1349,7 @@ export const zhHansTranslations = [
   ["Você perdeu. Pague {v}. Prazo: {q}.","你输了，请支付 {v}。剩余时间：{q}。"],
   ["Você perdeu. Dá para pagar {v} em cerca de 30 min, quando a rede confirmar.","你输了。网络确认后（约 30 分钟）即可支付 {v}。"],
   ["Você perdeu. O seu troco ainda está confirmando: dá para pagar {v} em {q}.","你输了。你的找零仍在确认：{q}后可支付 {v}。"],
+  ["Empate: você levou {a} e entregou {b}.","平局：你赢得{a}，交出{b}。"],
+  ["Você venceu: levou {a} e entregou {b}.","你赢了：赢得{a}，交出{b}。"],
+  ["Você perdeu: entregou {b} e levou {a}.","你输了：交出{b}，赢得{a}。"],
 ];
