@@ -2,17 +2,16 @@
 import assert from 'node:assert/strict';
 import { criarRaiz } from '../src/core/raiz.js';
 import { toHex } from '../src/core/bytes.js';
-import { ESPERA, fechar, lacre, pessoa } from '../src/monolito/donos.js';
-import { JANELA, Rodadas, aceita, lerMesa, lerPasso, mesa, mostra, paga } from '../src/monolito/rodada.js';
+import { Donos } from '../src/monolito/donos.js';
+import { ESPERA, JANELA, Rodadas, aceita, fechar, lacre, lerMesa, lerPasso, mesa, mostra } from '../src/monolito/rodada.js';
 import { ATAQUE, DEFESA } from '../src/bluncard/regras.js';
 import { COIN, NET, ATIVA_EM, nova, minerar, vazios, gastarRaiz, saidaRaiz, moedasDaRaiz } from './raiz-util.mjs';
 let ok = 0; const t = async (nome, fn) => { const t0 = performance.now(); await fn(); ok++; console.log(`  ✓ ${nome} (${((performance.now() - t0) / 1000).toFixed(1)} s)`); };
 const sem = (s) => new TextEncoder().encode(s.padEnd(32, '.')), [ANA, BIA, CAIO] = await Promise.all(['ana', 'bia', 'caio'].map((s) => criarRaiz(sem(s), 3))), nome = (r) => `${r.tipo}:${toHex(r.endereco)}`, A = nome(ANA), B = nome(BIA), H = (i) => ATIVA_EM + i, FORCA = (h) => 1 + (h * 7919 % 97), sal = (s) => sem(s).slice(0, 14);
-async function ler(c) {
-  const d = { altura: 0, pecas: new Map(), forca: FORCA, passa(p, dono) { p.dono = dono; p.duelo = null; } }, r = new Rodadas(d);
-  for (let h = 1; h <= c.height; h++) { const e = c.entryAt(h); d.altura = h; const o = e.txs[0].tx.outputs[0]; if (h >= ATIVA_EM && o.type === ANA.tipo) d.pecas.set(h, { h, dono: pessoa(o), venda: null, duelo: null });
-    await r.bloco(e.txs.slice(1).map((x) => lerPasso({ id: x.txidHex, tx: x.tx, de: x.tx.inputs.map((i) => ({ type: 1, ...c.allOutputs.get(toHex(i.prevTxid))[i.prevIndex] })) })).filter(Boolean)); }
-  return { d, r, dono: (i) => d.pecas.get(H(i)).dono, u: () => [...r.duelos.values()].at(-1) };
+async function ler(c, ate = c.height) {
+  const d = new Donos({ inicio: ATIVA_EM, forca: FORCA, nasce: (h) => { const o = c.entryAt(h).txs[0].tx.outputs[0]; return { type: o.type ?? 1, addr: o.addr }; } });
+  for (let h = 1; h <= ate; h++) await d.bloco(h, c.entryAt(h).txs.slice(1).map((x) => ({ id: x.txidHex, tx: x.tx, de: x.tx.inputs.map((i) => ({ type: 1, ...c.allOutputs.get(toHex(i.prevTxid))[i.prevIndex] })) })));
+  return { d, r: d.rodadas, dono: (i) => d.pecas.get(H(i)).dono, u: () => [...d.rodadas.duelos.values()].at(-1) };
 }
 const base = async () => { const c = await nova({ ...NET, coinbaseMaturity: 3 }); await vazios(c, ATIVA_EM - 1); for (const r of [ANA, BIA, ANA, BIA, ANA, BIA, CAIO, CAIO]) assert.equal((await minerar(c, { cb: [saidaRaiz(r, 50 * COIN)] })).status, 'aceito'); await vazios(c, 12); return { c, usadas: new Set() }; };
 const manda = async (m, r, campo, saidas = [], frente = []) => { const k = moedasDaRaiz(m.c, r).find((x) => x.value > COIN && !m.usadas.has(x.txid) && m.c.height + 1 - x.height >= 12); assert.ok(k, 'falta moeda madura'); m.usadas.add(k.txid); const s = [...frente, ...saidas]; return gastarRaiz([k], [...s, saidaRaiz(r, k.value - 1000 - s.reduce((x, o) => x + o.value, 0))], { devolucao: campo }); };
@@ -37,6 +36,11 @@ await t('aceite trocado não troca a jogada; mesa trocada anula, e ninguém perd
 await t('um estranho não entra no lugar do rival', async () => { const m = await base(), M = await abre(m, 'carta', 0, SA, SB); await inclui(m, M, await manda(m, CAIO, aceita(num(M)))); assert.equal((await ler(m.c)).u().lados[1], null); });
 await t('o número curto do duelo anterior não pode ser imitado por outro duelo', async () => {
   const d = { altura: 100, pecas: new Map([[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']].map(([h, x]) => [h, { h, dono: `3:${x.repeat(64)}`, venda: null, duelo: null }])), forca: () => 1, passa(p, q) { p.dono = q; } }, r = new Rodadas(d), id = 'ee'.repeat(5);
-  r.duelos.set(id + '11', { id: id + '11', fim: 90, valeu: true, lados: [`3:${'b'.repeat(64)}`, `3:${'c'.repeat(64)}`] }); await r.bloco([{ que: 'mesa', id: 'ff'.repeat(32), quem: `3:${'a'.repeat(64)}`, tipo: 'carta', cartas: 1, aposta: 0, antes: [id, '0'.repeat(10)], rival: 'b'.repeat(12), lacres: ['1', '2'] }]); assert.equal(r.duelos.size, 1, 'o anterior tem de ser um duelo dela');
+  r.duelos.set(id + '11', { id: id + '11', fim: 90, valeu: true, lados: [`3:${'b'.repeat(64)}`, `3:${'c'.repeat(64)}`] }); d.mao = (q) => [...d.pecas.values()].filter((p) => p.dono === q); await r.bloco([{ que: 'mesa', id: 'ff'.repeat(32), quem: `3:${'a'.repeat(64)}`, tipo: 'carta', cartas: 1, aposta: 0, antes: [id, '0'.repeat(10)], rival: 'b'.repeat(12), lacres: ['1', '2'] }]); assert.equal(r.duelos.size, 1, 'o anterior tem de ser um duelo dela');
+});
+await t('a prévia mostra o duelo inteiro ainda na fila, igual ao que o bloco vai confirmar, e não mexe na leitura', async () => {
+  const m = await base(), M = await abre(m, 'carta', 0, SA, SB), l = [M, await manda(m, BIA, aceita(num(M))), await manda(m, ANA, mostra(SA)), await manda(m, BIA, mostra(SB))], antes = await ler(m.c), foto = JSON.stringify([...antes.d.pecas]);
+  const passos = l.map((x) => lerPasso({ id: x.id, tx: x.tx, de: [{ type: 3, addr: (x === l[1] || x === l[3] ? BIA : ANA).endereco }] })), p = await antes.d.previa(passos); assert.equal(p.pecas.get(H(ib)).dono, A); assert.equal(p.mao(A).length, 4); assert.equal(JSON.stringify([...antes.d.pecas]), foto); assert.equal(antes.d.rodadas.duelos.size, 0);
+  await inclui(m, ...l); const f = await ler(m.c); for (const i of [0, 1, 2, 3, 4, 5]) assert.equal(p.pecas.get(H(i)).dono, f.dono(i));
 });
 console.log(`\n${ok} testes do duelo na hora passaram`);

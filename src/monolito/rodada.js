@@ -10,10 +10,28 @@
 // As cartas não aparecem antes da hora: enquanto o duelo dura, todas as do endereço ficam travadas. Quem não abre a jogada
 // entrega as mais fortes que tinha ao começar.
 // A ordem dentro do bloco não muda nada: o que chega cedo espera, e cada mesa diz qual foi o duelo anterior de cada jogador.
+import { wotsKeygen } from '../core/wots.js';
 import { fromHex, toHex, textEncoder, concatBytes, u64be, readU64be, bytesEqual } from '../core/bytes.js';
 import { TIPOS_RAIZ } from '../core/raiz.js';
 import { julga, parcelas, grau, jogadaValida } from '../bluncard/regras.js';
-import { ESPERA, MARCA, MAX_CARTAS, abrir, lacre, pessoa } from './donos.js';
+
+/** 0,01 BLUN: o menor pagamento que a rede repassa a um Endereço Raiz. */
+export const MARCA = 1_000_000;
+/** Prazo, em blocos, para abrir a jogada e para pagar. */
+export const ESPERA = 72;
+export const MAX_CARTAS = 5;
+export const pessoa = (o) => `${o.type}:${toHex(o.addr)}`;
+/** Jogada em 32 bytes: 14 de sorteio e, por carta, 3 da altura; os modos em 3 bytes no fim. */
+export function fechar(jogada, sal) {
+  const s = new Uint8Array(32); s.set(sal.slice(0, 14)); let m = 0;
+  jogada.forEach(([h, p], i) => { s.set([h >>> 16, h >>> 8 & 255, h & 255], 14 + i * 3); m |= (p + 1) << i * 2; }); s.set([m >>> 16, m >>> 8 & 255, m & 255], 29); return s;
+}
+export function abrir(s, cartas) {
+  const m = s[29] << 16 | s[30] << 8 | s[31], j = []; for (let i = 0; i < MAX_CARTAS; i++) { const h = s[14 + i * 3] << 16 | s[15 + i * 3] << 8 | s[16 + i * 3], p = (m >>> i * 2 & 3) - 1; if (i < cartas) j.push([h, p]); else if (h || p !== -1) return null; }
+  return m >>> MAX_CARTAS * 2 ? null : j;
+}
+/** Endereço de uso único que guarda a jogada fechada. Quem fez a jogada tem a chave dele: o kostab dali não se perde. */
+export const lacre = async (s) => (await wotsKeygen(s, 0)).address;
 
 /** Quanto tempo a mesa espera o aceite entrar num bloco, e o aceite espera a mesa. */
 export const JANELA = 12;
@@ -39,12 +57,23 @@ export function lerPasso({ id, tx, de }) {
   return { que: 'jogada', id, quem, s: tx.devolucao.addr, saidas };
 }
 
+/** A jogada vale? Cartas que a pessoa tinha ao começar, uma vez cada, e no máximo um Reverte. */
+export const jogadaCerta = (j, cartas, mao) => !!j && jogadaValida(j, cartas, (h) => mao.includes(h)) && new Set(j.map(([h]) => h)).size === cartas;
+/** O resultado de duas jogadas abertas: quem perde quais cartas, ou quem deve quanto. */
+export async function conta({ tipo, cartas, aposta }, jogadas, forca) {
+  const lados = await Promise.all(jogadas.map((j) => Promise.all(j.map(async ([h, p]) => ({ h, p, g: grau(await forca(h)) }))))), r = julga(lados), o = { lados, placar: r.placar, perdidas: [[], []], deve: null };
+  if (tipo === 'carta') return { ...o, perdidas: [0, 1].map((k) => r.colunas.flatMap((c, i) => (c.perde === k ? [lados[k][i].h] : []))) };
+  const ps = parcelas(aposta, cartas), saldo = r.colunas.reduce((t, c, i) => t + (c.perde === 1 ? ps[i] : c.perde === 0 ? -ps[i] : 0), 0), quem = saldo > 0 ? 1 : 0;
+  return saldo ? { ...o, deve: { quem, valor: Math.abs(saldo), cartas: lados[quem].map((c) => c.h) } } : o;
+}
+
 export class Rodadas {
   #lacres = new Map();
   /** donos: a leitura de posse (pecas, altura, forca, passa). */
   constructor(donos, { lacra = lacre } = {}) { this.donos = donos; this.lacra = lacra; this.fila = []; this.duelos = new Map(); this.ativo = new Map(); }
   get h() { return this.donos.altura; }
-  de(quem) { return [...this.donos.pecas.values()].filter((p) => p.dono === quem && !p.venda && !p.duelo).map((p) => p.h).sort((a, b) => a - b); }
+  copia(donos) { const c = new Rodadas(donos, { lacra: this.lacra }); c.fila = [...this.fila]; c.ativo = new Map(this.ativo); for (const [id, d] of this.duelos) c.duelos.set(id, { ...d, lados: [...d.lados], mesa: [...d.mesa], jogadas: [...d.jogadas], pagos: [...d.pagos] }); return c; }
+  de(quem) { return this.donos.mao(quem).filter((p) => !p.venda && !p.duelo).map((p) => p.h).sort((a, b) => a - b); }
   acha(n) { for (const d of this.duelos.values()) if (d.id.startsWith(n)) return d; return null; }
 
   /** Os passos de um bloco. O que ainda não tem com o que casar espera; o resultado não depende da ordem em que vieram. */
@@ -71,17 +100,14 @@ export class Rodadas {
   async jogada(p) {
     const abertos = [...this.duelos.values()].filter((d) => d.lados[1] && !d.fim && d.jogadas.includes(null)); if (!abertos.length) return false; const s = toHex(p.s); let l = this.#lacres.get(s); if (!l) { l = toHex(await this.lacra(p.s)); this.#lacres.set(s, l); if (this.#lacres.size > 500) this.#lacres.delete(this.#lacres.keys().next().value); }
     // quem sabe a jogada pode mostrá-la, de qualquer endereço: o lacre já está na mesa, e assim quem perdeu não consegue escondê-la
-    for (const d of abertos) for (const k of [0, 1]) if (!d.jogadas[k] && d.lacres[k] === l) { const j = abrir(p.s, d.cartas); d.jogadas[k] = j && jogadaValida(j, d.cartas, (h) => d.mesa[k].includes(h)) && new Set(j.map(([h]) => h)).size === d.cartas ? j : 'falsa'; if (d.lados[k] === p.quem) d.pagos.push(p); await this.julga(d); return true; }
+    for (const d of abertos) for (const k of [0, 1]) if (!d.jogadas[k] && d.lacres[k] === l) { const j = abrir(p.s, d.cartas); d.jogadas[k] = jogadaCerta(j, d.cartas, d.mesa[k]) ? j : 'falsa'; if (d.lados[k] === p.quem) d.pagos.push(p); await this.julga(d); return true; }
     return false;
   }
   pago(p) { const d = this.acha(p.duelo); if (!d || !d.lados[1]) return false; if (d.fim) return true; d.pagos.push(p); this.quita(d); return true; }
 
   async julga(d) {
-    const [x, y] = d.jogadas; if (!Array.isArray(x) || !Array.isArray(y) || d.deve) return;
-    const lados = await Promise.all([x, y].map((j) => Promise.all(j.map(async ([h, p]) => ({ h, p, g: grau(await this.donos.forca(h)) }))))), r = julga(lados); d.placar = r.placar;
-    if (d.tipo === 'carta') return this.encerra(d, 'jogado', [0, 1].map((k) => r.colunas.flatMap((c, i) => (c.perde === k ? [lados[k][i].h] : []))));
-    const ps = parcelas(d.aposta, d.cartas), saldo = r.colunas.reduce((t, c, i) => t + (c.perde === 1 ? ps[i] : c.perde === 0 ? -ps[i] : 0), 0); if (!saldo) return this.encerra(d, 'empate');
-    const quem = saldo > 0 ? 1 : 0; d.deve = { quem, valor: Math.abs(saldo), desde: this.h, cartas: lados[quem].map((c) => c.h) }; this.quita(d);
+    if (!d.jogadas.every(Array.isArray) || d.deve) return; const r = await conta(d, d.jogadas, this.donos.forca); d.placar = r.placar;
+    if (d.tipo === 'carta') return this.encerra(d, 'jogado', r.perdidas); if (!r.deve) return this.encerra(d, 'empate'); d.deve = { ...r.deve, desde: this.h }; this.quita(d);
   }
   quita(d) { if (d.deve && d.pagos.some((p) => p.quem === d.lados[d.deve.quem] && p.saidas.some(([para, v]) => para === d.lados[1 - d.deve.quem] && v === d.deve.valor))) this.encerra(d, 'pago'); }
   async fortes(d, k) { const g = await Promise.all(d.mesa[k].map(async (h) => [h, await this.donos.forca(h)])); return g.sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, d.cartas).map(([h]) => h); }

@@ -2,8 +2,7 @@
 // Sem rede e sem assinatura: os pagamentos são montados à mão, e o "minerador" pode ser o trapaceiro. Quem é honesto segue o app:
 // só abre a jogada com mesa e aceite à vista. O que se mede: quanto o honesto pode perder além do resultado justo. Tem de ser zero.
 import { createHash } from 'node:crypto';
-import { fechar, pessoa } from '../src/monolito/donos.js';
-import { JANELA, Rodadas, aceita, lerPasso, mesa, mostra, paga } from '../src/monolito/rodada.js';
+import { JANELA, Rodadas, aceita, fechar, lerPasso, mesa, mostra, paga, pessoa } from '../src/monolito/rodada.js';
 import { acerta, grau, julga } from '../src/bluncard/regras.js';
 import { fromHex, toHex } from '../src/core/bytes.js';
 // O lacre de verdade custa 0,1 s; aqui basta que dois segredos diferentes nunca deem o mesmo. O de verdade é testado em tests/.
@@ -15,7 +14,7 @@ let q = +(process.env.SEMENTE ?? 20261231); const R = () => (q = q * 48271 % 214
 const bytes = (n) => Uint8Array.from({ length: n }, () => ate(256)), txid = () => toHex(bytes(32)), end = (c) => ({ type: 3, addr: new Uint8Array(32).fill(c) }), PES = [end(0xa1), end(0xb2)], NOME = PES.map(pessoa), FORCA = (h) => 1 + (h * 7919 % 9973) / 7;
 const tx = (k, outputs, devolucao) => ({ id: txid(), tx: { version: 2, inputs: [], outputs, devolucao }, de: [PES[k]] }), um = (addr) => ({ value: 1, type: 1, addr });
 function mundo() {
-  const d = { altura: 1000, pecas: new Map(), forca: FORCA, passa(p, dono) { p.dono = dono; p.duelo = null; } }; for (let h = 1; h <= 24; h++) d.pecas.set(3488 + h, { h: 3488 + h, dono: NOME[h & 1], venda: null, duelo: null });
+  const d = { altura: 1000, pecas: new Map(), forca: FORCA, passa(p, dono) { p.dono = dono; p.duelo = null; }, mao: (q) => [...d.pecas.values()].filter((p) => p.dono === q) }; for (let h = 1; h <= 24; h++) d.pecas.set(3488 + h, { h: 3488 + h, dono: NOME[h & 1], venda: null, duelo: null });
   return { d, r: new (FURO ? ComFuro : Rodadas)(d, { lacra: lacre }) };
 }
 const bloco = async (m, l) => { m.d.altura++; await m.r.bloco(mistura(l).map(lerPasso).filter(Boolean)); }, maos = (m) => [0, 1].map((k) => [...m.d.pecas.values()].filter((p) => p.dono === NOME[k]).map((p) => p.h));
