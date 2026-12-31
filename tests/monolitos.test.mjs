@@ -55,9 +55,12 @@ for (const cod of ['pt', 'en']) {
 // até a primeira nascer, o site leva só a espera: um programa, sem bloco, dono ou preço de ninguém
 for (const cod of ['pt', 'en']) {
   const html = arquivos.get(MONOLITOS[cod].caminho + 'index.html'), csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1], prog = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]; assert.equal(prog.length, 1);
-  assert.ok(csp.includes(`script-src 'sha256-${createHash('sha256').update(prog[0][1]).digest('base64')}';`) && csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(prog[0][1].includes('MARCOS=[3200,3488]'));
+  assert.ok(csp.includes(`script-src 'sha256-${createHash('sha256').update(prog[0][1]).digest('base64')}' 'self' https://blokun.org/arte/galeria.js; worker-src blob:; frame-src 'self' https://blokun.org/arte/;`) && csp.includes('connect-src wss://relay.blokun.org;') && !/unsafe-eval|\*/.test(csp)); assert.ok(prog[0][1].includes('MARCOS=[3200,3488]'));
   assert.ok(!/CADEIA=|blk1|localStorage|sessionStorage|indexedDB|document\.cookie/.test(prog[0][1])); assert.ok(!/webgl/i.test(prog[0][1]), 'a espera não usa a placa de vídeo'); assert.ok(Buffer.byteLength(html) < 60_000);
 }
+// a galeria dos cards vem à parte, só quando pode haver peça nascida: não toca em nada guardado e não traz peça pronta
+{ const g = arquivos.get('arte/galeria.js'), html = arquivos.get('pt/exposicao/index.html'); assert.ok(html.includes(`/arte/galeria.js?v=${createHash('sha256').update(g).digest('hex').slice(0, 12)}`), 'página e galeria da mesma versão');
+  assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie|\beval\(|new Function/.test(g), 'nada da carteira'); assert.ok(Buffer.byteLength(g) < 220_000, 'leve'); assert.ok(!/data:image/.test(g)); }
 // as prévias da espera são as únicas prontas: doze pequenas, que juntas pesam menos que uma foto. A peça que nasce continua calculada.
 let leves = 0; for (let f = 0; f < 12; f++) { leves += arquivos.get(`previas/${f}.webp`).length; assert.ok(arquivos.get(`previas/${f}-g.webp`).length < 60_000); } assert.ok(leves < 130_000, `${leves} bytes`);
 const app = readFileSync(new URL('../src/ui/universe.js', import.meta.url), 'utf8');

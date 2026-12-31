@@ -2,16 +2,16 @@ name: Telas em navegador
 on:
   push:
     branches: [main]
-    paths: ['src/ui/**', 'src/monolito/**', 'scripts/monolitos.mjs', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
+    paths: ['src/ui/**', 'src/monolito/**', 'scripts/monolitos.mjs', 'scripts/juntar.mjs', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
   pull_request:
-    paths: ['src/ui/**', 'src/monolito/**', 'scripts/monolitos.mjs', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
+    paths: ['src/ui/**', 'src/monolito/**', 'scripts/monolitos.mjs', 'scripts/juntar.mjs', 'src/bluncard/**', 'scripts/bluncard*.mjs', 'src/main.js', 'src/styles.css', 'index.html', 'tests/ui/**', '.github/workflows/telas.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   telas:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,7 +24,7 @@ jobs:
       - run: python3 tests/ui/exposicao_test.py
       - run: npm ci --prefix sim --no-audit --no-fund
       - run: cd sim && npx playwright install --with-deps webkit
-      - run: CHROME="$(command -v google-chrome)" NAVEGADORES=chromium,webkit node --test tests/ui/previas-blokitas.test.mjs
+      - run: CHROME="$(command -v google-chrome)" NAVEGADORES=chromium,webkit node --test --test-concurrency=1 tests/ui/previas-blokitas.test.mjs tests/ui/galeria.test.mjs
   bluncard:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

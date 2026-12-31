@@ -74,7 +74,7 @@ export function costas() {
 }
 /** Enquanto o 3D da peça é calculado, o card mostra a forma no escuro, já desenhada. Fica assim se o aparelho não fizer o 3D. */
 const vultos = new Map();
-const vulto = (f) => { if (!vultos.has(f)) vultos.set(f, (async () => { const i = new Image(); i.src = `previas/${f}-g.webp`; await i.decode(); return i; })().catch(() => { vultos.delete(f); return null; })); return vultos.get(f); };
+const vulto = (f) => { if (!vultos.has(f)) vultos.set(f, (async () => { const i = new Image(); i.src = `${document.documentElement.dataset.raiz ?? ''}previas/${f}-g.webp`; await i.decode(); return i; })().catch(() => { vultos.delete(f); return null; })); return vultos.get(f); };
 /** Desenha o vulto com a borda apagada, para sumir no fundo do card. */
 function poeVulto(x, i, a, b, l) { const c = document.createElement('canvas'); c.width = c.height = l; const q = c.getContext('2d'); q.drawImage(i, 0, 0, l, l); q.globalCompositeOperation = 'saturation'; q.fillStyle = '#888'; q.fillRect(0, 0, l, l); q.globalCompositeOperation = 'multiply'; q.fillStyle = '#5a6070'; q.fillRect(0, 0, l, l); q.globalCompositeOperation = 'destination-in'; const g = q.createRadialGradient(l / 2, l / 2, l * .3, l / 2, l / 2, l * .5); g.addColorStop(0, '#000'); g.addColorStop(1, 'transparent'); q.fillStyle = g; q.fillRect(0, 0, l, l); x.save(); x.globalCompositeOperation = 'lighter'; x.drawImage(c, a, b); x.restore(); }
 /** Card parado, numa imagem só: para a coleção. */

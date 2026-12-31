@@ -5,7 +5,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { logoSVG } from '../src/ui/brand.js';
 import { NOBLE_ARGON2_SRC } from '../src/vendor/noble-argon2-src.js';
+import { fileURLToPath } from 'node:url';
 import { NETWORKS } from '../src/core/params.js';
+import { guideTranslations } from '../src/ui/guide-catalog.js';
+import { translations } from '../src/ui/language-catalog.js';
+import { juntar } from './juntar.mjs';
 
 const ler = (n) => readFileSync(new URL('../src/' + n, import.meta.url), 'utf8');
 const { inicio, janela } = NETWORKS.principal?.raiz ?? Object.values(NETWORKS).find((n) => n.id === 'blokun-1').raiz;
@@ -160,17 +164,30 @@ const CSS_ESPERA = `#cena{--tr:150px}.topo .barra{flex:1;justify-content:flex-en
 .pv img,.pc img{filter:grayscale(1) brightness(.4) contrast(1.15)}.pv:hover img,.pc:hover img{filter:grayscale(1) brightness(.5) contrast(1.3)}
 @media(prefers-reduced-motion:reduce){#clara{animation:none}}`;
 /** Blokun Art antes da primeira Blokita: só silhuetas, a contagem e o que vai existir em cada aba. */
+/** A galeria dos cards, num arquivo à parte: quem abre a página antes da primeira Blokita não baixa nada disto. */
+function galeria() {
+  // só as palavras do card, e nenhum acesso a preferências guardadas: o idioma é o da página
+  const usa = ['ui/card-blokita', 'ui/desenhista', 'monolito/galeria', 'monolito/motor'].map((f) => ler(f + '.js')).join('\n'), palavras = Object.fromEntries([...translations, ...guideTranslations].filter(([pt]) => usa.includes(`'${pt}'`)).map(([pt, en]) => [pt, en]));
+  const card = ler('styles.css').split('\n').filter((l) => /^\.(cb|metal-)/.test(l)).join('\n'); if (!/\.cb-frente/.test(card) || !/\.metal-5/.test(card)) throw new Error('o estilo do card mudou de lugar');
+  const { codigo } = juntar(fileURLToPath(new URL('..', import.meta.url)), 'src/monolito/galeria.js', { no: {
+    'src/ui/i18n.js': `const PALAVRAS = ${JSON.stringify(palavras)};\nexport function language() { return document.documentElement.lang === 'en' ? 'en' : 'pt-BR'; }\nexport function t(s, v = {}) { return ((language() === 'en' && PALAVRAS[s]) || s).replace(/\\{(\\w+)\\}/g, (_, k) => v[k] ?? ''); }`,
+    'src/monolito/galeria-textos.js': ler('monolito/galeria-textos.js').replace('/*CARD*/', () => card.replace(/[`\\$]/g, '\\$&')),
+  } });
+  return codigo;
+}
+const GALERIA = galeria(), CAMINHO_GALERIA = '/arte/galeria.js?v=' + createHash('sha256').update(GALERIA).digest('hex').slice(0, 12);
+
 export function paginaEspera(cod, etiquetas) {
   const m = MONOLITOS[cod], t = ESPERA[cod], n = (v) => v.toLocaleString(m.local), json = (v) => JSON.stringify(v).replace(/</g, '\\u003c'), abas = Object.entries(t.abas);
   const bin = readFileSync(new URL('../src/monolito/blocos.bin', import.meta.url)), desde = bin.readUInt32BE(32 + (RESUMO.total - 1) * 86 + 32);
   const motor = vm.runInNewContext(programaDe('motor') + '\n;Escultura', { document: {} }), X = { ...t.x, luzes: LUZES, chances: motor.FORMAS.map((f) => f[1]), cunhos: motor.CUNHOS.map((c) => [c[2], c[3]]), local: m.local, formas: m.x.formas, metais: m.x.metais, umEm: m.x.umEm, ate2: m.x.ate2, maisForte: m.x.maisForte, abas: Object.fromEntries(abas.map(([k, [, h, p, item]]) => [k, { h, p, item }])) };
-  const programa = `const X=${json(X)},MARCOS=${json([inicio, ESTREIA])},DE=${Math.floor(RESUMO.total / 500) * 500},ALTURA=${RESUMO.total},DESDE=${desde};\n${ler('monolito/espera.js')}`.replace(/<\/script/gi, '<\\/script');
+  const programa = `const X=${json(X)},GALERIA=${json(CAMINHO_GALERIA)},MARCOS=${json([inicio, ESTREIA])},DE=${Math.floor(RESUMO.total / 500) * 500},ALTURA=${RESUMO.total},DESDE=${desde};\n${ler('monolito/espera.js')}`.replace(/<\/script/gi, '<\\/script');
   return `<!doctype html>
 <html lang="${m.html}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${createHash('sha256').update(programa).digest('base64')}'; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org data:; connect-src wss://relay.blokun.org; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${createHash('sha256').update(programa).digest('base64')}' 'self' https://blokun.org/arte/galeria.js; worker-src blob:; frame-src 'self' https://blokun.org/arte/; style-src 'unsafe-inline'; font-src 'self' https://blokun.org; img-src 'self' https://blokun.org data:; connect-src wss://relay.blokun.org; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#07080b" />
   <title>${t.titulo}</title>
   <meta name="description" content="${t.descricao}" />
@@ -184,11 +201,11 @@ ${etiquetas({ url: 'https://blokun.org/' + m.caminho, lingua: cod, titulo: t.tit
 <header class="w"><a class="m" href="${m.casa}">${logoSVG(28)}Blokun</a><a class="l" href="${m.outra[0]}" hreflang="${m.outra[1]}" lang="${m.outra[1]}">${m.outra[2]}</a></header>
 <div class="w ficha"><div><h1>${m.h1}</h1><div aria-live="polite"><p id="nome">${abas[0][1][1]}</p><p id="conta">${abas[0][1][2]}</p></div><div id="relogio" class="mudo"><span id="numero"></span><div><p id="ate"></p><p id="dias"></p></div></div><div id="barra"><i></i></div><p id="marcos"><span id="agora"></span><span id="marco"></span></p><div class="a"><a class="bt g sair" href="/">${m.minerar}</a></div></div></div>
 <div class="trilho"><div class="w topo"><div id="abas" role="tablist">${abas.map(([k, [x]]) => `<button role="tab" data-aba="${k}" aria-selected="${k === 'nasceram'}">${x}</button>`).join('')}</div></div><div id="prateleira"></div></div></section>
-${[[t.guia[0], t.guia[1]], [t.quando[0], t.quando[1](n(inicio), n(ESTREIA))]].map(([h, l]) => `<section class="s"><div class="w"><h2>${h}</h2><div class="guia">${l.map(([a, b]) => `<div><h3>${a}</h3><p>${b}</p></div>`).join('')}</div></div></section>`).join('\n')}
+${[[t.guia[0], t.guia[1], 'guia'], [t.quando[0], t.quando[1](n(inicio), n(ESTREIA)), 'quando']].map(([h, l, id]) => `<section class="s" id="${id}"><div class="w"><h2>${h}</h2><div class="guia">${l.map(([a, b]) => `<div><h3>${a}</h3><p>${b}</p></div>`).join('')}</div></div></section>`).join('\n')}
 <section class="s"><div class="w"><h2>${t.formasT}</h2><p>${t.formasP}</p><div class="grade" id="formas"></div></div></section>
 <section class="s"><div class="w duas"><div><h2>${t.cunhoT}</h2><p>${t.cunhoP}</p></div><div id="cunhos"></div></div></section>
-<section class="s fim sair"><div class="w"><h2>${t.fim}</h2><a class="bt g" href="/">${m.minerar}</a></div></section></main>
-<footer><p class="w">${t.aviso}</p></footer>
+<section class="s fim sair"><div class="w"><h2 id="fim">${t.fim}</h2><a class="bt g" href="/">${m.minerar}</a></div></section></main>
+<footer><p class="w" id="nota">${t.aviso}</p></footer>
 <script>${programa}</script>
 </body>
 </html>
@@ -201,6 +218,7 @@ export function monolitos(etiquetas) {
   for (const cod of ['en', 'pt']) saida.set(MONOLITOS[cod].caminho + 'index.html', paginaEspera(cod, etiquetas));
   const programa = programaDe('semente', 'motor', 'desenhista').replace(/<\/script/gi, '<\\/script');
   saida.set('arte/peca.html', `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="robots" content="noindex" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${createHash('sha256').update(programa).digest('base64')}'; base-uri 'none'; form-action 'none'" /><title>Blokun Art</title></head><body><script>${programa}</script></body></html>\n`);
+  saida.set('arte/galeria.js', GALERIA);
   for (const [, , a] of FONTES) saida.set(`fontes/${a}.woff2`, readFileSync(new URL(`../src/site/fontes/${a}.woff2`, import.meta.url)));
   for (let f = 0; f < 12; f++) for (const g of ['', '-g']) saida.set(`previas/${f}${g}.webp`, readFileSync(new URL(`../src/site/previas/${f}${g}.webp`, import.meta.url)));
   saida.set('og-exposicao.jpg', readFileSync(new URL('../src/site/og-exposicao.jpg', import.meta.url)));
