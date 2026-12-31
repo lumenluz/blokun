@@ -60,7 +60,8 @@ function vivo() {
   ligar();
 }
 
-if (window.parent !== window) document.documentElement.classList.add('dentro');
+// Dentro do app a página roda num quadro isolado: quem abre a arena é o app.
+if (window.parent !== window) { document.documentElement.classList.add('dentro'); $('duelos').onclick = (e) => { e.preventDefault(); parent.postMessage({ blokunArt: 'duelos' }, '*'); }; }
 mostra(({ '#venda': 'venda', '#minhas': 'minhas' })[location.hash] ?? 'nasceram');
 // A contagem aparece com a altura da rede. Sem resposta, usa uma estimativa: um bloco a cada 10 minutos desde a publicação.
 setTimeout(() => { if (altura === ALTURA && $('relogio')?.classList.contains('mudo')) { altura += Math.max(0, Math.floor((Date.now() / 1000 - DESDE) / 600)); estimada = true; mostraConta(); } }, 7000);

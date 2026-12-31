@@ -12,7 +12,7 @@ export function cartas(alturas = readdirSync(new URL('../src/bluncard/holo/', im
   const Escultura = vm.runInNewContext(`${ler('monolito/semente.js')}\n${ler('monolito/motor.js')}\n;Escultura`, { document: {} }), bin = ler('monolito/blocos.bin'), quer = new Set(alturas), saida = []; let prev = bin.subarray(0, 32), h = 0;
   for (let i = 32; i < bin.length; i += 86) {
     prev = sha(Uint8Array.of(1), prev, bin.subarray(i, i + 48)); if (!quer.has(++h)) continue; const e = Escultura.ler(sha('blokun/monolito/v1', prev, Uint8Array.of(0, 0, 0, 1))), sorte = bin.readFloatBE(i + 48), k = Escultura.cunho(sorte);
-    saida.push([h, FORMAS.indexOf(e.nome), k.i, grau(sorte), e.cor, [...k.metal]]);
+    saida.push([h, FORMAS.indexOf(e.nome), k.i, grau(sorte), e.cor, [...k.metal], prev.toString('hex'), e.familia, e.nivel, e.chance]);
   }
   return saida;
 }

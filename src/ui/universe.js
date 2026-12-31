@@ -200,22 +200,24 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   // ela não enxerga a carteira, e a mineração continua por baixo.
   const expoLigada=chain.net.id==='blokun-1'&&/^https?:$/.test(location.protocol);
   let expo=null;
-  const fechaExpo=()=>{if(!expo)return;const {janela,botao,solta}=expo;expo=null;solta?.();janela.remove();botao.setAttribute('aria-expanded','false');botao.focus({preventScroll:true});};
-  function abreExpo(botao,nome,textoFechar,pt,en,liga){
+  const fechaExpo=()=>{if(!expo)return;const {janela,botao,solta,volta}=expo;expo=null;solta?.();janela.remove();botao.setAttribute('aria-expanded','false');if(volta)volta();else botao.focus({preventScroll:true});};
+  function abreExpo(botao,nome,textoFechar,pt,en,liga,volta=null){
     if(expo)return;
     closeWallet();togglePool(false);
     const quadro=h('iframe',{class:'expo-quadro',title:nome,src:language().startsWith('pt')?pt:en,sandbox:'allow-scripts',referrerpolicy:'no-referrer'});
     const fechar=h('button',{type:'button',class:'material-command expo-fechar','aria-label':t(textoFechar),onclick:fechaExpo},materialIcon('close',22));
     const janela=h('section',{class:'universe-expo'+(liga?' expo-jogo':''),role:'dialog','aria-modal':'true','aria-label':nome,onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();fechaExpo();}}},quadro,fechar);
-    expo={janela,botao,solta:liga?.(quadro)};
+    expo={janela,botao,volta,solta:liga?.(quadro)};
     root.append(janela);botao.setAttribute('aria-expanded','true');fechar.focus({preventScroll:true});
   }
   const botaoExpo=(nome,classe,icone,abre)=>{const b=h('button',{type:'button',class:'material-command '+classe,'aria-label':nome,'aria-expanded':'false',title:nome,hidden:!expoLigada,onclick:()=>abre(b)},materialIcon(icone,27));return b;};
-  const expoBtn=botaoExpo('Blokun Art','main-expo','gem',b=>abreExpo(b,'Blokun Art','Fechar Blokun Art','pt/exposicao/','en/exhibition/'));
+  const abreArte=()=>abreExpo(expoBtn,'Blokun Art','Fechar Blokun Art','pt/exposicao/','en/exhibition/',ligaArte);
+  const expoBtn=botaoExpo('Blokun Art','main-expo','gem',abreArte);
+  // O Bluncard mora dentro do Blokun Art: o botão DUELOS de lá pede, e o app abre a arena. Ao fechar, volta para o Blokun Art.
   // O saldo de treino do jogo fica com o app: a moldura não tem armazenamento próprio.
-  const jogoBtn=botaoExpo('Bluncard','main-jogo','cards',b=>abreExpo(b,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',ligaBluncard));
-  cleanup.add(fechaExpo);
-  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn,jogoBtn);
+  function ligaArte(quadro){const ouve=e=>{if(e.source!==quadro.contentWindow||e.data?.blokunArt!=='duelos')return;if(expo)expo.volta=null;fechaExpo();abreExpo(expoBtn,'Bluncard','Fechar Bluncard','pt/bluncard/jogo.html#app','en/bluncard/jogo.html#app',ligaBluncard,abreArte);};addEventListener('message',ouve);return()=>removeEventListener('message',ouve);}
+  cleanup.add(()=>{if(expo)expo.volta=null;fechaExpo();});
+  const tools=h('nav',{class:'universe-tools','aria-label':t('Controles do Universo')},back,commands,mine,poolBtn,expoBtn);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},h('div',{class:'universe-balance'},balance,h('small',{},'BLUN'),homeBalanceControls.element),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});

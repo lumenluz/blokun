@@ -7,6 +7,7 @@ import { abreCanal } from './canal.js';
 import { INICIAL, degrau, numero, texto, le } from './valor.js';
 import { Arena, LEVE } from './arena.js';
 import { Golpes } from './golpe.js';
+import { Foco } from './foco.js';
 import { fx, mute } from './sound.js';
 import { L, EN, ICO, FORMA, METAL, poder, pintar } from './carta.js';
 const $ = (i) => document.getElementById(i), calmo = matchMedia('(prefers-reduced-motion:reduce)').matches, B = document.body;
@@ -17,9 +18,9 @@ const imagem = async (pasta, h) => { try { const i = new Image(); i.crossOrigin 
 /** O holograma, decodificado e virado em segundo plano: pôr na mesa não trava a tela. No celular, com 3 cartas ou mais, vem o menor. */
 const gira = async (pasta, h) => { try { const r = await fetch(`/bluncard/${pasta}/${h}.webp`); if (r.ok) return await createImageBitmap(await r.blob(), { imageOrientation: 'flipY' }); } catch { /* sem fetch: pelo caminho comum */ } return imagem(pasta, h); };
 /** `pega` traz o retrato quando a carta vai aparecer; `giro`, os 36 ângulos do holograma. */
-async function carrega() { TODAS = LISTA.map(([h, f, m, g_, cor, metal]) => { let r, g; const c = { h, f, m, g: g_, art: { cor, metal }, pega: () => r ??= Promise.race([imagem('retrato', h), new Promise((ok) => setTimeout(ok, 4000, null))]).then((i) => { if (i) c.arte = i; else r = null; }), giro: () => { const k = LEVE && arena.n > 2 ? 'holop' : 'holo'; if (g?.k !== k) g = { k, v: gira(k, h) }; return g.v; } }; return c; }); const m = guarda.le('cartas', []); minhas = completa(Array.isArray(m) ? m.filter(acha) : [], TODAS); guarda.poe('cartas', minhas); }
+async function carrega() { TODAS = LISTA.map(([h, f, m, g_, cor, metal, hash, familia, nivel, chance]) => { let r, g; const c = { h, f, m, g: g_, hash, familia, nivel, chance, art: { cor, metal }, pega: () => r ??= Promise.race([imagem('retrato', h), new Promise((ok) => setTimeout(ok, 4000, null))]).then((i) => { if (i) c.arte = i; else r = null; }), giro: () => { const k = LEVE && arena.n > 2 ? 'holop' : 'holo'; if (g?.k !== k) g = { k, v: gira(k, h) }; return g.v; } }; return c; }); const m = guarda.le('cartas', []); minhas = completa(Array.isArray(m) ? m.filter(acha) : [], TODAS); guarda.poe('cartas', minhas); }
 const acha = (h) => TODAS.find((c) => c.h === h), tipoAtual = () => mesa ? mesa.tipo : tipo;
-const arena = new Arena($('palco')), golpes = new Golpes(arena), ease = (t) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2, apressado = () => pressa;
+const arena = new Arena($('palco')), golpes = new Golpes(arena), foco = new Foco(arena, B), ease = (t) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2, apressado = () => pressa;
 const anima = (dur, f) => { arena.agito = true; return golpes.roda(calmo ? Math.min(dur, 120) : dur, apressado, f).then(() => { arena.agito = false; }); };
 // ---------- a mão: escolher as cartas
 let doRobo = null, mao = []; // o computador escolhe quando as suas cartas chegam à mesa, antes de você marcar as jogadas
@@ -60,11 +61,14 @@ async function duelo(d) {
   saldo += g; guarda.poe('saldo', saldo); for (const h of a.perdidas) { const i = minhas.indexOf(h); if (i >= 0) minhas.splice(i, 1); } minhas.push(...a.ganhas); const tinha = minhas.length; minhas = completa(minhas, TODAS); ultimo.completou = minhas.length > tinha; guarda.poe('cartas', minhas); mostraSaldo(saldo - g); let parcial = saldo - g; B.classList.toggle('paga', d.tipo === 'blun' && d.valor > 0); bolsa(parcial);
   const partes = parcelas(d.valor, n), placar = [0, 0], vel = n > 3 ? .85 : 1; let voando = null; for (let i = 0; i < n; i++) {
     const c = r.colunas[i], cs = [lados[0][i], lados[1][i]], b = arena.casas[1][i]; fx('open', arena.x(i) / 9); await anima(170 * vel, (t) => { b.quebra = t; b.abre = 1 - t * .5; });
-    const k = arena.carta(1, i, cs[1]); k.vira = k.abre = 0; k.frente.material.uniforms.qual.value = cs[1].p; k.frente.material.uniforms.pl.value = 1; await anima(380 * vel, (t) => { k.vira = ease(Math.min(1, t * 1.3)); k.abre = 1 - (1 - Math.max(0, t * 1.6 - .6)) ** 3; }); k.vira = k.abre = 1; await anima(150 * vel, (t) => { k.ganho = arena.casas[0][i].ganho = Math.sin(Math.PI * t) * .5; });
+    const k = arena.carta(1, i, cs[1]); k.vira = k.abre = 0; k.frente.material.uniforms.qual.value = cs[1].p; k.frente.material.uniforms.pl.value = 1; k.fora = true; const minha = arena.casas[0][i]; minha.fora = true; minha.abre = 0; k.vira = 1;
+    // as duas saem da mesa, giram perto de quem joga com tudo à vista e voltam: só então o golpe acontece
+    await foco.prepara(cs); if (i + 1 < n) void foco.prepara([lados[0][i + 1], lados[1][i + 1]]); conta = n > 1 ? L(`Combate ${i + 1} de ${n}`, `Fight ${i + 1} of ${n}`) : ''; linha(); await foco.mostra({ i, cs, roda: (...x) => golpes.roda(...x), dur: n > 3 ? 3600 : 4600, pressa: apressado, calmo, nomes: JOGADAS.map((j) => j[1]) });
+    k.fora = minha.fora = false; k.pouso = minha.pouso = 1; fx('place', arena.x(i) / 9, .8); await anima(260 * vel, (t) => { k.abre = minha.abre = 1 - (1 - t) ** 3; k.pouso = minha.pouso = 1 - t; }); k.pouso = minha.pouso = 0; await anima(150 * vel, (t) => { k.ganho = minha.ganho = Math.sin(Math.PI * t) * .5; });
     await golpes.coluna({ i, cartas: cs, calmo, pressa: apressado, dur: 920 * vel, f: { loser: c.perde, broken: c.perde >= 0, tipo: c.perde >= 0 ? 'forca' : c.tipo === 'segura' ? 'escudo-aguenta' : 'nada' }, bate: () => { if (c.perde >= 0) placar[1 - c.perde]++; pontos(placar); conta = narra(c, cs); linha(); } }); const p = d.tipo === 'blun' && c.perde >= 0 ? partes[i] : 0; await voando; if (p && c.perde) { const b = $('bolsa').firstChild.getBoundingClientRect(), base = parcial; parcial += p; ganhou(i, 1, p); voando = golpes.recompensa({ i, x: b.left + b.width / 2, y: b.top + b.height / 2, q: n > 3 ? 4 : 6, dur: 900, pressa: apressado, calmo, chega: (k, q) => { fx('moeda', -.4, .62, 1 + k * .055); bolsa(k === q - 1 ? base + p : base + Math.floor(p * (k + 1) / q), 'soma'); } }); }
     else if (p) voando = golpes.paga({ i, perde: 0, dur: 700, pressa: apressado, calmo, chega: () => { fx('moeda', arena.x(i) / 9, .3, .75); ganhou(i, 0, p); parcial -= p; bolsa(parcial, 'tira'); } }); await anima(p ? 320 : 240, () => {});
   }
-  await voando; if (d.tipo === 'blun' && r.colunas.at(-1).perde >= 0 && d.valor) await anima(260, () => {}); conta = ''; fim(r, g, d);
+  foco.solta(); await voando; if (d.tipo === 'blun' && r.colunas.at(-1).perde >= 0 && d.valor) await anima(260, () => {}); conta = ''; fim(r, g, d);
 }
 /** O saldo durante o duelo, onde as moedinhas chegam. */
 function bolsa(v, efeito) { const e = $('bolsa'); e.lastChild.textContent = texto(Math.max(0, v), LOC).replace(/([.,]\d\d)\d+/, '$1'); e.className = ''; if (efeito && !calmo) { void e.offsetWidth; e.className = efeito; } }
