@@ -1,0 +1,27 @@
+// A pool muda, voltando e a pessoa desistindo, num celular. Uso: npm run build && node sim/pool-espera.mjs [pasta das imagens]
+Object.assign(process.env, { BLOKUN_TEST_GENESIS: '1796860800', BLOKUN_TEST_POW: 'sha256' });
+import assert from 'node:assert/strict'; import http from 'node:http'; import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs'; import { extname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
+import { KIND_PARTE, KIND_LISTA } from '../src/pool/transporte.js';
+const { chromium } = await import('playwright'), { startRelay } = await import('./relay-local.mjs'), { buildSim } = await import('./build-sim.mjs');
+const fotos = process.argv[2] ?? '/tmp/pool-espera', PORTA = 7900 + Math.floor(Math.random() * 90), espera = (ms) => new Promise((r) => setTimeout(r, ms)); mkdirSync(fotos, { recursive: true });
+const relay = await startRelay(PORTA, { livre: true }), www = fileURLToPath(buildSim(relay.url)), tipos = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
+const server = http.createServer((q, r) => { const p = join(www, q.url === '/' ? 'index.html' : decodeURIComponent(q.url.split('?')[0])); if (!existsSync(p) || statSync(p).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': tipos[extname(p)] ?? 'application/octet-stream' }); r.end(readFileSync(p)); }).listen(PORTA + 100);
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'pt-BR' }), p = await ctx.newPage(), erros = [], tirou = (n) => p.screenshot({ path: join(fotos, n + '.png') });
+p.on('pageerror', (e) => erros.push(e.message)); let muda = true;
+await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort()); await p.routeWebSocket((u) => u.hostname !== 'localhost', (ws) => { erros.push('saiu do simulador: ' + ws.url()); ws.close(); });
+// pool muda: o relay entrega a rede normalmente, mas os pedidos da pool ficam sem resposta
+await p.routeWebSocket(/localhost/, (ws) => { const s = ws.connectToServer(); ws.onMessage((m) => { let j = null; try { j = JSON.parse(m); } catch { /* */ } const pool = j?.[0] === 'REQ' && j.slice(2).some((f) => f.kinds?.some((k) => k === KIND_PARTE || k === KIND_LISTA)); if (!(muda && pool)) s.send(m); }); });
+await ctx.addInitScript(() => Object.assign(globalThis, { BLOKUN_TEST_GENESIS: 1796860800, BLOKUN_TEST_POW: 'sha256' }));
+await p.goto(`http://localhost:${PORTA + 100}/`); await espera(1200); await p.getByRole('button', { name: 'Criar carteira nova' }).click(); await espera(1200);
+for (let k = 0; k < 2; k++) { for (const d of '123456') await p.keyboard.press(d); await espera(1500); } await p.getByRole('button', { name: 'Anotei no papel' }).click(); await espera(900); await p.locator('.wallet-close').first().click().catch(() => {}); await espera(1000);
+const picareta = p.locator('.main-mine'), estado = () => p.evaluate(() => ({ texto: document.querySelector('.universe-mine-state').textContent, ligada: document.querySelector('.main-mine').getAttribute('aria-pressed'), minerando: document.querySelector('.mining-active') !== null }));
+const ate = async (cond, s, nome) => { for (let i = 0; i < s * 2; i++) { if (cond(await estado())) return; await espera(500); } assert.fail(`${nome}: ${JSON.stringify(await estado())}`); };
+const nuncaSozinho = async (s) => { for (let i = 0; i < s * 2; i++) { const e = await estado(); assert.ok(!/solo/.test(e.texto) && !e.minerando, 'foi para solo sem escolha: ' + JSON.stringify(e)); await espera(500); } };
+await picareta.click(); await nuncaSozinho(8); assert.equal((await estado()).ligada, 'true'); await tirou('1-esperando'); await nuncaSozinho(95); await tirou('2-tentando-de-novo'); console.log('✓ pool muda por 103 s: espera e avisa, sem minerar sozinho ·', (await estado()).texto);
+muda = false; await ate((e) => /pool · /.test(e.texto) && e.minerando, 130, 'voltou'); await tirou('3-na-pool'); console.log('✓ a pool voltou: entrou sem ninguém tocar');
+await picareta.click(); await ate((e) => !e.minerando && e.ligada === 'false', 10, 'parou'); await espera(4000); assert.equal((await estado()).minerando, false); console.log('✓ parar continua parado');
+await p.reload(); await espera(2000); await p.getByRole('button', { name: 'Entrar' }).click(); await espera(1000); for (const d of '123456') await p.keyboard.press(d); await espera(2500); await p.locator('.wallet-close').first().click({ timeout: 800 }).catch(() => {});
+muda = true; await picareta.click(); await espera(5000); assert.equal((await estado()).ligada, 'true'); await picareta.click(); await ate((e) => e.ligada === 'false', 5, 'desistiu'); muda = false; await nuncaSozinho(8); console.log('✓ outro toque desiste, e a pool voltando não liga o aparelho');
+muda = true; await p.locator('.main-pool').click(); await espera(500); await tirou('4-painel'); await p.locator('.pool-go').click(); await espera(3000); await tirou('5-painel-esperando'); await p.locator('.pool-solo').click(); await ate((e) => /solo · /.test(e.texto) && e.minerando, 20, 'sozinho por escolha'); await espera(600); await tirou('6-sozinho');
+await p.locator('.pool-solo').click(); await ate((e) => !e.minerando, 5, 'parou sozinho'); console.log('✓ minerar sozinho só pelo botão, e o mesmo botão para');
+assert.deepEqual(erros, []); console.log('✓ sem erro na página · imagens em ' + fotos); await b.close(); server.close(); relay.close(); process.exit();
