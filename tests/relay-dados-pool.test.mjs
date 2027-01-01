@@ -106,6 +106,25 @@ relogio += 7200;
 const parada = await (await pedir(m)).json();
 assert.deepEqual([parada.pool.hashrate, parada.pool.miners], [0, 0]);
 
+assert.equal(parada.network.hashrate, Math.round(Number(w) / 600), 'sem pool, vale a média dos 144 blocos');
+
+// 5b. Entrou máquina nova: a média de um dia ainda não sentiu, mas a rede nunca é menor que a pool que está dentro dela.
+// Um bloco em cada três é de fora, então a rede de agora é a pool de agora dividida pela fatia dela nos blocos de 24 h.
+const pico = montar();
+let y = toHex(h32('genese'));
+for (let h = 1; h <= 200; h++) y = await bloco(pico.sql, y, h, relogio - (200 - h) * 600 - 60, h % 3 !== 0, w * BigInt(h));
+for (let i = 0; i < 1500; i++) await parte(pico.sql, 'pico' + (i % 5), relogio - 1 - i);
+const dp = await (await pedir(pico)).json();
+assert.ok(dp.pool.hashrate > Number(w) / 600, 'o teste precisa de uma pool acima da média');
+assert.equal(dp.network.hashrate, Math.round(1500 * porParte / 1800 * 144 / 96), 'rede de agora');
+// Todos os blocos recentes são de fora: sem fatia conhecida, a rede é pelo menos a pool.
+const fora = montar(); y = toHex(h32('genese'));
+for (let h = 1; h <= 200; h++) y = await bloco(fora.sql, y, h, relogio - (200 - h) * 600 - 60, false, w * BigInt(h));
+for (let i = 0; i < 1500; i++) await parte(fora.sql, 'f', relogio - 1 - i);
+const df = await (await pedir(fora)).json();
+assert.equal(df.network.hashrate, df.pool.hashrate);
+console.log(`✓ pico de força: pool ${dp.pool.hashrate} H/s dentro de uma rede de ${dp.network.hashrate} H/s`);
+
 // 6. Banco vazio, registro ilegível e relay sem pool.
 const vazio = montar(), dv = await (await pedir(vazio)).json();
 assert.deepEqual([dv.pool.hashrate, dv.pool.blocks_24h, dv.pool.last_block_at, dv.network], [0, 0, undefined, undefined]);
