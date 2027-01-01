@@ -8,6 +8,8 @@ import { encodeHeader, compactToTarget, targetToCompact, hashMeetsTarget } from 
 import { sha256 } from '../src/core/hash.js';
 import { extraDaParte, encodeParte, decodeParte } from '../src/pool/parte.js';
 import { CadeiaDePartes } from '../src/pool/cadeia-partes.js';
+import { PoolSessao } from '../src/pool/sessao.js';
+import { insistir } from '../src/pool/insistir.js';
 import { listaDe, comListas } from './pool-listas.mjs';
 
 const BLUN = 100_000_000n;
@@ -164,6 +166,21 @@ await t('Cadeia falsa mais funda, de partes facílimas, perde para a verdadeira:
   // (o teste anterior acrescentou uma parte à original; a ponta verdadeira que b conhece é a anterior a ela)
   assert.equal(b.ponta.hex, original.ponta.anteriorHex, 'ficou com a cadeia verdadeira');
   assert.ok(![...b.partes.values()].some((e) => e.altura >= 5000), 'nenhuma parte falsa entrou');
+});
+
+await t('Histórico pela metade: a sessão espera, e volta a minerar na pool quando ele completa', async () => {
+  // o Redmi de 19/12: a âncora entrou, mas faltavam os ancestrais, e o erro jogava a pessoa na mineração sozinha
+  const parcial = nova(), antiga = original.ancestrais(original.ponta, 180)[0]; assert.equal((await parcial.adicionar(antiga.bytes, { ancora: true })).status, 'aceita');
+  const chain = { tip: { height: 8, hash: PREV, header: { time: antiga.header.time } }, height: 8, entryAt: () => null, mempool: new Map(), net: { initialReward: Number(50n * BLUN), halvingInterval: 210_000 }, nextBits: () => BITS_REDE, medianTimePast: () => antiga.header.time, clock: () => original.ponta.header.time + 30, _semEstourarRaizes: (l) => l, estadoRaiz: () => ({ estado: 'inicio' }) };
+  const lista = listaDe([end('m0')]), s = new PoolSessao({ chain, guarda: new Map() }); Object.assign(s, { cadeia: parcial, relay: { pronto: true, historicoVisto: 1 }, raiz: lista.raiz, raizHex: hex(lista.raiz), livres: () => 100, _precisaDeLista: () => false });
+  assert.equal(s.historicoIncompleto, true); await assert.rejects(s.candidato(), /baixando o histórico/);
+  const completa = nova(); for (const bytes of todas.slice(-250)) await completa.adicionar(bytes); await completa.ancorar(); s.cadeia = completa; assert.equal(s.historicoIncompleto, false); assert.equal(hex((await s.candidato()).meta.anterior), completa.ponta.hex);
+  s.cadeia = nova(); assert.equal(s.historicoIncompleto, true, 'viu partes e não montou nada'); s.relay.historicoVisto = 0; assert.equal(s.historicoIncompleto, false, 'pool vazia: a primeira parte pode nascer'); s.cadeia = original; assert.equal(s.historicoIncompleto, false, 'cadeia desde o começo');
+});
+await t('Insiste até a pool responder, com pausas que crescem, e para quando a pessoa desiste', async () => {
+  const dormiu = [], avisos = []; let n = 0; assert.equal(await insistir({ tenta: async () => ++n === 7, segue: () => true, aoEsperar: (s) => avisos.push(s), dorme: async (s) => { dormiu.push(s); } }), true); assert.deepEqual(dormiu, [3, 5, 10, 20, 30, 30]); assert.deepEqual(avisos, dormiu);
+  let quer = true, tentou = 0; assert.equal(await insistir({ tenta: async () => { tentou++; return false; }, segue: () => quer, dorme: async () => { quer = tentou < 3; } }), false); assert.equal(tentou, 3);
+  quer = true; assert.equal(await insistir({ tenta: async () => { quer = false; return true; }, segue: () => quer, dorme: async () => assert.fail('não dorme') }), false, 'desistiu durante a tentativa');
 });
 
 console.log(`\nPool · aparelho que chega tarde: ${ok} testes passaram.`);

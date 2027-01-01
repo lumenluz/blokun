@@ -13,6 +13,7 @@ import { TAXA_LISTA, TAXA_PARTES, TAXA_RAIZES } from './taxa.js';
 import { encodeProva } from './prova.js';
 import { blocoDaPool, enderecosInsuficientes, escolherRaizes, PAUSA_ENDERECOS, precisaTrocar, reservaDaRede, TAMANHO_LISTA } from './enderecos.js';
 
+export const HISTORICO_INCOMPLETO = 'A pool ainda está baixando o histórico.';
 export const POOL_LIGADA = () => !!TAXA_LISTA.trim();
 // Uma lista recebe um pagamento por bloco da pool enquanto houver parte dela na janela PPLNS (720 partes ≈ 6 h).
 // Se trocar de lista com poucos endereços livres, a lista antiga esgota antes de as partes dela saírem da janela,
@@ -163,6 +164,12 @@ export class PoolSessao {
 
   get pronta() { return !!this.relay?.pronto; }
 
+  /** Viu partes, mas ainda não tem os ancestrais que a dificuldade e a divisão usam. O relay pode terminar de mandar antes de o aparelho conseguir conferir tudo. */
+  get historicoIncompleto() {
+    const c = this.cadeia; if (!c?.ponta) return (this.relay?.historicoVisto ?? 0) > 0;
+    const precisa = Math.min(c.ponta.altura + 1, c.zona); return c.ancestrais(c.ponta, precisa).length < precisa;
+  }
+
   /** Blocos da cadeia principal achados pela pool (coinbase com o selo BKP1). */
   get blocosPool() {
     let n = 0;
@@ -176,7 +183,7 @@ export class PoolSessao {
   async candidato() {
     // nunca minerar antes de ter a cadeia de partes: sem ela, a parte nova abriria uma cadeia paralela
     if (!this.pronta) throw new Error('A pool ainda está sincronizando. Tente de novo em instantes.');
-    if (!this.cadeia.ponta && this.relay.historicoVisto > 0) throw new Error('A pool ainda não conseguiu montar a cadeia de partes. Tente de novo em instantes.');
+    if (this.historicoIncompleto) throw new Error(HISTORICO_INCOMPLETO);
     if (this.trocaLista || this._precisaDeLista()) await this._garantirLista();
     const cand = await montarCandidato({ chain: this.chain, cadeia: this.cadeia, raiz: this.raiz });
     if (!this._enderecosSeguros(cand.meta)) throw enderecosInsuficientes();
